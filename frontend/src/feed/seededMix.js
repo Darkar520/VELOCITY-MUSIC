@@ -117,3 +117,11 @@ export function rememberedSearchSeed(query, account) {
   try { return JSON.parse(localStorage.getItem('velocity.searchSeeds.'+account) || '{}')[titleKey(query)] || null; }
   catch { return null; }
 }
+export function forgetSearchSeed(query, account) {
+  try {
+    const key = 'velocity.searchSeeds.' + account;
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    delete saved[titleKey(query)];
+    localStorage.setItem(key, encodeLocal(saved));
+  } catch { /* storage may be disabled */ }
+}

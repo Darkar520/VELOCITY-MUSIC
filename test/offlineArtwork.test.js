@@ -29,6 +29,22 @@ test('new offline artwork requests at least 900 pixels without recompressing ima
   } finally { globalThis.fetch = previousFetch; }
 });
 
+test('video thumbnails stay small in rows but the player and offline storage use uncropped artwork', async () => {
+  const {hiResCover} = await import('../frontend/src/helpers.js');
+  const original = 'https://i.ytimg.com/vi/vNKUDiA2YQE/hqdefault.jpg?sqp=crop&rs=small';
+  const max = 'https://i.ytimg.com/vi/vNKUDiA2YQE/maxresdefault.jpg';
+  const inner = path => new URL(path, 'https://velocity.invalid').searchParams.get('u');
+  assert.equal(inner(hiResCover(original,192)),original);
+  assert.equal(inner(hiResCover(original,900)),max);
+  const before = globalThis.fetch;
+  let request;
+  try {
+    globalThis.fetch = async url => { request=url; return new Response('hello',{headers:{'content-type':'image/jpeg'}}); };
+    await art.toDataUrl(original,'vNKUDiA2YQE');
+    assert.equal(inner(request),max);
+  } finally { globalThis.fetch=before; }
+});
+
 test('offline artwork preserves proxy ids, wraps external URLs once and rejects non-image schemes', () => {
   assert.equal(art.source('/img?u=https%3A%2F%2Fcdn.test%2Fa&id=track', 'track'), '/img?u=https%3A%2F%2Fcdn.test%2Fa&id=track');
   const url = new URL(art.source('https://cdn.test/a', 'track'), 'https://velocity.test');

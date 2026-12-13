@@ -29,6 +29,9 @@ const needsProxy = (url) => {
 };
 
 const resizeCoverUrl = (url, size) => {
+  if (size >= 800 && /^https:\/\/i\.ytimg\.com\/vi\/[\w-]{11}\/(?:mq|hq|sd)?default\.jpg(?:\?|$)/.test(url)) {
+    return url.replace(/\/[^/]+\.jpg.*$/, '/maxresdefault.jpg');
+  }
   let rewritten = url;
   if (/=w\d+-h\d+/.test(url)) rewritten = url.replace(/=w\d+-h\d+/, `=w${size}-h${size}`);
   else if (/=s\d+/.test(url)) rewritten = url.replace(/=s\d+/, `=s${size}`);

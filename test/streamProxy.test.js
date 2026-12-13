@@ -1075,6 +1075,23 @@ test('a prepared first block skips resolution only for the exact signed request 
   assert.equal(firstBlock.getPrepared('prepared'),null);
 });
 
+test('three downloads borrow spare capacity but prefetch gets the next free slot', async () => {
+  const schedule = createAudioPriority();
+  const order = [], done = [];
+  const jobs = ['download','download','download','download','resolve'].map((kind, i) =>
+    schedule(kind, true, null, () => new Promise(resolve => {order.push(i);done[i]=resolve;})));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order,[0,1,2]);
+  done[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order,[0,1,2,4]);
+  done[4]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order,[0,1,2,4,3]);
+  done[1](); done[2](); done[3]();
+  await Promise.all(jobs);
+});
+
 test('two complete downloads can resolve during prefetch, a third waits for interactive playback', async () => {
   const schedule = createAudioPriority();
   const order = [];

@@ -13,7 +13,7 @@ import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBac
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
 const quotaError = (error) => /quota/i.test(error?.name || '');
 
-async function fetchAudio(url, job) {
+async function fetchAudio(url, job, onHeaders) {
   const controller = new AbortController();
   job.controller = controller;
   let timeout;
@@ -26,6 +26,7 @@ async function fetchAudio(url, job) {
     const response = await networkRequest(url, { signal: controller.signal, cache: 'no-store' });
     if (!response.ok) throw Object.assign(new Error(`http_${response.status}`), { retryable: ![400, 401, 403, 404].includes(response.status) });
     if (response.status === 206) throw new Error('incomplete_audio');
+    onHeaders();
     let blob;
     const reader = response.body?.getReader?.();
     if (reader) {
@@ -175,9 +176,9 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     api.saveTracks(tracks.map(slimTrack)).catch(() => {});
     showToast?.(`Preparando ${todo.length} descarga${todo.length === 1 ? '' : 's'}…`);
     try {
-      // A visible quick download should not wait behind a native batch's
-      // registration lock and 11s progress probe. Persist it before transfer.
-      const native = !foreground && (tracks.length > 4 || document.visibilityState === 'hidden');
+      // Background Fetch commits only at the end of a whole batch. While
+      // visible, persist the list and make each track available immediately.
+      const native = !foreground && document.visibilityState === 'hidden';
       if (native && await enqueueBackground(tracks, QUALITY_MAP[quality] || 'high', { resume })) {
         release();
         if (generation !== downloadSession.generation) return;
@@ -205,12 +206,38 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     const succeeded = [];
     let finished = 0;
     let lastToast = 0;
-    const work = todo.filter((id) => !browserOwned.has(id)).map((id) => {
-      const job = { cancelled: false, controller: null };
+    const batch = todo.length > 1 ? {turn:0} : null;
+    const queued = todo.filter(id => !browserOwned.has(id));
+    let cursor = 0;
+    // Only after a file has started flowing, resolve one following track
+    // while its bytes arrive. Never pre-sign the entire list or prefetch audio.
+    const prepareNext = () => {
+      if (quotaHit || isManualOffline() || navigator.onLine === false || generation !== downloadSession.generation) return;
+      while (cursor < queued.length) {
+        const next = activeDownloads.get(queued[cursor++]);
+        if (!next || next.started || next.cancelled || next.prepared || next.batch !== batch) continue;
+        next.prepare();
+        break;
+      }
+    };
+    const work = queued.map((id) => {
+      const track = trackById(id);
+      const params = {artist:track.artist, title:track.title, id, quality:qualityFor(id)};
+      if (track.source === 'soundcloud' && track.stream) params.stream = track.stream;
+      const job = { batch, cancelled: false, controller: null, started:false };
+      job.prepare = () => {
+        const controller = new AbortController();
+        job.controller = controller;
+        job.prepared = prepareSlot(async () => {
+          await waitForPlayback();
+          if (controller.signal.aborted || quotaHit || isManualOffline() || navigator.onLine === false) return null;
+          return api.ensureStreamUrl(params, {purpose:'download', signal:controller.signal});
+        }).catch(() => null).finally(() => { job.controller = null; });
+      };
       const promise = transferSlot(async () => {
+        job.started = true;
         if (isManualOffline() || quotaHit || job.cancelled) return;
-        const track = trackById(id);
-        let attempts = 0;
+        let attempts = 0, advanced = false;
         try {
           let blob;
           for (let attempt = 0; attempt < 3; attempt++) {
@@ -219,15 +246,15 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
               attempts++;
               await waitForPlayback();
               if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
-              const params = {artist:track.artist, title:track.title, id, quality:qualityFor(id)};
-              if (track.source === 'soundcloud' && track.stream) params.stream = track.stream;
-              // Signing is cheap. The proxy resolves once, with playback
-              // priority. Only a failed transfer needs a forced refresh.
-              const url = await prepareSlot(() => attempt === 0
+              const prepared = attempt === 0 && await job.prepared;
+              if (job.cancelled || quotaHit || isManualOffline() || navigator.onLine === false) return;
+              const url = prepared || await prepareSlot(() => attempt === 0
                 ? api.signDownloadUrl(params)
                 : api.ensureStreamUrl(params, {purpose:'download', forceRefresh:true}));
               if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
-              blob = await fetchAudio(url, job);
+              blob = await fetchAudio(url, job, () => {
+                if (!advanced) { advanced = true; prepareNext(); }
+              });
               break;
             } catch (error) {
               if (job.cancelled) return;
@@ -256,7 +283,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
               error: /^http_\d+$|^incomplete_audio$|^invalid_audio$/.test(error.message) ? error.message : 'transfer_failed'}).catch(() => {});
           }
         }
-      }).finally(() => {
+      }, batch).finally(() => {
         activeDownloads.delete(id);
         state.removeDownloading(id);
         finished++;

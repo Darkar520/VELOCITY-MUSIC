@@ -227,7 +227,7 @@ export async function bootstrap() {
   audioTiers.warm();
   const extractorImpl = (args = {}, options = {}) => {
     if (options.preferComplete && /^[\w-]{11}$/.test(args.videoId || '')) {
-      return audioTiers.complete(args, {...options, refreshMetadata:true});
+      return audioTiers.complete(args, options);
     }
     const q = args.quality ? `#${args.quality}` : '';
     const key = args.videoId

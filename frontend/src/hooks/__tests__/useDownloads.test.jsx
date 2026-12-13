@@ -243,7 +243,49 @@ describe('useDownloads', () => {
     expect(usePlayerStore.getState().downloading.size).toBe(0);
   });
 
-  it('dos listas comparten un máximo de 2 transferencias y 4 firmas', async () => {
+  it('empieza una lista visible sin el gestor nativo y da el siguiente turno a una canción suelta', async () => {
+    const getRegistration = vi.fn();
+    const previous = Object.getOwnPropertyDescriptor(navigator,'serviceWorker');
+    Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{getRegistration}});
+    const ids = Array.from({length:10}, (_,i) => 'batch-'+i);
+    ids.forEach(id => cacheTrack(makeTrack({id})));
+    const order = [], release = [];
+    apiMock.signDownloadUrl.mockImplementation(async p => '/audio/'+p.id);
+    apiMock.ensureStreamUrl.mockImplementation(async p => '/audio/'+p.id);
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      order.push(url);
+      if (order.length <= 3) await new Promise(resolve => release.push(resolve));
+      return {ok:true, blob:async () => ({size:4096, type:'audio/webm'})};
+    }));
+    const {result} = setup();
+    try {
+      const list = result.current.downloadMany(ids);
+      await vi.waitFor(() => expect(order).toHaveLength(3));
+      expect(getRegistration).not.toHaveBeenCalled();
+      expect(apiMock.signDownloadUrl).toHaveBeenCalledTimes(3);
+      const single = result.current.download(makeTrack({id:'urgent'}));
+      await vi.waitFor(() => expect(usePlayerStore.getState().downloading.has('urgent')).toBe(true));
+      const {activeDownloads} = await import('../../downloads.js');
+      await vi.waitFor(() => expect(activeDownloads.has('urgent')).toBe(true));
+      release[0]();
+      await vi.waitFor(() => expect(order[3]).toBe('/audio/urgent'));
+      expect(usePlayerStore.getState().downloaded.has(ids[0])).toBe(true);
+      expect(usePlayerStore.getState().downloaded.has(ids[1])).toBe(false);
+      release.forEach(done => done());
+      await Promise.all([single,list]);
+      expect(offlineMock.saveTrack).toHaveBeenCalledTimes(ids.length+1);
+      expect(apiMock.ensureStreamUrl).toHaveBeenCalledWith(expect.objectContaining({id:ids[3]}), expect.objectContaining({purpose:'download'}));
+    } finally {
+      release.forEach(done => done());
+      if (previous) Object.defineProperty(navigator,'serviceWorker',previous);
+      else delete navigator.serviceWorker;
+      apiMock.ensureStreamUrl.mockResolvedValue('/api/stream-proxy?sig=x');
+      apiMock.signDownloadUrl.mockResolvedValue('/api/stream-proxy?sig=x');
+    }
+  });
+
+  it('dos listas comparten un máximo de 2 transferencias y 4 firmas durante la reproducción', async () => {
+    usePlayerStore.setState({playing:true});
     const ids = Array.from({ length: 36 }, (_, index) => `limit-${index}`);
     ids.forEach((id) => cacheTrack(makeTrack({ id })));
     let transfers = 0, maxTransfers = 0, preparing = 0, maxPreparing = 0;
@@ -261,6 +303,7 @@ describe('useDownloads', () => {
     }));
     const a = setup(), b = setup();
     await act(async () => { await Promise.all([a.result.current.downloadMany(ids.slice(0, 24)), b.result.current.downloadMany(ids.slice(12))]); });
+    usePlayerStore.setState({playing:false});
     expect(offlineMock.saveTrack).toHaveBeenCalledTimes(36);
     expect(maxTransfers).toBeLessThanOrEqual(2);
     expect(maxPreparing).toBeLessThanOrEqual(4);

@@ -274,6 +274,14 @@ export function createApp(deps = {}) {
     const primary = await fetchImage(url);
     if (primary?.data) return sendCover(primary.type, primary.data);
 
+    // Older videos may not have a maximum-resolution thumbnail. Keep the
+    // same recording and try its standard artwork, never a different ID.
+    const video = url.hostname === 'i.ytimg.com' && url.pathname.match(/^\/vi\/([\w-]{11})\/maxresdefault\.jpg$/);
+    if (video) {
+      const fallback = await fetchImage('https://i.ytimg.com/vi/' + video[1] + '/hqdefault.jpg');
+      if (fallback?.data) return sendCover(fallback.type, fallback.data);
+    }
+
     // Algunas URLs de artwork `yt3.googleusercontent.com` que sigue entregando
     // ytmusic-api ya no son servidas por Google. Con el videoId usamos la
     // miniatura estable de YouTube como respaldo, sin aceptar URLs arbitrarias.
@@ -396,7 +404,7 @@ export function createApp(deps = {}) {
       cache,
       mode: getActiveMode(),
       extractorImpl: opts.preferComplete && extractorImpl
-        ? (args, options) => extractorImpl(args, {...options, preferComplete:true})
+        ? (args, options) => extractorImpl(args, {...options, preferComplete:true, refreshMetadata:!!opts.forceRefresh})
         : extractorImpl,
       deezerExtractorImpl: activeDeezerExtractor,
       catalogImpl,

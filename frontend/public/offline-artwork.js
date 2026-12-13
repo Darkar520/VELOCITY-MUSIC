@@ -107,6 +107,12 @@
       const proxy = new URL(url, root.location?.origin || 'https://velocity.invalid');
       if (proxy.pathname === '/img') {
         const image = new URL(proxy.searchParams.get('u'));
+        // Video playlists often carry a cropped, signed 400px thumbnail.
+        // Use the full image as a distinct cache key, without crop parameters.
+        if (image.hostname === 'i.ytimg.com' && /^\/vi\/[\w-]{11}\/(?:mq|hq|sd)?default\.jpg$/.test(image.pathname)) {
+          image.pathname = image.pathname.replace(/[^/]+$/, 'maxresdefault.jpg');
+          image.search = '';
+        }
         if (/(^|\.)(googleusercontent\.com|ggpht\.com)$/i.test(image.hostname)) image.pathname = image.pathname.replace(/=w(\d+)-h(\d+)/, (_,w,h) => `=w${Math.max(900,Number(w))}-h${Math.max(900,Number(h))}`).replace(/=s(\d+)/, (_,s) => `=s${Math.max(900,Number(s))}`);
         else if (/(^|\.)mzstatic\.com$/i.test(image.hostname)) image.pathname = image.pathname.replace(/(\d+)x(\d+)bb\.(jpg|png)/i, (_,w,h,ext) => `${Math.max(900,Number(w))}x${Math.max(900,Number(h))}bb.${ext}`);
         proxy.searchParams.set('u', image.href);
