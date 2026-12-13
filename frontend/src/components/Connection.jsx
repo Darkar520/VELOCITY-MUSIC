@@ -25,7 +25,7 @@ export function OfflineBanner() {
   if (!offlineReason || bannerDismissed) return null;
   return <aside className="fade-up" aria-label="Estado de conexión" style={{position:'fixed', top:'env(safe-area-inset-top, 0px)',
     left:0,right:0,zIndex:125,display:'flex',alignItems:'center',gap:8,padding:12,background:'var(--surf-0)',boxShadow:'0 4px 16px #0006'}}>
-    <div style={{flex:1,fontSize:12}}><strong>{labels[offlineReason]}</strong>
+    <div style={{flex:1,fontSize:12,color:'var(--txt-0)'}}><strong>{labels[offlineReason]}</strong>
       <div style={{color:'var(--txt-2)'}}>Busca en tu biblioteca y escucha tus descargas.</div></div>
     <button style={button} onClick={() => manualOffline ? setManualOffline(false) : checkConnection()}>
       {manualOffline ? 'Pasar a online' : 'Reintentar'}
