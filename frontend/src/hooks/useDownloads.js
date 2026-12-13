@@ -8,7 +8,7 @@ import { cacheTrack, saveMeta, trackById, bestCoverFor, hasCover } from '../cata
 import { slimTrack } from '../helpers.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { reportTransfer, forgetTransfer } from '../downloadProgress.js';
-import { needsRepair, pendingRepairs } from '../downloadRepair.js';
+import { needsRepair, pendingRepairs, finishRepair } from '../downloadRepair.js';
 import { scheduleLibraryOfflineSync } from '../offlineLibrary.js';
 import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground, manualOnly, downloadReason } from '../downloads.js';
 
@@ -460,13 +460,26 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     showToast?.('Descarga eliminada');
   }, [pendingRef, savePending, showToast]);
 
+  const dismissDownload = useCallback(async id => {
+    if (activeDownloads.has(id) || downloadSession.preparing.has(id)) return;
+    try {
+      const job = await downloadJobs.get(id);
+      if (!manualOnly(job)) return;
+      await downloadJobs.remove(id);
+      finishRepair(id);
+      pendingRef?.current?.delete(id);
+      savePending?.();
+    } catch { showToast?.('No se pudo quitar la entrada.'); }
+  }, [pendingRef, savePending, showToast]);
+
   const getDownloads = useCallback(async () => {
     const [info,jobs] = await Promise.all([offline.downloadsInfo(), downloadJobs.list().catch(() => [])]);
-    const blocked = jobs.filter(job => manualOnly(job) && job.meta && !info.items.some(it => it.id === job.id))
+    const saved = new Set(info.items.map(it => it.id));
+    const blocked = jobs.filter(job => manualOnly(job) && job.meta && !saved.has(job.id))
       .map(job => ({meta:job.meta, reason:downloadReason(job.error)}));
     return {...info, blocked};
   }, []);
-  return { download, downloadMany, removeDownload, clearDownloads, getDownloads };
+  return { download, downloadMany, removeDownload, clearDownloads, getDownloads, dismissDownload };
 }
 
 export default useDownloads;

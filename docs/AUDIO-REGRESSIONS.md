@@ -404,7 +404,7 @@ Comparar títulos limpios exactos y descartar versiones distintas. Si la
 duración de referencia es D segundos y se conoce la candidata, exigir
 `max(0.60 D, D - 30) ≤ duración ≤ min(1.35 D, D + 45)`. Aceptar la omisión
 de un coartista únicamente con artista principal explícito, etiqueta de
-audio o letra y diferencia de hasta 3 s. La duración viaja en la firma v2.
+audio o letra y diferencia de hasta 8 s en cualquiera de los dos órdenes de título y artista. La duración viaja en la firma v2.
 Los enlaces anteriores sin duración conservan v1.
 
 Para una alternativa, comprobar el tipo de audio, tamaño y un 206 de un byte

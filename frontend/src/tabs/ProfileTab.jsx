@@ -2,15 +2,76 @@ import { ConnectionSettings } from '../components/Connection.jsx';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api.js';
-import * as offline from '../offline.js';
 import { THEMES, GENRES, FALLBACK_COVER, APP_VERSION } from '../constants.js';
 import { hex2rgba, grad, hiResCover } from '../helpers.js';
 import { usePersisted, useViewport, useDominantColor, useHSwipe } from '../hooks.js';
 import { Icon } from '../Icons.jsx';
 import { Spinner, CoverImg, SectionHeader, RangeSlider, SettingCard, ToggleRow, ColorField } from '../components.jsx';
 import { Avatar, PixelAvatar, AVATARS } from '../avatars.jsx';
-import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
+
+function DownloadsModal({T,onClose,removeDownload,clearDownloads,getDownloads,retryDownload,dismissDownload}) {
+  const [dlInfo, setDlInfo] = useState(null);
+  const downloading = usePlayerStore(s => s.downloading);
+  const fmtBytes = (b) => b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1, Math.round(b/1024))+' KB';
+  const refreshDownloads = () => getDownloads().then(setDlInfo).catch(() => setDlInfo({ count:0, bytes:0, items:[] }));
+  const delOne = async (id) => { await removeDownload(id); refreshDownloads(); };
+  const delAll = async () => { await clearDownloads(); refreshDownloads(); };
+  useEffect(() => { refreshDownloads(); }, []);
+  return createPortal(
+        <>
+          <div onClick={() => onClose()} style={{ position:'fixed', inset:0, background:'#04060acc', backdropFilter:'blur(10px)', WebkitBackdropFilter:'blur(10px)', zIndex:130 }} />
+          <div className="fade-up" style={{ position:'fixed', left:0, right:0, bottom:0, margin:'0 auto', width:'100%', maxWidth:460, maxHeight:'82dvh', overflowY:'auto', background:'linear-gradient(180deg, var(--surf-1), var(--surf-0))', border:'1px solid var(--line)', borderRadius:'26px 26px 0 0', padding:'10px 16px calc(env(safe-area-inset-bottom, 16px) + 20px)', zIndex:131, boxShadow:'0 -30px 80px #000d' }}>
+            <div style={{ width:40, height:4, borderRadius:99, background:'var(--surf-2)', margin:'6px auto 12px' }} />
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:6 }}>
+              <div style={{ fontSize:16, fontWeight:900, color:'var(--txt-0)' }}>Descargas</div>
+              <button aria-label="Cerrar" onClick={() => onClose()} className="press" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.X c="var(--txt-1)" sz={20} /></button>
+            </div>
+            {dlInfo?.blocked?.map(({meta,reason}) => (
+              <div key={meta.id} style={{display:'flex',gap:12,alignItems:'center',padding:'12px 0',borderBottom:'1px solid var(--line)'}}>
+                <div style={{flex:1,minWidth:0,overflowWrap:'anywhere',fontSize:13,color:'var(--txt-0)'}}>
+                  <strong>{meta.title}</strong> · {meta.artist}
+                  <div style={{color:'var(--txt-2)',fontSize:12,marginTop:4}}>{reason}</div>
+                </div>
+                <button className="press" disabled={downloading.has(meta.id)}
+                  onClick={async () => { await retryDownload(meta); await refreshDownloads(); }}
+                  style={{background:'var(--surf-1)',border:'1px solid var(--line)',borderRadius:12,padding:'12px',color:T.accent,fontWeight:800}}>
+                  {downloading.has(meta.id) ? 'Descargando…' : 'Reintentar'}
+                </button>
+                <button className="press" disabled={downloading.has(meta.id)}
+                  onClick={async () => { await dismissDownload(meta.id); await refreshDownloads(); }}
+                  style={{background:'transparent',border:0,padding:'12px 4px',color:'var(--txt-1)',fontWeight:700}}>
+                  Quitar
+                </button>
+              </div>
+            ))}
+            {!dlInfo ? (
+              <div style={{ display:'flex', justifyContent:'center', padding:'30px 0' }}><Spinner c={T.accent} sz={22} /></div>
+            ) : dlInfo.count === 0 ? dlInfo.blocked?.length ? null : (
+              <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:12.5, padding:'24px 0' }}>No tienes canciones descargadas.</div>
+            ) : (<>
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
+                <div style={{ fontSize:11.5, color:'var(--txt-2)', fontWeight:700 }}>{dlInfo.count} {dlInfo.count===1?'canción':'canciones'} · {fmtBytes(dlInfo.bytes)}</div>
+                <button onClick={delAll} className="press" style={{ background:hex2rgba('#fb7185',.12), border:`1px solid ${hex2rgba('#fb7185',.3)}`, borderRadius:99, padding:'6px 13px', cursor:'pointer', color:'#fb7185', fontSize:11, fontWeight:800 }}>Borrar todas</button>
+              </div>
+              <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                {dlInfo.items.map(it => (
+                  <div key={it.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'8px 6px' }}>
+                    <CoverImg src={it.meta.cover} alt="" radius={10} size={96} style={{ width:44, height:44, flexShrink:0 }} />
+                    <div style={{ flex:1, minWidth:0 }}>
+                      <div style={{ fontSize:13, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{it.meta.title || 'Sin título'}</div>
+                      <div style={{ fontSize:10.5, color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{it.meta.artist || ''} · {fmtBytes(it.size)}</div>
+                    </div>
+                    <button aria-label="Eliminar descarga" onClick={() => delOne(it.id)} className="press" style={{ background:'none', border:'none', cursor:'pointer', padding:6, flexShrink:0 }}><Icon.Trash c="#fb7185" sz={17} /></button>
+                  </div>
+                ))}
+              </div>
+            </>)}
+          </div>
+        </>,
+        document.body
+      );
+}
 
 export function ProfileTab({
   T, themeKey, setThemeKey, quality, setQuality, prebufferMode = 'current', setPrebufferMode = () => {},
@@ -19,23 +80,12 @@ export function ProfileTab({
   installApp, canInstall, isIOS, isStandalone, goWrapped,
   customPalettes, activeCustomId, setActiveCustomId, activePalette, addPalette, updatePalette, deletePalette,
   displayName, saveProfileName, deleteAccount, avatar, saveAvatar,
-  removeDownload, clearDownloads, getDownloads, retryDownload
+  removeDownload, clearDownloads, getDownloads, retryDownload, dismissDownload
 }) {
-  // Library store (solo favs para conteo)
-  const favs = useLibraryStore((s) => s.favs);
-  // Player store (descargas)
-  const downloaded = usePlayerStore((s) => s.downloaded);
   const set = (k, v) => setSettings(s => ({ ...s, [k]: v }));
   const [avatarPicker, setAvatarPicker] = useState(false);
   // ── Administrador de descargas ──
   const [dlOpen, setDlOpen] = useState(false);
-  const [dlInfo, setDlInfo] = useState(null);
-  const downloading = usePlayerStore(s => s.downloading);
-  const fmtBytes = (b) => b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1, Math.round(b/1024))+' KB';
-  const refreshDownloads = () => getDownloads().then(setDlInfo).catch(() => setDlInfo({ count:0, bytes:0, items:[] }));
-  const openDownloads = () => { setDlInfo(null); setDlOpen(true); refreshDownloads(); };
-  const delOne = async (id) => { await removeDownload(id); refreshDownloads(); };
-  const delAll = async () => { await clearDownloads(); refreshDownloads(); };
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const doDelete = async () => { setDeleting(true); try { await deleteAccount(); } finally { setDeleting(false); } };
@@ -158,54 +208,7 @@ export function ProfileTab({
         )}
       </SettingCard>
 
-      {dlOpen && createPortal(
-        <>
-          <div onClick={() => setDlOpen(false)} style={{ position:'fixed', inset:0, background:'#04060acc', backdropFilter:'blur(10px)', WebkitBackdropFilter:'blur(10px)', zIndex:130 }} />
-          <div className="fade-up" style={{ position:'fixed', left:0, right:0, bottom:0, margin:'0 auto', width:'100%', maxWidth:460, maxHeight:'82dvh', overflowY:'auto', background:'linear-gradient(180deg, var(--surf-1), var(--surf-0))', border:'1px solid var(--line)', borderRadius:'26px 26px 0 0', padding:'10px 16px calc(env(safe-area-inset-bottom, 16px) + 20px)', zIndex:131, boxShadow:'0 -30px 80px #000d' }}>
-            <div style={{ width:40, height:4, borderRadius:99, background:'var(--surf-2)', margin:'6px auto 12px' }} />
-            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:6 }}>
-              <div style={{ fontSize:16, fontWeight:900, color:'var(--txt-0)' }}>Descargas</div>
-              <button aria-label="Cerrar" onClick={() => setDlOpen(false)} className="press" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.X c="var(--txt-1)" sz={20} /></button>
-            </div>
-            {dlInfo?.blocked?.map(({meta,reason}) => (
-              <div key={meta.id} style={{display:'flex',gap:12,alignItems:'center',padding:'12px 0',borderBottom:'1px solid var(--line)'}}>
-                <div style={{flex:1,minWidth:0,overflowWrap:'anywhere',fontSize:13}}>
-                  <strong>{meta.title}</strong> · {meta.artist}
-                  <div style={{color:'var(--txt-2)',fontSize:12,marginTop:4}}>{reason}</div>
-                </div>
-                <button className="press" disabled={downloading.has(meta.id)}
-                  onClick={async () => { await retryDownload(meta); await refreshDownloads(); }}
-                  style={{background:'var(--surf-1)',border:'1px solid var(--line)',borderRadius:12,padding:'12px',color:T.accent,fontWeight:800}}>
-                  {downloading.has(meta.id) ? 'Descargando…' : 'Reintentar'}
-                </button>
-              </div>
-            ))}
-            {!dlInfo ? (
-              <div style={{ display:'flex', justifyContent:'center', padding:'30px 0' }}><Spinner c={T.accent} sz={22} /></div>
-            ) : dlInfo.count === 0 ? (
-              <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:12.5, padding:'24px 0' }}>No tienes canciones descargadas.</div>
-            ) : (<>
-              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14 }}>
-                <div style={{ fontSize:11.5, color:'var(--txt-2)', fontWeight:700 }}>{dlInfo.count} {dlInfo.count===1?'canción':'canciones'} · {fmtBytes(dlInfo.bytes)}</div>
-                <button onClick={delAll} className="press" style={{ background:hex2rgba('#fb7185',.12), border:`1px solid ${hex2rgba('#fb7185',.3)}`, borderRadius:99, padding:'6px 13px', cursor:'pointer', color:'#fb7185', fontSize:11, fontWeight:800 }}>Borrar todas</button>
-              </div>
-              <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-                {dlInfo.items.map(it => (
-                  <div key={it.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'8px 6px' }}>
-                    <CoverImg src={it.meta.cover} alt="" radius={10} size={96} style={{ width:44, height:44, flexShrink:0 }} />
-                    <div style={{ flex:1, minWidth:0 }}>
-                      <div style={{ fontSize:13, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{it.meta.title || 'Sin título'}</div>
-                      <div style={{ fontSize:10.5, color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{it.meta.artist || ''} · {fmtBytes(it.size)}</div>
-                    </div>
-                    <button aria-label="Eliminar descarga" onClick={() => delOne(it.id)} className="press" style={{ background:'none', border:'none', cursor:'pointer', padding:6, flexShrink:0 }}><Icon.Trash c="#fb7185" sz={17} /></button>
-                  </div>
-                ))}
-              </div>
-            </>)}
-          </div>
-        </>,
-        document.body
-      )}
+      {dlOpen && <DownloadsModal {...{T,removeDownload,clearDownloads,getDownloads,retryDownload,dismissDownload}} onClose={() => setDlOpen(false)} />}
 
       <SectionHeader label="Audio" accent={T.accent} />
       <SettingCard title="Calidad de Audio">
@@ -271,7 +274,7 @@ export function ProfileTab({
       <SectionHeader label="Descargas" accent={T.accent} />
       <SettingCard title="Descargas (offline)">
         <div style={{ fontSize:11.5, color:'var(--txt-2)', lineHeight:1.5, marginBottom:12 }}>Tus descargas se guardan en este dispositivo y no se pierden al actualizar la app ni al cerrar sesión.</div>
-        <button onClick={openDownloads} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:9, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'12px 0', cursor:'pointer', color:'var(--txt-0)', fontSize:13, fontWeight:800 }}>
+        <button onClick={() => setDlOpen(true)} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:9, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'12px 0', cursor:'pointer', color:'var(--txt-0)', fontSize:13, fontWeight:800 }}>
           <Icon.Down c={T.accent} sz={17} /> Administrar descargas
         </button>
       </SettingCard>

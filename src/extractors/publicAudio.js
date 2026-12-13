@@ -56,7 +56,11 @@ export function selectAlternateVideoCandidates({artist,title,videoId,durationSec
     let name = cleanTitle(original);
     let by = String(raw.artist || raw.uploader || raw.channel || '').trim();
     const split = /^(.+?)\s+[-–—]\s+(.+)$/.exec(name);
-    if (split && comparable(name) !== wanted) [,by,name] = split;
+    if (split && comparable(name) !== wanted) {
+      if (comparable(split[2]) === wanted) [,by,name] = split;
+      else if (comparable(split[1]) === wanted) [,name,by] = split;
+      else continue;
+    }
     if (comparable(name) !== wanted) continue;
     const actual = artists(by);
     if (!actual.includes(credits[0]) || actual.some(a=>!credits.includes(a))) continue;
@@ -65,7 +69,7 @@ export function selectAlternateVideoCandidates({artist,title,videoId,durationSec
     const delta = durationSeconds > 0 && seconds > 0 ? Math.abs(seconds-durationSeconds) : Infinity;
     const full = credits.every(c=>actual.includes(c));
     const audio = lyric.test(original);
-    if (!full && !(actual.length === 1 && audio && delta <= 3)) continue;
+    if (!full && !(actual.length === 1 && audio && delta <= 8)) continue;
     ranked.push({id,title:name,artist:by,full,audio,delta,near:delta<=3});
   }
   ranked.sort((a,b)=>b.full-a.full || b.near-a.near || b.audio-a.audio || a.delta-b.delta);

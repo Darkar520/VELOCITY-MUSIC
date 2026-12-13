@@ -484,6 +484,17 @@ describe('useDownloads', () => {
     expect(showToast.mock.calls.flat().join(' ')).toMatch(/todo/i);
   });
 
+  it('quitar un bloqueo únicamente elimina el trabajo y mantiene intactos los archivos',async()=>{
+    vi.spyOn(downloadJobs,'get').mockResolvedValueOnce({status:'blocked'}).mockResolvedValueOnce({status:'foreground'});
+    const remove=vi.spyOn(downloadJobs,'remove').mockResolvedValue();
+    const {result}=setup();
+    await result.current.dismissDownload('blocked');
+    await result.current.dismissDownload('running');
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith('blocked');
+    expect(offlineMock.deleteTrack).not.toHaveBeenCalled();
+  });
+
   it('removeDownload borra del disco y del estado', async () => {
     usePlayerStore.setState({ downloaded: new Set(['r1']) });
     const { result } = setup();

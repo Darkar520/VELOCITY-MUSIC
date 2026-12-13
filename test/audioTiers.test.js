@@ -5,6 +5,43 @@ import { createTieredAudio } from '../src/extractors/tieredAudio.js';
 
 const args = { videoId:'aqz-KE-bpKQ', quality:'high' };
 const url = 'https://rr1.googlevideo.com/videoplayback?expire=9999999999';
+test('access runs alongside official extraction and only an explicit restriction cancels it early',async()=>{
+  for (const restricted of [true,false]) {
+    let release,aborted=false,searches=0;
+    const access = new Promise(r=>{release=r;});
+    const chain=createTieredAudio(()=>assert.fail(),{
+      native:{checkAccess:()=>access},
+      python:{resolve:async (_,s)=>{
+        s.addEventListener('abort',()=>{aborted=true;});
+        release(restricted?{code:'YT_PREMIUM_REQUIRED'}:null);
+        return restricted ? new Promise(()=>{}) : url;
+      }},
+      searchVideos:async()=>{searches++;return [];},
+    });
+    const result=chain.complete({...args,title:'Title',artist:'Artist'},{timeoutMs:400});
+    if (restricted) await assert.rejects(result,{code:'YT_PREMIUM_REQUIRED'});
+    else assert.equal(await result,url);
+    assert.equal(aborted,restricted);
+    assert.equal(searches>0,restricted);
+  }
+});
+
+test('an extractor timeout never substitutes a third party recording or loses 35% of the budget',async t=>{
+  const original=globalThis.setTimeout,delays=[];
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...rest)=>{
+    delays.push(ms);
+    return original(fn,ms,...rest);
+  });
+  let searches=0;
+  const chain=createTieredAudio(()=>assert.fail(),{
+    native:{checkAccess:async()=>null},
+    python:{resolve:async()=>{throw Object.assign(new Error('expired'),{code:'YT_EXTRACTOR_TIMEOUT'});}},
+    searchVideos:async()=>{searches++;return [];},
+  });
+  await assert.rejects(chain.complete({...args,title:'Title',artist:'Artist'},{timeoutMs:18000}),{code:'YT_EXTRACTOR_TIMEOUT'});
+  assert.ok(delays.includes(18000));
+  assert.equal(searches,0);
+});
 test('a stalled complete or final tier times out even without an outer resolver', async () => {
   const hang = () => new Promise(()=>{});
   const chain = createTieredAudio(hang,{python:{resolve:hang}});

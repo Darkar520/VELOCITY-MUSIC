@@ -113,21 +113,27 @@ export function createTieredAudio(fallback, {
       // has a bounded budget from the range validator. Killing a working
       // process at 12.5 s can leave too little time to start a new one.
       const canSearch = formatId == null && searchVideos && args.title && args.artist;
-      if (canSearch && native.checkAccess) {
-        const status = await withAbortableTimeout(s=>native.checkAccess(args,s), Math.min(1400,timeoutMs),null,shared);
-        const denied = sourceRestriction(status?.code);
-        if (denied) return alternate(args,denied,end,shared);
-      }
-      const available = canSearch ? end-Date.now() : timeoutMs;
-      const budget = canSearch && available > 5000 ? Math.floor(available*0.65) : available;
+      // A definitive restriction may win the race. An inconclusive or
+      // successful access check cannot shorten the official source's clock.
+      const scope = new AbortController();
+      const budget = AbortSignal.any([shared,scope.signal]);
+      let denied;
+      const access = canSearch && native.checkAccess && withAbortableTimeout(async s => {
+        try { denied = sourceRestriction((await native.checkAccess(args,s))?.code); }
+        catch (error) { denied = sourceRestriction(error?.code); }
+        return denied;
+      }, Math.min(1400,timeoutMs),null,budget);
+      const official = withinDeadline(s => python.resolve(request,s), timeoutMs, budget);
       let url;
       try {
-        url = await withinDeadline(s => python.resolve(request, s), budget, shared);
-      } catch (err) {
-        if (sourceRestriction(err.code)) url = err;
-        else if (budget < available && err.code === 'YT_EXTRACTOR_TIMEOUT') return alternate(args,err,end,shared);
-        else throw err;
-      }
+        if (access) {
+          const result = await Promise.race([official,access.then(error => error || official)]);
+          url = denied || result || await access;
+        } else url = await official;
+      } catch (error) {
+        if (!sourceRestriction(error?.code)) throw error;
+        url = error;
+      } finally { scope.abort(); }
       observe?.({tier:'continuation',ms:performance.now()-started,success:playableUrl(url)});
       if (shared.aborted) return null;
       const failure = sourceRestriction(url?.code);

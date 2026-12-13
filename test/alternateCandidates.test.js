@@ -6,6 +6,15 @@ import { createTieredAudio, verifyPublicAudio } from '../src/extractors/tieredAu
 const track = Object.freeze({artist:'Skrillex & DJ Smokey',title:'HOLD ON',videoId:'pps-cnWs1qI',durationSeconds:180,quality:'low'});
 const song = {artist:track.artist,title:'HOLD ON',id:'Abc1234wXyZ',durationSeconds:181};
 const ids = candidates=>selectAlternateVideoCandidates({...track,candidates}).map(c=>c.id);
+test('inverted lyric titles require explicit primary credit and a bounded duration gap',()=>{
+  const lyric = {...song,artist:'LyricsZone',durationSeconds:188,title:'HOLD ON — Skrillex (Lyrics)'};
+  assert.deepEqual(ids([lyric]),[song.id]);
+  for (const title of ['HOLD ON - Another (Lyrics)','HOLD ON - Skrillex (Cover) (Lyrics)',
+    'HOLD ON – Skrillex & Another (Audio)','Other - Skrillex (Lyrics)']) {
+    assert.deepEqual(ids([{...lyric,title}]),[]);
+  }
+  assert.deepEqual(ids([{...lyric,durationSeconds:189},{...lyric,durationSeconds:null}]),[]);
+});
 const url = 'https://rr1.googlevideo.com/videoplayback?mime=audio%2Fmp4&clen=40000&dur=181';
 const last = () => new Response('x',{status:206,headers:{'content-length':'1','content-range':'bytes 39999-39999/40000'}});
 

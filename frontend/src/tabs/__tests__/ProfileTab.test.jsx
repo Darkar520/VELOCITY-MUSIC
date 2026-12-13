@@ -230,6 +230,21 @@ describe('ProfileTab', () => {
     await waitFor(()=>expect(retryDownload).toHaveBeenCalledWith(meta));
   });
 
+  it('permite quitar una entrada bloqueada sin mostrar el estado vacío ni eliminar audio', async () => {
+    const meta = {id:'blocked',title:'HOLD ON',artist:'Skrillex'};
+    let blocked=[{meta,reason:'Requiere Premium'}];
+    const dismissDownload=vi.fn(async()=>{blocked=[];});
+    const {removeDownload}=setup({dismissDownload,getDownloads:async()=>({count:0,items:[],blocked})});
+    fireEvent.click(screen.getByText(/Administrar descargas/i));
+    const button=await screen.findByText('Quitar');
+    expect(screen.queryByText(/No tienes canciones descargadas/)).toBeNull();
+    expect(screen.getByText(meta.title).parentElement.style.color).toBe('var(--txt-0)');
+    fireEvent.click(button);
+    await screen.findByText(/No tienes canciones descargadas/);
+    expect(dismissDownload).toHaveBeenCalledWith(meta.id);
+    expect(removeDownload).not.toHaveBeenCalled();
+  });
+
   it('abrir el administrador de descargas consulta el listado', async () => {
     const { getDownloads } = setup();
     fireEvent.click(screen.getByText(/Administrar descargas/i));
