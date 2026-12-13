@@ -1,9 +1,10 @@
+import {useEventHandlers} from './hooks/useEventHandlers.js';
 import {TabHost} from './tabs/TabHost.jsx';
 import { useConnection } from './hooks/useConnection.js';
 import { OfflineBanner } from './components/Connection.jsx';
 import { watchPlayer, flushPlayer } from './playerSnapshot.js';
 import { saveLocal, capStats, stripLocalImageUrl } from './storage.js';
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { api, isAuthed, setOnUnauthorized, getToken } from './api.js';
 import {cacheIdentity} from './favoriteOutbox.js';
 import {useSearchHistory} from './hooks/useSearchHistory.js';
@@ -161,7 +162,6 @@ export default function App() {
   const radioSeedRef = useRef(null);      // id de la pista semilla de la radio actual
   // Sesión de mezcla: al terminar una mezcla, saltar a otra mezcla relacionada.
   const mixSessionRef = useRef({ label: null, used: new Set() });
-  const homeRowsRef = useRef([]);         // acceso al feed sin cierre obsoleto
   const pendingRef = useRef(null);
   if (!pendingRef.current) { pendingRef.current = new Set(); try { JSON.parse(localStorage.getItem('velocity.pendingDl') || '[]').forEach(x => pendingRef.current.add(x)); } catch {} }
   // ¿Ya se leyó IndexedDB para saber qué está descargado? El auto-reanudado de
@@ -170,7 +170,7 @@ export default function App() {
   const playStatsRef = useRef(null);
   if (!playStatsRef.current) { try { playStatsRef.current = JSON.parse(localStorage.getItem('velocity.playStats') || '{}') || {}; } catch { playStatsRef.current = {}; } }
   const recordPlayStat = (t) => { if (!t || !t.id) return; try { const s = playStatsRef.current; const e = s[t.id] || {}; s[t.id] = { count: (e.count || 0) + 1, last: Date.now(), title: t.title || e.title || '', artist: t.artist || e.artist || '', cover: stripLocalImageUrl(t.cover) || e.cover || '', durationSeconds: t.durationSeconds || t.duration || e.durationSeconds || 0 }; playStatsRef.current = capStats(s); saveLocal('velocity.playStats', playStatsRef.current); } catch {} };
-  const savePending = () => { try { saveLocal('velocity.pendingDl', [...pendingRef.current]); } catch {} };
+  const savePending = useCallback(() => { try { saveLocal('velocity.pendingDl', [...pendingRef.current]); } catch {} }, []);
 
   // preferencias persistentes
   const [themeKey, setThemeKey] = usePersisted('velocity.theme', 'emerald');
@@ -198,7 +198,6 @@ export default function App() {
     recent, setRecent,
     savedAlbums,
     savedPlaylists,
-    homeRows,
     setCatVer,
   } = useLibraryStoreBindings();
 
@@ -237,7 +236,7 @@ export default function App() {
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState(() => new Set());
   const toastTimer = useRef(null);
-  const showToast = (m) => { setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(''), 2400); };
+  const showToast = useCallback((m) => { setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(''), 2400); }, []);
 
   // ── Importación de playlists (URL de YouTube / lista en texto) ──
   const {
@@ -365,7 +364,7 @@ export default function App() {
       setAuthed(false);
       showToast('Tu sesión expiró. Inicia sesión de nuevo.');
     });
-    homeRows.forEach(sec => (sec.mixes || []).forEach(m => (m.tracks || []).forEach(cacheTrack))); // hidratar caché del feed guardado
+    useLibraryStore.getState().homeRows.forEach(sec => (sec.mixes || []).forEach(m => (m.tracks || []).forEach(cacheTrack))); // hidratar caché del feed guardado
     (async () => {
       try {
         // Almacenamiento persistente ANTES de cualquier lectura: evita que el
@@ -549,7 +548,6 @@ export default function App() {
   // ── Descargas offline: extraídas a useDownloads ──
   const { download, downloadMany, removeDownload, clearDownloads, getDownloads, dismissDownload } = useDownloads({ quality, showToast, pendingRef, savePending, authed, downloadsHydratedRef });
 
-  useEffect(() => { homeRowsRef.current = homeRows; }, [homeRows]);
 
   // Construye la continuación de la cola al llegar al final: si venimos de una
   // mezcla, salta a OTRA mezcla relacionada del feed (más variedad); si no,
@@ -557,7 +555,7 @@ export default function App() {
   const buildContinuation = async (currentTrack, ids) => {
     const sess = mixSessionRef.current;
     if (sess && sess.label) {
-      const allMixes = (homeRowsRef.current || []).flatMap(s => s.mixes || []);
+      const allMixes = useLibraryStore.getState().homeRows.flatMap(s => s.mixes || []);
       const recentArtists = new Set(ids.slice(-12).map(id => (trackById(id)?.artist || '').toLowerCase()).filter(Boolean));
       const candidates = allMixes.filter(m => m.label && !sess.used.has(m.label) && (m.tracks || []).length >= 4);
       const related = candidates.find(m => (m.tracks || []).some(t => recentArtists.has((t.artist || '').toLowerCase())))
@@ -705,9 +703,9 @@ export default function App() {
   const deleteAccount = async () => { try { await api.deleteAccount(); } catch {} onLogout(); };
 
   // ── Selección múltiple ──
-  const toggleSelect = (id) => setSelection(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const startSelection = (id) => { setSelecting(true); setSelection(new Set(id ? [id] : [])); };
-  const clearSelection = () => { setSelecting(false); setSelection(new Set()); };
+  const toggleSelect = useCallback((id) => setSelection(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }), []);
+  const startSelection = useCallback((id) => { setSelecting(true); setSelection(new Set(id ? [id] : [])); }, []);
+  const clearSelection = useCallback(() => { setSelecting(false); setSelection(new Set()); }, []);
 
   // El % de progreso lo calculan los componentes que lo pintan (PlayerBar,
   // MiniPlayerBar, ExpandedPlayer) suscritos al store por selector; App no.
@@ -743,12 +741,12 @@ export default function App() {
   // Letra: se MUESTRA en cualquier pista (ExpandedPlayer online).
   // Offline (IDB) solo biblioteca — backfill al reproducir si ya está en Me gusta /
   // playlist / mezcla. El pack principal se dispara al AÑADIR (useLibraryActions).
-  const trackInLibrary = Boolean(track && (
+  const trackInLibrary = useMemo(()=>Boolean(track && (
     favs.includes(track.id)
     || playlists.some((p) => (p.trackIds || []).includes(track.id))
     || (savedPlaylists || []).some((p) => (p.trackIds || []).includes(track.id))
     || (savedAlbums || []).some((a) => (a.trackIds || []).includes(track.id))
-  ));
+  )), [track?.id,favs,playlists,savedPlaylists,savedAlbums]);
   useEffect(() => {
     if (!authed || !track?.id || !trackInLibrary) return;
     let cancel = false;
@@ -758,20 +756,30 @@ export default function App() {
     return () => { cancel = true; };
   }, [authed, track?.id, trackInLibrary, track]);
 
+  const events = useEventHandlers({
+    play, toggleFav, goMix, startAiDj, setOnboardPrefs, addSearch, removeSearch, goArtist, goAlbum,
+    goPlaylist, addToQueue, removeFromQueueToast, downloadMany, hydrateTracks, createPlaylist,
+    removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist, onLogout, installApp, goWrapped,
+    addPalette, updatePalette, deletePalette, saveProfileName, deleteAccount, saveAvatar,
+    removeDownload, clearDownloads, getDownloads, download, dismissDownload, togglePlay, next, prev,
+    seek,
+    expand:()=>setExpanded(true), close:()=>setExpanded(false), queue:()=>setShowQueue(true),
+  });
+
   if (!authed) return <AuthScreen onAuthed={handleAuthed} T={T} />;
 
   // NAV es constante: vive en el módulo (ver NAV_ITEMS) para no crear un array
   // nuevo en cada render, que rompería el memo de Sidebar.
   const NAV = NAV_ITEMS;
 
-  const playerProps = { track, playing, togglePlay, next, prev, dur, seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav, T, loadingAudio, nextCover, prevCover };
+  const playerProps = { track, playing, togglePlay:events.togglePlay, next:events.next, prev:events.prev, dur, seek:events.seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav:events.toggleFav, T, loadingAudio, nextCover, prevCover };
 
   const Content = <>
     <TabHost tab={tab} hidden={!!view}>{{
-      home: <HomeTab T={T} play={play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
-      search: <SearchTab T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={addSearch} removeSearch={removeSearch} goArtist={goArtist} goAlbum={goAlbum} goPlaylist={goPlaylist} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} backendDown={backendDown} setTab={setTab} />,
-      library: <LibraryTab T={T} play={play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={downloadMany} goAlbum={goAlbum} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={hydrateTracks} createPlaylist={createPlaylist} removeFromPlaylist={removeFromPlaylist} deletePlaylist={deletePlaylist} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} />,
-      profile: <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={onLogout} installApp={installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={addPalette} updatePalette={updatePalette} deletePalette={deletePalette} displayName={displayName} saveProfileName={saveProfileName} deleteAccount={deleteAccount} avatar={avatar} saveAvatar={saveAvatar} removeDownload={removeDownload} clearDownloads={clearDownloads} getDownloads={getDownloads} retryDownload={download} dismissDownload={dismissDownload} />,
+      home: <HomeTab T={T} play={events.play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={events.toggleFav} goMix={events.goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={events.startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={events.setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
+      search: <SearchTab T={T} play={events.play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={events.toggleFav} recentSearches={recentSearches} addSearch={events.addSearch} removeSearch={events.removeSearch} goArtist={events.goArtist} goAlbum={events.goAlbum} goPlaylist={events.goPlaylist} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} backendDown={backendDown} setTab={setTab} />,
+      library: <LibraryTab T={T} play={events.play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={events.toggleFav} downloadMany={events.downloadMany} goAlbum={events.goAlbum} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={events.hydrateTracks} createPlaylist={events.createPlaylist} removeFromPlaylist={events.removeFromPlaylist} deletePlaylist={events.deletePlaylist} savePlaylist={events.savePlaylist} unsavePlaylist={events.unsavePlaylist} />,
+      profile: <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={events.onLogout} installApp={events.installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={events.goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={events.addPalette} updatePalette={events.updatePalette} deletePalette={events.deletePalette} displayName={displayName} saveProfileName={events.saveProfileName} deleteAccount={events.deleteAccount} avatar={avatar} saveAvatar={events.saveAvatar} removeDownload={events.removeDownload} clearDownloads={events.clearDownloads} getDownloads={events.getDownloads} retryDownload={events.download} dismissDownload={events.dismissDownload} />,
     }}</TabHost>
     {view && (view.type === 'wrapped' ? <WrappedView T={T} setView={setView} play={play} playStats={playStatsRef.current} /> : <DetailView view={view} T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} setView={setView} detailLoading={detailLoading} detailData={detailData} downloadMany={downloadMany} saveAlbum={saveAlbum} unsaveAlbum={unsaveAlbum} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} />)}
   </>;
@@ -794,9 +802,9 @@ export default function App() {
   );
 
   const expandedPlayer = (
-    <ExpandedPlayer open={expanded} onClose={() => setExpanded(false)} {...playerProps} audioRef={audioRef}
+    <ExpandedPlayer open={expanded} onClose={events.close} {...playerProps} audioRef={audioRef}
       glow={glow} quality={quality} compact={!wide} desktop={wide} onAdd={setAddTarget} onMenu={setMenuTarget}
-      onQueue={() => setShowQueue(true)} outputs={outputs} sinkId={sinkId} setOutput={setSinkId}
+      onQueue={events.queue} outputs={outputs} sinkId={sinkId} setOutput={setSinkId}
       lyricOffset={lyricOffset} setLyricOffset={setLyricOffset} inLibrary={trackInLibrary} />
   );
   const addModal = <AddToPlaylistModal trackId={addTarget} onClose={() => { setAddTarget(null); if (selecting) clearSelection(); }} playlists={playlists} createPlaylist={createPlaylist} addToPlaylist={addToPlaylist} removeFromPlaylist={removeFromPlaylist} T={T} />;
@@ -839,7 +847,7 @@ export default function App() {
             <div style={{ maxWidth:1080, height:'100%', width:'100%', minWidth:0, margin:'0 auto', padding:'clamp(16px, 2vw + 8px, 30px) var(--pad-page) clamp(24px, 3vw + 8px, 40px)' }}>{Content}</div>
           </main>
         </div>
-        <PlayerBar {...playerProps} onExpand={() => setExpanded(true)} onMenu={setMenuTarget} onQueue={() => setShowQueue(true)} />
+        <PlayerBar {...playerProps} onExpand={events.expand} onMenu={setMenuTarget} onQueue={events.queue} />
         {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{offlineBanner}{importModal}{importBanner}{importResultModal}
         <Toast msg={toast} T={T} />
       </div>
@@ -856,7 +864,7 @@ export default function App() {
 
         {track && (
           <div style={{ flexShrink:0, padding:'8px var(--pad-page) 6px' }}>
-            <MiniPlayerBar track={track} playing={playing} togglePlay={togglePlay} loadingAudio={loadingAudio} T={T} setExpanded={setExpanded} setMenuTarget={setMenuTarget} next={next} prev={prev} />
+            <MiniPlayerBar track={track} playing={playing} togglePlay={events.togglePlay} loadingAudio={loadingAudio} T={T} setExpanded={setExpanded} setMenuTarget={setMenuTarget} next={next} prev={prev} />
           </div>
         )}
 

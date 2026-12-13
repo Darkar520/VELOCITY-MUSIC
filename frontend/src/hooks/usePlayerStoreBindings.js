@@ -82,7 +82,6 @@ export function usePlayerStoreBindings() {
   const outputs = usePlayerStore((s) => s.outputs);
   const sinkId = usePlayerStore((s) => s.sinkId);
   const downloaded = usePlayerStore((s) => s.downloaded);
-  const downloading = usePlayerStore((s) => s.downloading);
 
   const setTrack = useCallback(makeSetter('track'), []);
   const setPlaying = useCallback(makeSetter('playing'), []);
@@ -152,7 +151,7 @@ export function usePlayerStoreBindings() {
     outputs, setOutputs,
     sinkId, setSinkId,
     downloaded, setDownloaded,
-    downloading, setDownloading,
+    setDownloading,
   };
 }
 

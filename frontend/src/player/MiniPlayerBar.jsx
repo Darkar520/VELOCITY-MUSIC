@@ -6,7 +6,7 @@ import { Spinner, CoverImg } from '../components.jsx';
 import { bestCoverFor } from '../catalog.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
-export function MiniPlayerBar({
+export const MiniPlayerBar = React.memo(function MiniPlayerBar({
   track: trackProp,
   playing: playingProp,
   togglePlay: togglePlayProp,
@@ -73,4 +73,4 @@ export function MiniPlayerBar({
       <button aria-label="Más" onClick={e=>{ e.stopPropagation(); if (track?.id) setMenuTarget(track.id); }} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', padding:4 }}><Icon.Dots c="var(--txt-1)" sz={19} /></button>
     </div>
   );
-}
+});

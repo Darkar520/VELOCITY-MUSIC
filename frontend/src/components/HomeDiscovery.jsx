@@ -15,7 +15,7 @@ const mixArtwork = tracks => {
   return bestCoverFor(track?.id, track?.cover);
 };
 
-export function HomeDiscovery({active=true,rows,prefs,personalShelves=[],shelfKey='',play,goMix,onMenu,onToggleFav,favs=[],loading,retry,onEditPrefs,offline=false}) {
+export const HomeDiscovery = React.memo(function HomeDiscovery({active=true,rows,prefs,personalShelves=[],shelfKey='',play,goMix,onMenu,onToggleFav,favs=[],loading,retry,onEditPrefs,offline=false}) {
   const {firstRef,repeatRef}=useFeedLoop(rows.length,active);
   const songSnapshot=useRef(null);
   const shelfSnapshot=useRef(null);
@@ -131,4 +131,4 @@ export function HomeDiscovery({active=true,rows,prefs,personalShelves=[],shelfKe
     </div>
     <div ref={repeatRef} aria-hidden="true" style={{height:moreStatus==='empty'?'100dvh':1}}/>
   </div>;
-}
+});

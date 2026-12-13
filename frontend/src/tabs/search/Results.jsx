@@ -1,5 +1,6 @@
+import {useTabSelector} from '../TabHost.jsx';
 import {VirtualList} from '../../components/VirtualList.jsx';
-import {useEffect,useRef} from 'react';
+import {useEffect,useRef,useMemo} from 'react';
 import {CoverImg,Spinner,TrackRow} from '../../components.jsx';
 import {usePlayerStore} from '../../store/playerStore.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
@@ -31,11 +32,12 @@ function More({search}) {
 
 export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,goPlaylist,
   addToTarget,onMenu,selecting,selection,toggleSelect,startSelection,addToQueue,removeFromQueue}) {
-  const favs = useLibraryStore(s=>s.favs);
-  const track = usePlayerStore(s=>s.track);
-  const playing = usePlayerStore(s=>s.playing);
-  const downloaded = usePlayerStore(s=>s.downloaded);
-  const downloading = usePlayerStore(s=>s.downloading);
+  const favs = useTabSelector(useLibraryStore, s=>s.favs);
+  const favSet = useMemo(()=>new Set(favs),[favs]);
+  const track = useTabSelector(usePlayerStore, s=>s.track);
+  const playing = useTabSelector(usePlayerStore, s=>s.playing);
+  const downloaded = useTabSelector(usePlayerStore, s=>s.downloaded);
+  const downloading = useTabSelector(usePlayerStore, s=>s.downloading);
   const {params,submittedQuery,submit,loading} = search;
   const correction = data.correction;
   const filter = value=>submit(submittedQuery,value);
@@ -43,7 +45,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
     <div key={index} className={'vm-recording vm-'+item.type}>
       {item.type !== 'song' && <span>{labels[item.type]}</span>}
       <TrackRow track={item} active={item.id===track?.id} playing={playing} T={T} onClick={()=>choose(item)}
-        onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(item.id)} onAdd={addToTarget}
+        onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favSet.has(item.id)} onAdd={addToTarget}
         onMenu={onMenu} downloaded={downloaded.has(item.id)} downloading={downloading.has(item.id)}
         selecting={selecting} selected={selection?.has(item.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />
     </div> :

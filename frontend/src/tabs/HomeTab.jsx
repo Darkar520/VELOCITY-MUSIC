@@ -1,3 +1,4 @@
+import {useTabSelector} from './TabHost.jsx';
 import React, { useState } from 'react';
 import { ONBOARDING_GENRES } from '../constants.js';
 import { hex2rgba, grad, dedupeByTitle } from '../helpers.js';
@@ -15,17 +16,17 @@ import { usePersonalizedShelves } from '../hooks/usePersonalizedShelves.js';
 import { cacheIdentity } from '../favoriteOutbox.js';
 import { getToken } from '../api.js';
 
-export function HomeTab({ active=true, T, play, track: trackProp, playing: playingProp, onMenu, onToggleFav, goMix, displayName, avatar, email, setTab, startAiDj, onboardPrefs, setOnboardPrefs, recentSearches = [], backendDown }) {
+export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track: trackProp, playing: playingProp, onMenu, onToggleFav, goMix, displayName, avatar, email, setTab, startAiDj, onboardPrefs, setOnboardPrefs, recentSearches = [], backendDown }) {
   // Library store
-  const favs = useLibraryStore((s) => s.favs);
-  const recent = useLibraryStore((s) => s.recent);
-  const homeRows = useLibraryStore((s) => s.homeRows);
-  const homeLoading = useLibraryStore((s) => s.homeLoading);
-  const catVer = useLibraryStore((s) => s.catVer);
+  const favs = useTabSelector(useLibraryStore, (s) => s.favs);
+  const recent = useTabSelector(useLibraryStore, (s) => s.recent);
+  const homeRows = useTabSelector(useLibraryStore, (s) => s.homeRows);
+  const homeLoading = useTabSelector(useLibraryStore, (s) => s.homeLoading);
+  const catVer = useTabSelector(useLibraryStore, (s) => s.catVer);
   // Player: props de App tienen prioridad (fuente de verdad del playback)
-  const storeTrack = usePlayerStore((s) => s.track);
-  const storePlaying = usePlayerStore((s) => s.playing);
-  const downloaded = usePlayerStore((s) => s.downloaded);
+  const storeTrack = useTabSelector(usePlayerStore, (s) => s.track);
+  const storePlaying = useTabSelector(usePlayerStore, (s) => s.playing);
+  const downloaded = useTabSelector(usePlayerStore, (s) => s.downloaded);
   const track = trackProp ?? storeTrack;
   const playing = playingProp ?? storePlaying;
   const toggleFav = onToggleFav || (() => {});
@@ -237,7 +238,7 @@ export function HomeTab({ active=true, T, play, track: trackProp, playing: playi
       {!showOnboarding && (onboardPrefs !== null || recent.length > 0 || favs.length > 0) && <HomeDiscovery active={active} onEditPrefs={editPrefs} rows={homeRows} prefs={onboardPrefs} personalShelves={personalShelves} shelfKey={JSON.stringify([personalAccount,recentSearches])} play={play} goMix={goMix} onMenu={onMenu} onToggleFav={toggleFav} favs={favs} loading={homeLoading} offline={backendDown} retry={() => useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce + 1)} />}
     </div>
   );
-}
+});
 
 // ═══════════════════════════════════════════════════════════════
 // SEARCH TAB

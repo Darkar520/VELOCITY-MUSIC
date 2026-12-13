@@ -55,6 +55,7 @@ it('preserves HomeTab across details and tab changes without committing to hidde
   commits.mockClear();
   for (const tab of ['library','profile','search','library']) rerender(show(tab));
   rerender(show('home',true));
+  act(()=>useLibraryStore.setState({catVer:42, recent:['hidden']}));
   expect(commits).not.toHaveBeenCalled();
   rerender(show('home'));
   expect(container.querySelector('[data-tab=home]').firstElementChild).toBe(first);

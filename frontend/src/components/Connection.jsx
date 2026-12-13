@@ -35,7 +35,11 @@ const normalizeHex = (color, fallback) => {
 };
 
 export function ConnectionSettings({ T }) {
-  const { manualOffline, setManualOffline, offlineReason, bannerDismissed, dismissBanner } = useConnectionStore();
+  const manualOffline = useConnectionStore(s=>s.manualOffline);
+  const setManualOffline = useConnectionStore(s=>s.setManualOffline);
+  const offlineReason = useConnectionStore(s=>s.offlineReason);
+  const bannerDismissed = useConnectionStore(s=>s.bannerDismissed);
+  const dismissBanner = useConnectionStore(s=>s.dismissBanner);
   const safeT = T && typeof T === 'object' ? T : {};
   const accent = normalizeHex(safeT.accent, STATUS_COLORS.online);
   const theme = { ...safeT, accent, accent2: normalizeHex(safeT.accent2, accent) };
@@ -125,7 +129,11 @@ export function ConnectionSettings({ T }) {
   );
 }
 export function OfflineBanner() {
-  const { offlineReason, manualOffline, bannerDismissed, setManualOffline, dismissBanner } = useConnectionStore();
+  const offlineReason = useConnectionStore(s=>s.offlineReason);
+  const manualOffline = useConnectionStore(s=>s.manualOffline);
+  const bannerDismissed = useConnectionStore(s=>s.bannerDismissed);
+  const setManualOffline = useConnectionStore(s=>s.setManualOffline);
+  const dismissBanner = useConnectionStore(s=>s.dismissBanner);
   if (!offlineReason || bannerDismissed) return null;
   return <aside className="fade-up" aria-label="Estado de conexión" style={{position:'fixed', top:'env(safe-area-inset-top, 0px)',
     left:0,right:0,zIndex:125,display:'flex',alignItems:'center',gap:8,padding:12,background:'var(--surf-0)',boxShadow:'0 4px 16px #0006'}}>

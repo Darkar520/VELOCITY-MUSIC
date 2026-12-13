@@ -433,7 +433,7 @@ async function metadataSnapshot() {
       }
       if (!paged || page.length < 64) break;
       range = IDBKeyRange.lowerBound(page.at(-1).id, true);
-    } while (true);
+    } while (range);
   }
   if (!records.length) {
     // Pre-v3 libraries and records with missing sizes only. Never bulk-read audio.

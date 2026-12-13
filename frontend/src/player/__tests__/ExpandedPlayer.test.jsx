@@ -116,6 +116,7 @@ describe('ExpandedPlayer', () => {
     const root = container.firstChild;
     expect(root.style.opacity).toBe('0');
     expect(root.style.pointerEvents).toBe('none');
+    expect(root.childElementCount).toBe(0);
   });
 
   it('abierto es interactivo (opacity 1)', () => {

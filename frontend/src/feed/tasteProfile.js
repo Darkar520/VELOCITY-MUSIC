@@ -52,12 +52,17 @@ Object.assign(ROSTERS, {
 });
 const aliases = { 'Pop en Inglés':'Pop', Alternativo:'Rock Alternativo', 'Indie Pop':'Indie' };
 export const artistIdentity = name => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const genresCache = new Map();
 export function genreArtists(genres = []) {
+  const key = JSON.stringify(genres.map(g=>g.label));
+  if (genresCache.has(key)) return genresCache.get(key);
   const groups = genres.map(g => (ROSTERS[aliases[g.label] || g.label] || []).map(name => ({name, genre:g.label, _key:artistIdentity(name), artistId:null, thumbnail:null})));
   const result=[], seen=new Set();
   for(let i=0;i<16;i++) for(const group of groups) {
     const a=group[i]; if(a && !seen.has(a._key)){seen.add(a._key);result.push(a);}
   }
+  if (genresCache.size >= 64) genresCache.delete(genresCache.keys().next().value);
+  genresCache.set(key,result);
   return result;
 }
 export function preferenceKey(prefs) {

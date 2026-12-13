@@ -111,7 +111,7 @@ export function persistAudioEvent(store, audio, event) {
 }
 
 export function persistClock(store, audio) {
-  const delay = last + 1000 - performance.now();
+  const delay = last + 6000 - performance.now();
   if (delay <= 0) flushPlayer(store, audio);
   else if (!trailing) trailing = setTimeout(() => flushPlayer(store, audio), delay);
 }

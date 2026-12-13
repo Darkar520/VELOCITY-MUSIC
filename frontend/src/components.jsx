@@ -83,16 +83,19 @@ export function DownloadAllButton({ ids, downloaded, downloading, onClick, T, la
 // Las carátulas fuera de pantalla se cargan al acercarse al viewport.
 // El destacado puede pedir eager y prioridad alta explícitamente. La prioridad
 // baja por defecto evita que listas largas compitan con el stream de audio.
-export function CoverImg(props) {
+export const CoverImg = React.memo(function CoverImg(props) {
   const manual = useConnectionStore(s => s.manualOffline);
   return <CoverResource key={`${props.src}:${props.size}:${manual}`} {...props} manual={manual} />;
-}
+});
 
 function CoverResource({ src, alt = '', radius = 12, className = '', style, size = 512, eager = false, priority = 'low', manual }) {
   const [step, setStep] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const retries = useRef(0);
   const [cached, setCached] = useState(null);
+  const priorityRef = React.useCallback(node => {
+    if (node) node.fetchPriority = priority;
+  }, [priority]);
   const local = src?.startsWith?.('/offline-artwork/');
   const needsBlob = local && (!navigator.serviceWorker?.controller || step === 1);
   const remote = !local && !/^(data:|blob:)/.test(src);
@@ -140,7 +143,7 @@ function CoverResource({ src, alt = '', radius = 12, className = '', style, size
   }, [step, src, size, manual, remote]);
   return (
     <div style={{ position:'relative', overflow:'hidden', borderRadius:radius, background:'var(--surf-2)', flexShrink:0, ...style }}>
-      <img key={attempt} src={real} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" fetchpriority={priority} className={className}
+      <img key={attempt} src={real} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" ref={priorityRef} className={className}
         onLoad={event => { event.currentTarget.style.opacity = '1'; }}
         onError={() => setStep(step === 0 && !needsBlob && (local || hiResCover(src, size) !== src) ? 1 : 2)}
         referrerPolicy="no-referrer"
@@ -159,7 +162,7 @@ export const SectionHeader = ({ label, accent, action }) => (
   </div>
 );
 
-export function TrackRow({ track, active, playing, T, onClick, onFav, faved, onAdd, onRemove, onMenu, downloaded, downloading, selecting, selected, onSelect, onSwipeQueue, onSwipeRemove }) {
+export const TrackRow = React.memo(function TrackRow({ track, active, playing, T, onClick, onFav, faved, onAdd, onRemove, onMenu, downloaded, downloading, selecting, selected, onSelect, onSwipeQueue, onSwipeRemove }) {
   const [dragX, setDragX] = useState(0);
   const sx = useRef(0), sy = useRef(0), swiping = useRef(false), moved = useRef(false);
   const canSwipe = (!!onSwipeQueue || !!onSwipeRemove) && !selecting;
@@ -219,9 +222,9 @@ export function TrackRow({ track, active, playing, T, onClick, onFav, faved, onA
       </div>
     </div>
   );
-}
+});
 
-export function MediaCard({ cover, title, subtitle, T, onClick, onPlay, onFav, onMenu, faved }) {
+export const MediaCard = React.memo(function MediaCard({ cover, title, subtitle, T, onClick, onPlay, onFav, onMenu, faved }) {
   return (
     <div className="card-hover media-card" style={{ flexShrink:0, width:'var(--card-w)' }}>
       <div onClick={onClick} style={{ position:'relative', width:'100%', aspectRatio:'1', borderRadius:18, marginBottom:9, cursor:'pointer', boxShadow:'0 8px 22px #0007' }}>
@@ -241,10 +244,10 @@ export function MediaCard({ cover, title, subtitle, T, onClick, onPlay, onFav, o
       <div style={{ fontSize:'var(--fs-xs)', color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{subtitle}</div>
     </div>
   );
-}
+});
 
 // Tarjeta de mezcla/playlist (collage de carátulas).
-export function MixCard({ mix, T, onPlay, onOpen }) {
+export const MixCard = React.memo(function MixCard({ mix, T, onPlay, onOpen }) {
   const tracks = mix.tracks || [];
   const label = String(mix.label || mix.title || 'Mezcla').replace(/^Mezcla · /, '');
   let covers = [...new Set(tracks.map(t => t.cover).filter(c => c && c !== FALLBACK_COVER))].slice(0, 4);
@@ -265,7 +268,7 @@ export function MixCard({ mix, T, onPlay, onOpen }) {
       <div style={{ fontSize:'var(--fs-xs)', color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{artists || `${tracks.length} canciones`}</div>
     </div>
   );
-}
+});
 
 export function RangeSlider({ value, min, max, onChange, accent, step=1, ariaLabel }) {
   const pct = ((value - min) / (max - min)) * 100;

@@ -1,3 +1,4 @@
+import React from 'react';
 import {useState} from 'react';
 import {api} from '../api.js';
 import {GENRES} from '../constants.js';
@@ -7,7 +8,7 @@ import {Results} from './search/Results.jsx';
 import {useMusicSearch,prepareRow} from './search/useMusicSearch.js';
 import './search/search.css';
 
-export function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, removeSearch, goArtist,
+export const SearchTab = React.memo(function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, removeSearch, goArtist,
   goAlbum, goPlaylist, goMix, backendDown, ...actions}) {
   const toggleFav = onToggleFav || (()=>{});
   const effectiveOffline = useConnectionStore(s=>s.effectiveOffline);
@@ -74,4 +75,4 @@ export function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, r
         style={{'--genre':g.color}}>{g.label}</button>)}</div>
     </>}
   </section>;
-}
+});

@@ -1,4 +1,5 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useTabSelector} from '../TabHost.jsx';
+import {useCallback, useMemo, useDeferredValue, useEffect, useRef, useState} from 'react';
 import {api} from '../../api.js';
 import {normalizeTrack,trackById} from '../../catalog.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
@@ -12,22 +13,27 @@ export function prepareRow(row) {
   return {...row,...normalizeTrack(row)};
 }
 
-export function localResults(query, library, downloaded) {
-  const terms = norm(query).split(/\s+/);
+export function createSearchIndex(library, downloaded) {
   const collections = [...library.playlists,...library.savedPlaylists,...library.savedAlbums];
   const ids = new Set([...downloaded,...library.favs,...library.recent,...collections.flatMap(c=>c.trackIds || [])]);
-  const matches = row => terms.every(word=>norm([row.title,row.artist,row.album].join(' ')).includes(word));
   const tracks = [...ids].map(trackById).filter(Boolean);
-  const blocks = tracks.filter(matches).map(t=>({...t,type:'song'}));
+  const text = (row,title=row.title) => norm([title,row.artist,row.album].join(' '));
+  const entries = tracks.map(track => ({words:text(track), item:{...track,type:'song'}}));
   for (const c of collections) {
     const title = c.name || c.label || c.title || c.album;
     if (!title) continue;
-    if (!matches({...c,title})) continue;
     const group = c.trackIds?.map(trackById).filter(Boolean) || (c.albumId ? tracks.filter(t=>t.albumId===c.albumId) : []);
-    blocks.push({type:c.albumId ? 'album' : 'playlist',title,cover:c.cover,subtitle:c.albumId?'Álbum guardado':'En tu biblioteca',
-      tracks:group, playlistId:c.playlistId, local:true});
+    entries.push({words:text(c,title), item:{type:c.albumId ? 'album' : 'playlist', title,cover:c.cover,
+      subtitle:c.albumId?'Álbum guardado':'En tu biblioteca',tracks:group, playlistId:c.playlistId,local:true}});
   }
-  return {...empty,blocks};
+  return entries;
+}
+
+export function localResults(query, library, downloaded, index) {
+  if (!query.trim()) return empty;
+  const terms = norm(query).split(/\s+/);
+  const entries = index || createSearchIndex(library,downloaded);
+  return {...empty,blocks:entries.filter(({words})=>terms.every(word=>words.includes(word))).map(row=>row.item)};
 }
 
 export function useMusicSearch(offline) {
@@ -39,8 +45,19 @@ export function useMusicSearch(offline) {
   const [moreError,setMoreError] = useState('');
   const [moreLoading,setMoreLoading] = useState(false);
   const moreRef = useRef();
-  const library = useLibraryStore();
-  const downloaded = usePlayerStore(s=>s.downloaded);
+  const deferred = useDeferredValue(draft);
+  const needed = offline && !!deferred.trim();
+  const favs = useTabSelector(useLibraryStore,s=>needed && s.favs);
+  const recent = useTabSelector(useLibraryStore,s=>needed && s.recent);
+  const savedPlaylists = useTabSelector(useLibraryStore,s=>needed && s.savedPlaylists);
+  const savedAlbums = useTabSelector(useLibraryStore,s=>needed && s.savedAlbums);
+  const playlists = useTabSelector(useLibraryStore,s=>needed && s.playlists);
+  const version = useTabSelector(useLibraryStore,s=>needed && s.catVer);
+  const downloaded = useTabSelector(usePlayerStore,s=>needed && s.downloaded);
+  const index = useMemo(()=>needed
+    ? createSearchIndex({favs,recent,savedPlaylists,savedAlbums,playlists},downloaded) : [],
+    [needed,favs,recent,savedPlaylists,savedAlbums,playlists,version,downloaded]);
+  const local = useMemo(()=>offline ? localResults(deferred,null,null,index) : empty,[deferred,index,offline]);
   const submittedQuery = request.q;
   const submit = (q,params='') => {
     setDraft(q);
@@ -96,5 +113,5 @@ export function useMusicSearch(offline) {
     }
   },[data.continuation,offline]);
   return {draft, setDraft, submittedQuery, submit, params:request.params, loading, error,
-    moreLoading, moreError, loadMore, data:offline ? localResults(draft,library,downloaded) : data};
+    moreLoading, moreError, loadMore, data:offline ? local : data};
 }

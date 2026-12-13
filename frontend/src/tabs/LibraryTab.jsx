@@ -1,3 +1,4 @@
+import {useTabSelector} from './TabHost.jsx';
 import {VirtualList} from '../components/VirtualList.jsx';
 import React, { useState, useEffect } from 'react';
 import { hex2rgba, grad } from '../helpers.js';
@@ -8,17 +9,18 @@ import { SearchBar } from './SearchBar.jsx';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
-export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget, onMenu, onToggleFav, downloadMany, goAlbum, goMix, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue, setShowImport, hydrateTracks, createPlaylist, removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist }) {
-  useLibraryStore(s => s.catVer);
-  const favs = useLibraryStore((s) => s.favs);
-  const playlists = useLibraryStore((s) => s.playlists);
-  const savedAlbums = useLibraryStore((s) => s.savedAlbums);
-  const savedPlaylists = useLibraryStore((s) => s.savedPlaylists);
+export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget, onMenu, onToggleFav, downloadMany, goAlbum, goMix, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue, setShowImport, hydrateTracks, createPlaylist, removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist }) {
+  useTabSelector(useLibraryStore, s => s.catVer);
+  const favs = useTabSelector(useLibraryStore, (s) => s.favs);
+  const favSet = React.useMemo(() => new Set(favs), [favs]);
+  const playlists = useTabSelector(useLibraryStore, (s) => s.playlists);
+  const savedAlbums = useTabSelector(useLibraryStore, (s) => s.savedAlbums);
+  const savedPlaylists = useTabSelector(useLibraryStore, (s) => s.savedPlaylists);
   // Player store
-  const track = usePlayerStore((s) => s.track);
-  const playing = usePlayerStore((s) => s.playing);
-  const downloaded = usePlayerStore((s) => s.downloaded);
-  const downloading = usePlayerStore((s) => s.downloading);
+  const track = useTabSelector(usePlayerStore, (s) => s.track);
+  const playing = useTabSelector(usePlayerStore, (s) => s.playing);
+  const downloaded = useTabSelector(usePlayerStore, (s) => s.downloaded);
+  const downloading = useTabSelector(usePlayerStore, (s) => s.downloading);
   const toggleFav = onToggleFav || (() => {});
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -92,7 +94,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
             <VirtualList key={openPlaylist} items={filtered}>{t => (
               <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T}
                 onClick={() => play(t, pl.trackIds, { from: fromForOpenPlaylist(openPlaylist) })}
-                onFav={toggleFav} faved={favs.includes(t.id)} onMenu={onMenu}
+                onFav={toggleFav} faved={favSet.has(t.id)} onMenu={onMenu}
                 downloaded={downloaded.has(t.id)} downloading={downloading.has(t.id)}
                 selecting={selecting} selected={selection.has(t.id)} onSelect={toggleSelect}
                 onRemove={isLiked || isSaved ? undefined : (id => removeFromPlaylist(pl.id, id))} onSwipeQueue={addToQueue} onSwipeRemove={removeFromQueue} />
@@ -168,7 +170,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
       )}
     </div>
   );
-}
+});
 
 // ═══════════════════════════════════════════════════════════════
 // PROFILE / YO TAB

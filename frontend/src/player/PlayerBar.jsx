@@ -11,7 +11,7 @@ import { bestCoverFor } from '../catalog.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { usePageVisible } from '../hooks.js';
 
-export function PlayerBar({
+export const PlayerBar = React.memo(function PlayerBar({
   track: trackProp, playing: playingProp, togglePlay: togglePlayProp,
   next, prev, time: timeProp, dur: durProp, seek: seekProp,
   vol: volProp, setVol: setVolProp, shuffle: shuffleProp, setShuffle: setShuffleProp,
@@ -97,6 +97,6 @@ export function PlayerBar({
       </div>
     </div>
   );
-}
+});
 
 export default PlayerBar;

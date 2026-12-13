@@ -45,6 +45,18 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('useLibrarySync account isolation', () => {
+  it('coalesces edits and flushes the latest account snapshot before pagehide',async()=>{
+    const key='velocity.lib.saved@example.com';
+    localStorage.setItem(key,JSON.stringify({favs:['initial']}));
+    renderHook(()=>useLibrarySync({authed:true,offline:true,email:'saved@example.com'}));
+    await act(async()=>{});
+    act(()=>useLibraryStore.getState().setFavs(['first']));
+    act(()=>useLibraryStore.getState().setFavs(['last']));
+    expect(JSON.parse(localStorage.getItem(key)).favs).toEqual(['initial']);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(JSON.parse(localStorage.getItem(key)).favs).toEqual(['last']);
+  });
+
   it('clears shared library state when authentication is lost', () => {
     useLibraryStore.setState({
       favs: ['account-a'],

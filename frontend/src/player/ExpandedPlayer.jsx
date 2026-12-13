@@ -13,14 +13,22 @@ import { DeviceChip } from './DeviceChip.jsx';
 import './lyrics.css';
 import { translateRecord } from '../lyricsTranslation.js';
 
-export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
-  vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, glow, compact, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
-  const [showLyrics, setShowLyrics] = useState(false);
-  const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
-  const [translationState, setTranslationState] = useState({ status: 'idle' });
-  const pageVisible = usePageVisible();
-  // iOS no permite controlar el volumen por software (solo botones físicos).
-  const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
+function AmbientColor({track,onColor}) {
+  // Color dominante de la portada actual. useDominantColor asume recibir la
+  // imagen por el proxy propio (/img?u=…, mismo origen) para que el canvas no
+  // quede "tainted" y getImageData funcione (ver hooks.js). El enrutado lo hace
+  // hiResCover(): track.cover llega en CRUDO (lh3.googleusercontent.com,
+  // i.ytimg.com…), y con un origen cruzado getImageData lanza SecurityError
+  // siempre → el ambiente caía sistemáticamente al acento del tema.
+  // Reutilizar la misma imagen que CoverSwipe en móvil y escritorio.
+  const dominantColor = useDominantColor(hiResCover(bestCoverFor(track?.id, track?.cover), 900));
+  useEffect(() => { onColor({id:track.id, color:dominantColor}); }, [track.id,dominantColor,onColor]);
+  return null;
+}
+
+export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
+  const {open,track,desktop,compact,glow,T,onClose} = props;
+  const [art, setArt] = useState(null);
   // Deslizar hacia abajo para minimizar (solo móvil, si el panel está arriba del todo).
   const swipeStartY = useRef(null);
   const swipeScrollTop = useRef(0);
@@ -32,6 +40,37 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     swipeStartY.current = null;
     if (!desktop && startedAtTop && dy > 90) onClose();
   };
+  if (!track) return null;
+  const dominantColor = art?.id === track.id ? art.color : null;
+  const ambientR = dominantColor?.r ?? parseInt(T.accent.slice(1,3),16);
+  const ambientG = dominantColor?.g ?? parseInt(T.accent.slice(3,5),16);
+  const ambientB = dominantColor?.b ?? parseInt(T.accent.slice(5,7),16);
+  const ambientRgba = (a) => `rgba(${ambientR},${ambientG},${ambientB},${a})`;
+  const glowF = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
+  const pad = compact ? 'calc(env(safe-area-inset-top, 14px) + 18px) 22px calc(env(safe-area-inset-bottom, 16px) + 26px)' : '52px 26px 36px';
+  const panelStyle = desktop ? { position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', background:`radial-gradient(120% 90% at 50% -10%, ${ambientRgba(glowF * .5)}, transparent 58%), var(--bg-0)`, fontFamily:'Inter,sans-serif' } : {
+    position:'absolute', inset:0, width:'100%', background: `radial-gradient(130% 80% at 50% 0%, ${ambientRgba(glowF * .44)}, transparent 60%), var(--bg-0)`, pointerEvents:open?'auto':'none',
+    transform: open ? 'translateY(0)' : 'translateY(100%)', opacity: open ? 1 : 0,
+    transition:'transform .46s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
+    zIndex:90, display:'flex', flexDirection:'column', padding:pad, overflowY:'auto',
+    boxSizing:'border-box', touchAction:'pan-y',
+  };
+  return (
+      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
+        {open && <><AmbientColor track={track} onColor={setArt} />
+          <PlayerContent {...props} glowF={glowF} ambientRgba={ambientRgba} /></>}
+      </div>
+  );
+});
+
+function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
+  vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
+  const [translationState, setTranslationState] = useState({ status: 'idle' });
+  const pageVisible = usePageVisible();
+  // iOS no permite controlar el volumen por software (solo botones físicos).
+  const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
   const [lyricState, setLyricState] = useState({ status:'idle', synced:[], plain:[] });
   const lyricBoxRef = useRef(null);
   const [lyricViewportHeight, setLyricViewportHeight] = useState(0);
@@ -71,19 +110,6 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     observer.observe(box);
     return () => observer.disconnect();
   }, [open, desktop, showLyrics, track?.id]);
-  // Color dominante de la portada actual. useDominantColor asume recibir la
-  // imagen por el proxy propio (/img?u=…, mismo origen) para que el canvas no
-  // quede "tainted" y getImageData funcione (ver hooks.js). El enrutado lo hace
-  // hiResCover(): track.cover llega en CRUDO (lh3.googleusercontent.com,
-  // i.ytimg.com…), y con un origen cruzado getImageData lanza SecurityError
-  // siempre → el ambiente caía sistemáticamente al acento del tema.
-  // Reutilizar la misma imagen que CoverSwipe en móvil y escritorio.
-  const dominantColor = useDominantColor(hiResCover(bestCoverFor(track?.id, track?.cover), 900));
-  const ambientHex = dominantColor?.hex || T.accent;
-  const ambientR = dominantColor?.r ?? parseInt(T.accent.slice(1,3),16);
-  const ambientG = dominantColor?.g ?? parseInt(T.accent.slice(3,5),16);
-  const ambientB = dominantColor?.b ?? parseInt(T.accent.slice(5,7),16);
-  const ambientRgba = (a) => `rgba(${ambientR},${ambientG},${ambientB},${a})`;
 
   // Al abrir el player: mostrar la carátula por defecto.
   // El usuario cambia a letras manualmente con el toggle.
@@ -248,35 +274,12 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     }
   }, [activeLyric, desktop, lyricState.status, lyricState.synced.length, lyricViewportHeight, showLyrics, track?.id, translationOn, translationState.status]);
 
-  if (!track) return null;
   const pct = dur > 0 ? (time / dur) * 100 : 0;
-  const glowF = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
   // La carátula debe caber por ANCHO y por ALTO. Antes en móvil solo se acotaba
   // por ancho (80vw), así que en apaisado o en pantallas bajas desbordaba y
   // empujaba los controles fuera de la vista. El término 46vh lo impide sin
   // reducir el tamaño en vertical, que es el caso habitual.
   const art = desktop ? 'clamp(170px, 32vh, 300px)' : 'min(80vw, 46vh, 360px)';
-  const pad = compact ? 'calc(env(safe-area-inset-top, 14px) + 18px) 22px calc(env(safe-area-inset-bottom, 16px) + 26px)' : '52px 26px 36px';
-
-  const panelBg = desktop
-    ? `radial-gradient(130% 85% at 50% 0%, ${ambientRgba(glowF * .43)}, transparent 62%), var(--surf-0)`
-    : `radial-gradient(130% 80% at 50% 0%, ${ambientRgba(glowF * .44)}, transparent 60%), var(--bg-0)`;
-
-  const panelStyle = desktop ? {
-    position:'fixed', top:'50%', left:'50%', transform:`translate(-50%,-50%) scale(${open?1:.95})`,
-    width:'min(440px, 92vw)', maxHeight:'94vh', background: panelBg,
-    border:'1px solid var(--line)', borderRadius:30, boxShadow:'0 40px 110px #000e',
-    opacity: open?1:0, pointerEvents: open?'auto':'none',
-    transition:'transform .42s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
-    zIndex:90, display:'flex', flexDirection:'column', padding:'22px 26px 26px', overflow:'hidden',
-  } : {
-    position:'absolute', inset:0, width:'100%', background: panelBg,
-    transform: open ? 'translateY(0)' : 'translateY(100%)', opacity: open ? 1 : 0,
-    transition:'transform .46s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
-    zIndex:90, display:'flex', flexDirection:'column', padding:pad, overflowY:'auto',
-    boxSizing:'border-box', touchAction:'pan-y',
-  };
-
   // ─────────── LAYOUT DESKTOP (estilo Spotify, pantalla completa) ───────────
   if (desktop) {
     // La portada ocupa su propia columna. La información de la pista y sus
@@ -293,7 +296,7 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
       </div>
     );
     return (
-      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} style={{ position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', background:`radial-gradient(120% 90% at 50% -10%, ${ambientRgba(glowF * .5)}, transparent 58%), var(--bg-0)`, fontFamily:'Inter,sans-serif' }}>
+      <>
         {/* Halo ambiental único, fuera del grid de portada/letra: nunca adquiere
             los límites rectangulares de una columna. Alfas y opacidad por encima
             del umbral de percepción también EN PAUSA (regresión: con .18*.3 el
@@ -381,14 +384,12 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
             </div>
           </div>
         </div>
-      </div>
+      </>
     );
   }
 
   return (
     <>
-      {desktop && <div onClick={onClose} style={{ position:'fixed', inset:0, background:'#04060ad9', backdropFilter:'blur(10px)', WebkitBackdropFilter:'blur(10px)', opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .3s ease', zIndex:89 }} />}
-      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
         {!desktop && <div style={{ width:44, height:5, borderRadius:99, background:'var(--surf-2)', margin:'0 auto 12px', flexShrink:0 }} />}
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexShrink:0 }}>
           <button aria-label="Cerrar" onClick={onClose} className="btn-tap glass" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:38, height:38, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.ChevD c="var(--txt-1)" sz={18} /></button>
@@ -481,10 +482,6 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
             <Icon.Queue c={T.accent} sz={16} /> En cola
           </button>
         </div>
-      </div>
     </>
   );
 }
-
-// ═══════════════════════════════════════════════════════════════
-// DETAIL VIEW — artista / álbum (metadatos reales de YouTube Music)

@@ -23,7 +23,7 @@ import { useHomeFeed } from '../useHomeFeed.js';
 import { useLibraryStore } from '../../store/libraryStore.js';
 import { cacheTrack } from '../../catalog.js';
 import { api } from '../../api.js';
-import { clearFeedCache } from '../../feed/feedCache.js';
+import { clearFeedCache, saveFeedCache } from '../../feed/feedCache.js';
 import {genreArtists} from '../../feed/tasteProfile.js';
 
 function seedRecent(n) {
@@ -129,6 +129,19 @@ describe('useHomeFeed', () => {
     api.search.mockImplementation(() => Promise.resolve([]));
   });
   afterEach(() => { vi.useRealTimers(); });
+
+  it('retains a fresh, complete feed on local updates and avoids remote requests', async () => {
+    const prefs={genres:[{label:'Rock',q:'rock'}],artists:[]};
+    const context='guest:home5:'+JSON.stringify({genres:['rock'],artists:[]})+':cycle:0';
+    const tracks=Array.from({length:50},(_,i)=>({id:'full'+i,title:'Track '+i,artist:'Artist '+i}));
+    saveFeedCache([{section:'En tu frecuencia',mixes:[{label:'Tu frecuencia',tracks}]}],context);
+    const raw=localStorage.getItem('velocity.feedCache');
+    renderHook(()=>useHomeFeed({...PROPS,onboardPrefs:prefs}));
+    await waitFor(()=>expect(useLibraryStore.getState().homeRows[0]?.mixes[0].tracks).toHaveLength(50));
+    act(()=>useLibraryStore.getState().setRecent(['full0']));
+    expect(api.search).not.toHaveBeenCalled();
+    expect(localStorage.getItem('velocity.feedCache')).toBe(raw);
+  });
 
   it('primera sección barata (local) se publica y desbloquea el loading sin depender de la red', async () => {
     useLibraryStore.getState().setRecent(seedRecent(24));

@@ -14,9 +14,6 @@ export function useLibraryStoreBindings() {
   const recent = useLibraryStore((s) => s.recent);
   const savedAlbums = useLibraryStore((s) => s.savedAlbums);
   const savedPlaylists = useLibraryStore((s) => s.savedPlaylists);
-  const homeRows = useLibraryStore((s) => s.homeRows);
-  const homeLoading = useLibraryStore((s) => s.homeLoading);
-  const catVer = useLibraryStore((s) => s.catVer);
 
   const setFavs = useCallback((v) => {
     useLibraryStore.getState().setFavs(typeof v === 'function' ? v(useLibraryStore.getState().favs) : asArray(v));
@@ -53,8 +50,8 @@ export function useLibraryStoreBindings() {
     recent, setRecent,
     savedAlbums, setSavedAlbums,
     savedPlaylists, setSavedPlaylists,
-    homeRows, homeLoading, setHomeRows,
-    catVer, setCatVer,
+    setHomeRows,
+    setCatVer,
   };
 }
 

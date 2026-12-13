@@ -177,7 +177,15 @@ function jwtSub(token = '') {
   } catch { return ''; }
 }
 
+let previousIdentity;
 export function cacheIdentity(email, token = '') {
+  if (previousIdentity && previousIdentity.email === email && previousIdentity.token === token) return previousIdentity.id;
+  const id = resolveIdentity(email, token);
+  previousIdentity = {email,token,id};
+  return id;
+}
+
+function resolveIdentity(email, token) {
   // 1) Canónica: sub del JWT. Preferida incluso con email conocido: así la
   //    resolución es simétrica (mismo resultado con o sin red) y sobrevive a
   //    cambios/rotaciones de token y de email.

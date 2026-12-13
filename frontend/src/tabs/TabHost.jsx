@@ -55,3 +55,22 @@ export function TabHost({tab,hidden=false,children}) {
       <Panel key={name} name={name} visible={visible}>{child}</Panel>;
   });
 }
+
+// Keep external store notifications out of hidden React subtrees. On reveal
+// useSyncExternalStore compares the latest value before the next paint.
+export function useTabSelector(store, selector) {
+  const activity = useTabActivity();
+  const subscribe = React.useCallback(notify => {
+    if (!activity) return store.subscribe(notify);
+    let stop;
+    const unsubscribe = activity.subscribe(visible => {
+      stop?.();
+      if (visible) {
+        stop = store.subscribe(notify);
+        notify();
+      }
+    });
+    return () => { unsubscribe(); stop?.(); };
+  }, [store,activity]);
+  return React.useSyncExternalStore(subscribe, () => selector(store.getState()));
+}

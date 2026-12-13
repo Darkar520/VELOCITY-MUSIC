@@ -74,7 +74,7 @@ function DownloadsModal({T,onClose,removeDownload,clearDownloads,getDownloads,re
       );
 }
 
-export function ProfileTab({
+export const ProfileTab = React.memo(function ProfileTab({
   T, themeKey, setThemeKey, quality, setQuality, prebufferMode = 'current', setPrebufferMode = () => {},
   playbackMode = 'auto', setPlaybackMode = () => {}, glow, setGlow, eq, setEq,
   settings, setSettings, setOpenPlaylist, setTab, email, isGuest = false, onLogout,
@@ -323,7 +323,7 @@ export function ProfileTab({
       <div style={{ textAlign:'center', fontSize:9.5, color:'var(--txt-3)', marginTop:16 }}>VELOCITY MUSIC · v{APP_VERSION}</div>
     </div>
   );
-}
+});
 
 // ═══════════════════════════════════════════════════════════════
 // ADD TO PLAYLIST MODAL

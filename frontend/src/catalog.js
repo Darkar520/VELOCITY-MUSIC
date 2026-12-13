@@ -9,6 +9,9 @@ import { saveLocal } from './storage.js';
 import { readSnapshot } from './playerSnapshot.js';
 
 let priority = () => new Set();
+// Keep read recency without reinserting or reordering the live catalog.
+const recency = new Map();
+let sequence = 0;
 let notify;
 let queued = false;
 export function connectCatalog(ids, bump) {
@@ -80,11 +83,11 @@ export function cacheTrack(t) {
         t = { ...t, cover: prev.cover };
       }
     }
-    _catalog.delete(t.id);
+    recency.set(t.id,{order:++sequence});
     _catalog.set(t.id, t);
     if (notify && !queued && (!prev || Object.keys(t).some(k => t[k] !== prev[k]))) {
       queued = true;
-      queueMicrotask(() => { queued = false; notify(); });
+      setTimeout(() => { queued = false; notify?.(); }, 250);
     }
     _listeners.get(t.id)?.forEach(listener => listener(t));
   }
@@ -105,11 +108,9 @@ export function bestCoverFor(id, fallback) {
 }
 export function cacheTracks(arr) { (arr || []).forEach(cacheTrack); return arr || []; }
 export function trackById(id) {
-  const found = _catalog.get(id);
-  if (!found) return null;
-  _catalog.delete(id);
-  _catalog.set(id, found);
-  return found;
+  const entry = recency.get(id);
+  if (entry) entry.order = ++sequence;
+  return _catalog.get(id) || null;
 }
 export const allCached = () => [..._catalog.values()];
 
@@ -136,6 +137,7 @@ export function saveMeta(protectedIds = priority()) {
     const { url, streamUrl, ...meta } = track;
     (protectedIds.has(id) ? pinned : discovery).push(meta);
   }
+  if (discovery.length + pinned.length > 500) discovery.sort((a,b)=>recency.get(a.id).order - recency.get(b.id).order);
   return saveLocal('velocity.meta', [...discovery.slice(Math.max(0, discovery.length + pinned.length - 500)), ...pinned]);
 }
 
