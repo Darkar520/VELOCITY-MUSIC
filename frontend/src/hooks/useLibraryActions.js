@@ -253,19 +253,19 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
 
   const savePlaylist = useCallback(async (mix) => {
     if (!mix) return;
-    const pid = 'mix:' + (mix.label || '').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').slice(0, 60);
+    const pid = mix.playlistId || 'mix:' + (mix.label || '').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').slice(0, 60);
     const store = useLibraryStore.getState();
     if (store.savedPlaylists.some(p => p.playlistId === pid)) {
       showToast?.('Ya está guardado');
       return;
     }
-    const rawCover = mix.tracks?.[0]?.cover || '';
+    const rawCover = mix.cover || mix.tracks?.[0]?.cover || '';
     const cover = (typeof rawCover === 'string' && (rawCover.startsWith('data:') || rawCover.startsWith('blob:'))) ? '' : rawCover;
     const entry = { playlistId: pid, name: mix.label || 'Mix', cover, trackIds: (mix.tracks || []).map(t => t.id).filter(Boolean) };
     store.savePlaylist(entry);
     // Mezcla guardada → offline de todas sus pistas (letra + audio)
     if (entry.trackIds?.length) offlinePack(entry.trackIds);
-    try { await enqueueEdit(pendingScope, 'savePlaylist', [entry], (mix.tracks || []).map(slimTrack).filter(Boolean)); showToast?.('Mix guardado en tu biblioteca'); }
+    try { await enqueueEdit(pendingScope, 'savePlaylist', [entry], (mix.tracks || []).map(slimTrack).filter(Boolean)); showToast?.(mix.playlistId ? 'Lista guardada en tu biblioteca' : 'Mix guardado en tu biblioteca'); }
     catch {
       showToast?.('Guardado localmente · se sincronizará después');
     }

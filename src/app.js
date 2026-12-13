@@ -4,7 +4,7 @@ import express from 'express';
 import compression from 'compression';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import YTMusic from 'ytmusic-api';
+import { registerMusicSearch } from './services/musicSearch.js';
 import { translateLyrics } from './services/lyricsTranslation.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 
@@ -38,21 +38,6 @@ import {
   createDeezerCatalog,
 } from './services/deezerIntegration.js';
 import { loadDeezerConfig, validateConfig } from './extractors/deezerConfig.js';
-
-let _importClient = null;
-let _importClientInit = null;
-async function getImportClient() {
-  if (_importClient) return _importClient;
-  if (!_importClientInit) {
-    _importClientInit = (async () => {
-      const c = new YTMusic();
-      await c.initialize();
-      _importClient = c;
-      return c;
-    })();
-  }
-  return _importClientInit;
-}
 
 function extractPlaylistId(urlOrId) {
   const s = String(urlOrId || '').trim();
@@ -240,7 +225,7 @@ export function createApp(deps = {}) {
   // de ADMIN_KEY aunque la comparación sea timing-safe.
   const adminLimiter = createRateLimiter({ windowMs: 60_000, max: 30, message: 'Demasiadas peticiones admin. Espera un minuto.' });
   app.use('/api/auth', authLimiter);
-  for (const p of ['/api/search', '/api/search/all', '/api/resolve', '/api/radio', '/api/artist', '/api/album', '/api/lyrics']) {
+  for (const p of ['/api/search', '/api/search/all', '/api/playlist', '/api/resolve', '/api/radio', '/api/artist', '/api/album', '/api/lyrics']) {
     app.use(p, apiLimiter);
   }
   app.use('/api/admin', adminLimiter);
@@ -433,6 +418,7 @@ export function createApp(deps = {}) {
   };
 
   // ---- Metadatos ----
+  registerMusicSearch(app, deps.musicSearchImpl);
   app.get('/api/search', async (req, res) => {
     const qRaw = String(req.query.q ?? '').trim();
     const cacheKey = `${qRaw}|${req.query.limit ?? ''}`;
@@ -1260,7 +1246,8 @@ export function createApp(deps = {}) {
         return res.status(400).json({ error: 'URL de playlist inválida.' });
       }
       try {
-        const yt = await getImportClient();
+        const { getClientSafe } = await import('./extractors/ytmusic.js');
+        const yt = await getClientSafe();
         const playlistInfo = await yt.getPlaylist(playlistId);
         const videos = await yt.getPlaylistVideos(playlistId);
         const mappedTracks = (videos || []).map(v => {
@@ -1284,7 +1271,7 @@ export function createApp(deps = {}) {
           tracks: mappedTracks
         });
       } catch (err) {
-        console.error('Error importing playlist:', err);
+        console.error('Error importing playlist:', err?.name || 'error');
         res.status(502).json({ error: 'No se pudo obtener la información de la playlist de YouTube Music.' });
       }
     }));

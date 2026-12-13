@@ -59,7 +59,7 @@ export function ProgressRing({ pct = 0, active = false, done = false, T, size = 
 }
 
 // Botón "descargar todo" con anillo de progreso real.
-export function DownloadAllButton({ ids, downloaded, downloading, onClick, T }) {
+export function DownloadAllButton({ ids, downloaded, downloading, onClick, T, label = 'Descargar' }) {
   const total = ids.length;
   const done = ids.filter(id => downloaded.has(id)).length;
   const active = ids.some(id => downloading.has(id));
@@ -68,7 +68,7 @@ export function DownloadAllButton({ ids, downloaded, downloading, onClick, T }) 
   return (
     <button onClick={onClick} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:8, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:99, padding:'9px 16px', cursor:'pointer', color: allDone ? T.accent : 'var(--txt-1)', fontSize:12, fontWeight:700 }}>
       <ProgressRing pct={pct} active={active} done={allDone} T={T} size={20} />
-      {allDone ? 'Descargado' : active ? `Descargando ${done}/${total}` : 'Descargar'}
+      {allDone ? 'Descargado' : active ? `Descargando ${done}/${total}` : label}
     </button>
   );
 }

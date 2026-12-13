@@ -209,6 +209,23 @@ export const api = {
     const data = await jsonOrThrow(res);
     return data.results || [];
   },
+  async searchSuggestions(q,signal) {
+    const response = await networkRequest('/api/search/suggestions?' + new URLSearchParams({q}), {signal});
+    return (await jsonOrThrow(response)).items;
+  },
+  async searchYtm(q,params,signal) {
+    return jsonOrThrow(await networkRequest('/api/search/ytm?' + new URLSearchParams({q,params}), {signal}));
+  },
+  async moreYtm(continuation,signal) {
+    return jsonOrThrow(await networkRequest('/api/search/ytm/more?' + new URLSearchParams({continuation}), {signal}));
+  },
+  async ytmPlaylist(id,signal) {
+    return jsonOrThrow(await networkRequest('/api/playlist?' + new URLSearchParams({id}), {signal}));
+  },
+  async upNext(id, signal) {
+    const data = await jsonOrThrow(await networkRequest('/api/search/up-next?' + new URLSearchParams({id}), {signal}));
+    return data.tracks || [];
+  },
   // Búsqueda combinada: { songs, albums, artists }
   async searchAll(q, signal) {
     const res = await this._fetchWithRetry(`/api/search/all?q=${encodeURIComponent(q)}`, { signal });

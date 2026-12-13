@@ -514,14 +514,14 @@ export function usePlaybackController(deps) {
     return request.promise;
   }, [downloaded, playbackMode, prebufferMode, backendDown, streamParamsFor]);
 
-  const ensureRadioFull = useCallback(async (seed, existingIds = []) => {
+  const ensureRadioFull = useCallback(async (seed, existingIds = [], quick = false) => {
     if (isManualOffline() || !seed?.id) return;
     radioSeedRef.current = seed.id;
     if (radioRequestRef.current === seed.id) return;
     radioRequestRef.current = seed.id;
     const existing = new Set(existingIds);
     try {
-      const raw = await api.radio(seed.id, 40);
+      const raw = quick ? await api.upNext(seed.id) : await api.radio(seed.id, 40);
       if (radioSeedRef.current !== seed.id) return;
       const rawTracks = raw.map(normalizeTrack).filter((t) => t.id && t.id !== seed.id);
       // Fusión con calidad contra la cola COMPLETA: dedup por id/título, versión de
@@ -557,7 +557,7 @@ export function usePlaybackController(deps) {
     prefetchNext(t.id, initialQueue, qParam);
     if (opts.radio) {
       radioRef.current = true;
-      ensureRadioFull(t, initialQueue);
+      ensureRadioFull(t, initialQueue, opts.lightRadio);
     } else if (!opts.keepMix) {
       radioRef.current = false;
       radioSeedRef.current = null;

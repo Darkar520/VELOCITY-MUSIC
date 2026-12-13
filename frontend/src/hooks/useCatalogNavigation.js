@@ -93,6 +93,13 @@ export function useCatalogNavigation({
   recent, favs, onboardPrefs,
   playingFrom, playlists, savedPlaylists,
 }) {
+  const goPlaylist = (item) => {
+    if (!item?.playlistId) return;
+    setExpanded(false);
+    setView({type:'ytm-playlist',playlistId:item.playlistId,label:item.title || item.name,
+      cover:item.cover,tracks:item.tracks});
+  };
+
   const goMix = (mix) => {
     if (!mix || !mix.tracks) return;
     mix.tracks.forEach(cacheTrack);
@@ -207,6 +214,9 @@ export function useCatalogNavigation({
         setTab('library'); setView(null); setOpenPlaylist('saved:' + playingFrom.id);
         return;
       }
+      case 'ytm-playlist':
+        goPlaylist(playingFrom);
+        return;
       case 'mix':
         // Re-abrir el mix con los tracks que ya tenemos en playingFrom
         setTab('home'); setView({ type:'mix', label: playingFrom.label, tracks: playingFrom.tracks });
@@ -358,7 +368,7 @@ export function useCatalogNavigation({
     else showToast(url);
   };
 
-  return { goMix, goWrapped, startAiDj, hydrateTracks, goArtist, goToPlayingPlaylist, goAlbum, shareTrack };
+  return { goPlaylist, goMix, goWrapped, startAiDj, hydrateTracks, goArtist, goToPlayingPlaylist, goAlbum, shareTrack };
 }
 
 export default useCatalogNavigation;
