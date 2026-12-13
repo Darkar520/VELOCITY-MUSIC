@@ -18,6 +18,7 @@ vi.mock('../../offline.js', () => ({
 }));
 
 import { ProfileTab } from '../ProfileTab.jsx';
+import { useConnectionStore } from '../../store/connectionStore.js';
 import { useLibraryStore } from '../../store/libraryStore.js';
 import { usePlayerStore } from '../../store/playerStore.js';
 import { T } from '../../__tests__/uiFixtures.js';
@@ -78,8 +79,21 @@ describe('ProfileTab', () => {
     vi.clearAllMocks();
     useLibraryStore.getState().reset();
     usePlayerStore.setState({ downloaded: new Set(), downloading: new Set() });
+    const conn = useConnectionStore.getState();
+    conn.setManualOffline(false);
+    conn.setNetworkDown(false);
+    conn.setBackendDown(false);
+    conn.dismissBanner(false);
   });
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  afterEach(() => {
+    cleanup();
+    const conn = useConnectionStore.getState();
+    conn.setManualOffline(false);
+    conn.setNetworkDown(false);
+    conn.setBackendDown(false);
+    conn.dismissBanner(false);
+    vi.restoreAllMocks();
+  });
 
   it('renderiza sin crashear y muestra el correo del usuario', () => {
     setup();
@@ -130,6 +144,62 @@ describe('ProfileTab', () => {
     for (let i = 0; i < sections.length - 1; i++) {
       expect(sections[i].compareDocumentPosition(sections[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+
+  it('ubica la sección Red con Conexión entre Audio y Descargas (no arriba del perfil)', () => {
+    setup();
+    expect(screen.getAllByLabelText('Conexión')).toHaveLength(1);
+    const ordered = [
+      screen.getByText('a@b.c'),
+      screen.getByText('Wrapped'),
+      screen.getByText('Apariencia'),
+      screen.getByText('Audio'),
+      screen.getByText('Red'),
+      screen.getByLabelText('Conexión'),
+      screen.getByText('Descargas'),
+      screen.getByText('Cuenta'),
+    ];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      expect(ordered[i].compareDocumentPosition(ordered[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+
+    const title = screen.getByText('Conexión');
+    expect(title.style.color).toBe('var(--txt-1)');
+    expect(screen.getByRole('status').textContent).toBe('Online');
+
+    const offlineSwitch = screen.getByRole('switch', { name: 'Modo offline' });
+    expect(offlineSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(offlineSwitch);
+    expect(offlineSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('status').textContent).toBe('Offline');
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Offline: Modo offline');
+    expect(useConnectionStore.getState().manualOffline).toBe(true);
+  });
+
+  it('mantiene la sección Red entre Audio y Descargas en modo standalone', () => {
+    setup({ isStandalone: true });
+    const ordered = [
+      screen.getByText('Audio'),
+      screen.getByText('Red'),
+      screen.getByLabelText('Conexión'),
+      screen.getByText('Descargas'),
+      screen.getByText('Cuenta'),
+    ];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      expect(ordered[i].compareDocumentPosition(ordered[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('muestra el botón para restaurar el aviso offline dentro de Red cuando fue ocultado', () => {
+    useConnectionStore.getState().setManualOffline(true);
+    useConnectionStore.getState().dismissBanner(true);
+    setup();
+
+    const btn = screen.getByRole('button', { name: /Mostrar aviso offline/i });
+    expect(screen.getByLabelText('Conexión').contains(btn)).toBe(true);
+    fireEvent.click(btn);
+    expect(useConnectionStore.getState().bannerDismissed).toBe(false);
+    expect(screen.queryByRole('button', { name: /Mostrar aviso offline/i })).toBeNull();
   });
 
   // "cerrar sesión" también aparece en el texto informativo de Descargas, así
