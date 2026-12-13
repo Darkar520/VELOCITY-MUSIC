@@ -5,7 +5,9 @@ import { audioFormatSelector } from '../services/audioFormat.js';
 import { createCancellableInflight, withAbortableTimeout } from '../lib/concurrency.js';
 import { createNativeAudio, playableUrl } from './nativeAudio.js';
 
-export function pythonPool(size = 2) {
+// Start one worker eagerly. Grow on demand for two concurrent downloads,
+// a queued-track prefetch and an interactive continuation.
+export function pythonPool(size = 4) {
   const workers = new Set();
   let retry = 0;
   function start() {

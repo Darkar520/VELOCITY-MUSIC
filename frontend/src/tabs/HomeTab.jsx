@@ -9,6 +9,7 @@ import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { useOnboardingArtists } from '../hooks/useOnboardingArtists.js';
 import { HomeDiscovery } from '../components/HomeDiscovery.jsx';
+import { SearchRecommendations } from '../components/SearchRecommendations.jsx';
 import { ArtistPortrait } from '../components/ArtistPortrait.jsx';
 import { usePersonalizedShelves } from '../hooks/usePersonalizedShelves.js';
 import { cacheIdentity } from '../favoriteOutbox.js';
@@ -36,7 +37,7 @@ export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMen
   const [artistSel, setArtistSel] = useState([]);
   const [artistFilter, setArtistFilter] = useState('');
   const [editingPrefs, setEditingPrefs] = useState(false);
-  const showOnboarding = editingPrefs || (!backendDown && onboardPrefs === null && !recent.length && !favs.length);
+  const showOnboarding = editingPrefs || (!backendDown && onboardPrefs === null && !recent.length && !favs.length && !recentSearches.length);
   const finishOnboarding = value => {
     setOnboardPrefs(value);
     useLibraryStore.setState(s=>({homeRows:[],homeLoading:true,feedNonce:s.feedNonce+1}));
@@ -191,6 +192,11 @@ export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMen
         {playing ? <EQViz color={T.accent} color2={T.accent2} playing bars={4} h={20}/> : <Icon.Play sz={20}/>}
       </button>}
 
+
+      {!showOnboarding && !backendDown && recentSearches.length > 0 &&
+        <SearchRecommendations key={JSON.stringify([personalAccount,recentSearches])}
+          account={personalAccount} searches={recentSearches} play={play} goMix={goMix}
+          favs={favs} onMenu={onMenu} onToggleFav={toggleFav} onEditPrefs={onboardPrefs === null ? editPrefs : null} />}
 
       {/* Modo sin conexión: mostrar biblioteca cacheada en vez del feed */}
       {backendDown && (

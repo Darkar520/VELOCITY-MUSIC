@@ -5,7 +5,7 @@ import { saveLocal, capStats, stripLocalImageUrl } from './storage.js';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api, isAuthed, setOnUnauthorized, getToken } from './api.js';
 import {cacheIdentity} from './favoriteOutbox.js';
-import {rememberSearchSeed} from './feed/seededMix.js';
+import {useSearchHistory} from './hooks/useSearchHistory.js';
 import * as offline from './offline.js';
 
 import { CSS, THEMES, BASE_VARS } from './constants.js';
@@ -184,7 +184,7 @@ export default function App() {
   const [glow, setGlow] = usePersisted('velocity.glow', 70);
   const [eq, setEq] = usePersisted('velocity.eq', 'waves');
   const [lyricOffset, setLyricOffset] = usePersisted('velocity.lyricOffset', 0);
-  const [recentSearches, setRecentSearches] = usePersisted('velocity.searches', []);
+  const {recentSearches, addSearch, removeSearch} = useSearchHistory(authed ? cacheIdentity(email || '', getToken()) : '');
   const [settings, setSettings] = usePersisted('velocity.settings', { autoplay:true, normalize:false });
   // Preferencias de onboarding: artistas/géneros elegidos al inicio para
   // arrancar con un feed 100% personalizado desde el día 1.
@@ -665,10 +665,6 @@ export default function App() {
     saveAlbum, unsaveAlbum,
     savePlaylist, unsavePlaylist,
   } = useLibraryActions({ authed, email, showToast });
-
-  // Búsquedas recientes (UI local, no libraryStore)
-  const addSearch = (term, seed) => { rememberSearchSeed(term,seed,cacheIdentity(email||'',getToken())); setRecentSearches(s => [term, ...s.filter(x => x.toLowerCase() !== term.toLowerCase())].slice(0, 8)); };
-  const removeSearch = (term) => setRecentSearches(s => s.filter(x => x !== term));
 
   // ── Navegación del catálogo (artista/álbum/mezcla), AI DJ, compartir ──
   // Extraído a useCatalogNavigation (mismas firmas y cadenas de fallback).

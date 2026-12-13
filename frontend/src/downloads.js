@@ -5,21 +5,41 @@ import { api } from './api.js';
 
 export const downloadJobs = globalThis.VelocityDownloadDB.createStore();
 
-export function limitConcurrency(limit) {
+export function limitConcurrency(limit, select = () => 0) {
   let active = 0;
   const waiting = [];
   const drain = () => {
-    while (active < limit && waiting.length) {
-      const { task, resolve, reject } = waiting.shift();
+    while (waiting.length && active < (typeof limit === 'function' ? limit() : limit)) {
+      const [{ task, resolve, reject }] = waiting.splice(select(waiting), 1);
       active++;
       Promise.resolve().then(task).then(resolve, reject).finally(() => { active--; drain(); });
     }
   };
-  return (task) => new Promise((resolve, reject) => { waiting.push({ task, resolve, reject }); drain(); });
+  return (task, batch) => new Promise((resolve, reject) => { waiting.push({ task, batch, resolve, reject }); drain(); });
 }
 
-// Shared across single songs, overlapping lists and hook re-renders.
-export const transferSlot = limitConcurrency(3);
+// A single song gets the next free slot. Alternate with lists under sustained
+// demand, rotating between lists without changing their internal order.
+let turn = 0, lastSingle = false;
+function transferLimit() {
+  const {playing, loadingAudio} = usePlayerStore.getState();
+  const network = navigator.connection;
+  return playing || loadingAudio || network?.saveData || /2g|3g/.test(network?.effectiveType) ? 2 : 3;
+}
+export const transferSlot = limitConcurrency(transferLimit, waiting => {
+  const single = waiting.findIndex(item => !item.batch);
+  let list = -1;
+  if (lastSingle || single < 0) {
+    for (let i = 0; i < waiting.length; i++) {
+      const batch = waiting[i].batch;
+      if (batch && (list < 0 || batch.turn < waiting[list].batch.turn)) list = i;
+    }
+  }
+  lastSingle = list < 0;
+  if (lastSingle) return single;
+  waiting[list].batch.turn = ++turn;
+  return list;
+});
 
 export async function waitForPlayback(timeoutMs = 8000) {
   if (!usePlayerStore.getState().loadingAudio || isManualOffline()) return;

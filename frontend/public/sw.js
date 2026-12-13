@@ -11,7 +11,7 @@
 
 self.importScripts('/offline-artwork.js', '/downloads-db.js', '/downloads-worker.js');
 
-const CACHE = 'velocity-v112';
+const CACHE = 'velocity-v114';
 const modeCache = 'velocity-connection';
 let mode = caches.open(modeCache).then(c => c.match('/manual-offline')).then(Boolean, () => false);
 self.velocityManualOffline = () => mode;
@@ -43,14 +43,15 @@ async function cacheShell(response) {
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     await cacheShell(await onlineFetch('/', {cache:'no-cache'}));
-    const cache = await caches.open(CACHE);
-    await cache.addAll(APP_SHELL).catch(() => {});
     await self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
+  // Optional icons must not block the handover to the offline artwork route.
+  const icons = caches.open(CACHE).then(cache => cache.addAll(APP_SHELL)).catch(() => {});
+  event.waitUntil(Promise.all([
+    icons,
     caches.keys()
       .then(async (keys) => {
         // Shell versions are disposable; album images are not. Preserve old
@@ -74,8 +75,8 @@ self.addEventListener('activate', (event) => {
       .then((clients) => {
         // Notificar a todos los tabs que hay versión nueva.
         clients.forEach((c) => c.postMessage({ type: 'vm-updated' }));
-      })
-  );
+      }),
+  ]));
 });
 
 self.addEventListener('fetch', (event) => {
