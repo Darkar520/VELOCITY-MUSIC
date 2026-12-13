@@ -129,12 +129,14 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     navigator.serviceWorker?.addEventListener?.('message', onMessage);
     window.addEventListener('online', refresh);
+    window.addEventListener('velocity:reconnect', refresh);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
       navigator.serviceWorker?.removeEventListener?.('message', onMessage);
       window.removeEventListener('online', refresh);
+      window.removeEventListener('velocity:reconnect', refresh);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVisible);
     };

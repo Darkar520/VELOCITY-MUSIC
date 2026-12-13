@@ -320,6 +320,44 @@ describe('store de metadatos separado (v3)', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('keeps a preview usable offline and replaces it on reconnect without fetching the song again', async () => {
+    const meta = {id:'reconnect', title:'Keep this title', cover:'/img?u=' +
+      encodeURIComponent('https://lh3.googleusercontent.com/album=w1200-h1200-l90-rj') + '&id=reconnect'};
+    const blob = new Blob(['original audio']);
+    const record = {id:meta.id, meta, blob, size:blob.size, at:11};
+    const stub = makeIDBStubV3([record], [record]);
+    vi.stubGlobal('indexedDB',stub);
+    const preview = async () => new Response(new NativeBlob(['preview'], {type:'image/jpeg'}),
+      {headers:{'content-type':'image/jpeg','X-Velocity-Artwork-Preview':'1'}});
+    const full = async () => new Response(new NativeBlob(['full'], {type:'image/jpeg'}));
+    const fetcher = vi.fn().mockImplementationOnce(preview).mockImplementationOnce(preview).mockImplementation(full);
+    vi.stubGlobal('fetch',fetcher);
+    vi.stubGlobal('navigator',{onLine:true});
+    try {
+      const offline = await import('../offline.js');
+      const small = await offline.saveCover(meta.id,meta.cover);
+      expect(small.artworkRetryUrl).toContain('w1200-h1200');
+      expect(small.cover).toBe('data:image/jpeg;base64,cHJldmlldw==');
+      const options = {coverFor: () => small.cover};
+      vi.stubGlobal('navigator',{onLine:false});
+      expect(await offline.backfillCovers(options)).toEqual([]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      vi.stubGlobal('navigator',{onLine:true});
+      expect(await offline.backfillCovers(options)).toEqual([]);
+      expect((await offline.getMeta(meta.id)).cover).toBe(small.cover);
+      const repaired = await offline.backfillCovers(options);
+      expect(repaired).toHaveLength(1);
+      expect(repaired[0].cover).toBe('data:image/jpeg;base64,ZnVsbA==');
+      expect(repaired[0].title).toBe(meta.title);
+      expect(repaired[0].artworkRetryUrl).toBeUndefined();
+      expect(stub.__tracks.get(meta.id).blob).toBe(blob);
+      expect(stub.__meta.get(meta.id).meta).toEqual(repaired[0]);
+      expect(await offline.backfillCovers(options)).toEqual([]);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher.mock.calls.every(([url]) => url === small.artworkRetryUrl)).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('repairs an empty legacy cover when the catalog knows the image', async () => {
     const blob = new Blob(['original-audio']);
     const meta = { id: 'empty-legacy-cover', title: 'Title', artist: 'Artist', cover: '' };
