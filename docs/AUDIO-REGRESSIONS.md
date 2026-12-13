@@ -302,3 +302,30 @@ del final permite probar transiciones, pero no demuestra escucha completa.
 Validar por separado con la pantalla físicamente bloqueada en el teléfono.
 Control negativo adicional con una URL de módulo que devuelve HTML durante
 la instalación. No debe sustituir la versión anterior en caché.
+
+## A41 · Pérdida de red con descargas fuera de la cola
+
+En Velocity 3.40.2 con Brave, al terminar una canción de una cola enteramente remota
+con la pestaña oculta y sin red, el elemento quedó pausado aunque había
+ocho descargas completas en el dispositivo.
+
+Con reproducción automática activa, si ninguna pista de la cola se puede
+reproducir sin red, preparar una descarga conocida e insertarla después
+de la pista actual. Rotar las descargas usando un único puesto temporal.
+Al volver la red, dejar terminar la pista local y continuar con la siguiente
+de la cola original. Respetar las ediciones de la cola. No sustituir una
+pista local ya en la cola ni cambiar el comportamiento de repetición.
+
+Reproducir con ocho descargas de otro álbum, ocultar la pestaña y cortar
+la conexión después de almacenar el final del audio. Verificar dos avances
+locales y el regreso a la transmisión al reconectar. Repetir con reproducción
+automática desactivada y comprobar que se detiene. Con pausa manual o foco
+cedido no debe dispararse el avance.
+
+Si el navegador informa error de red durante la pista (se observó en el
+segundo 33,79), no se puede depender de recibir un evento de fin. Con
+red perdida, intención de reproducir y foco propio, avanzar a una copia
+local ante error del recurso remoto. Si el navegador queda esperando sin
+datos, exigir un reloj inmóvil durante 4,5 s, sin pausa ni búsqueda activa.
+Nunca interrumpir audio que todavía avanza desde el búfer. La desconexión
+manual mantiene su política propia.

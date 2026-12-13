@@ -1,5 +1,5 @@
 import { isManualOffline, isEffectivelyOffline, useConnectionStore } from '../store/connectionStore.js';
-import { queueStep } from '../audio/queueStep.js';
+import { planContinuation, queueStep } from '../audio/queueStep.js';
 import { persistAudioEvent } from '../playerSnapshot.js';
 import { queueListening } from '../libraryOutbox.js';
 /**
@@ -102,6 +102,7 @@ export function usePlaybackController(deps) {
   const prefetchRequestRef = useRef(null);
   const prefetchedOfflineRef = useRef(new Map());
   const shuffledNextRef = useRef(null);
+  const temporaryDownloadRef = useRef(null);
   /** Fallos de firma por trackId — evita bucle PLAY_FAILED↔ensureStream y toasts falsos. */
   const signFailRef = useRef({ id: null, n: 0 });
   /** Snapshot de la pista pedida en play() (por si trackById aún no la tiene). */
@@ -451,19 +452,21 @@ export function usePlaybackController(deps) {
 
   // Use one shuffle draw for both prefetch and playback. Revalidate after
   // edits to the queue, removing a download or losing the connection.
-  const selectNext = useCallback((ids, currentId, downloads) => {
+  const selectNext = useCallback((ids, currentId, downloads, automatic = true) => {
     const planned = shuffledNextRef.current;
-    if (shuffle && planned?.from === currentId && planned.id !== currentId &&
-      ids.includes(planned.id) && (!downloads || downloads.has(planned.id)) && trackById(planned.id)) return planned.id;
-    const id = queueStep(ids, currentId, {downloads, shuffle, known:trackById});
+    const reuse = shuffle && planned?.from === currentId && planned.id !== currentId &&
+      ids.includes(planned.id) && (!downloads || downloads.has(planned.id)) && trackById(planned.id);
+    const id = reuse ? planned.id : queueStep(ids, currentId, {downloads, shuffle, known:trackById});
     shuffledNextRef.current = shuffle && id ? {from:currentId,id} : null;
-    return id;
+    return planContinuation(ids, currentId, id, {
+      downloads, automatic, temporary: temporaryDownloadRef.current, known: trackById,
+    });
   }, [shuffle]);
 
   const prefetchNext = useCallback((currentId, ids, qParam) => {
     const queueIds = Array.isArray(ids) ? ids : [];
     const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
-    const candidateId = selectNext(queueIds, currentId, local ? downloaded : null);
+    const { id: candidateId } = selectNext(queueIds, currentId, local ? downloaded : null);
     const nextId = candidateId && candidateId !== currentId ? candidateId : null;
     const key = nextId ? `${nextId}:${qParam}:${playbackMode}` : null;
     const pending = prefetchRequestRef.current;
@@ -568,6 +571,8 @@ export function usePlaybackController(deps) {
       deviceName: navigator.userAgent.includes('Mobile') ? 'Móvil' : 'Web', quality: qParam,
     });
     prefetchNext(t.id, initialQueue, qParam);
+    // A temporary track is never the seed for extending the user's radio.
+    if (opts.temporaryDownload) return;
     if (opts.radio) {
       radioRef.current = true;
       ensureRadioFull(t, initialQueue, opts.lightRadio);
@@ -665,6 +670,7 @@ export function usePlaybackController(deps) {
     if (a && shouldFadeIn(visible)) { a.volume = 0; pendingFadeRef.current = true; }
     else { if (a) a.volume = vol; pendingFadeRef.current = false; }
     const initialQueue = list && list.length ? list : [t.id];
+    temporaryDownloadRef.current = opts.temporaryDownload ? { id: t.id, queue: initialQueue } : null;
     setQueue(initialQueue);
     const qParam = QUALITY_MAP[quality] || 'high';
     const sp = streamParamsFor(t, qParam);
@@ -724,7 +730,7 @@ export function usePlaybackController(deps) {
 
   const orderIds = queue.length ? queue : (track ? [track.id] : []);
 
-  const next = useCallback(() => {
+  const next = useCallback((options) => {
     // Media Session actions can precede React's passive ref mirrors in background.
     const current = usePlayerStore.getState();
     const cur = current.track || trackRef.current || track;
@@ -733,7 +739,9 @@ export function usePlaybackController(deps) {
       : (orderIds.length ? orderIds : (cur ? [cur.id] : []));
     if (!cur || !ids.length) return;
     const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
-    const id = selectNext(ids, cur.id, local ? current.downloaded : null);
+    if (options?.offlineOnly && !local) return false;
+    const step = selectNext(ids, cur.id, local ? current.downloaded : null, options?.automatic === true);
+    const { id } = step;
     if (!id) return;
     if (id === cur.id && audioRef.current?.ended && !audioRef.current.error) {
       dispatchAudio({type:'USER_SEEK',position:0});
@@ -741,7 +749,9 @@ export function usePlaybackController(deps) {
       return;
     }
     const t = trackById(id) || (id === cur.id && cur);
-    if (t) play(t, ids, { keepMix: true });
+    if (!t) return false;
+    play(t, step.queue, { keepMix: true, temporaryDownload: step.temporary });
+    return true;
   }, [track, orderIds, selectNext, trackRef, queueRef, play, backendDown, audioRef, dispatchAudio]);
 
   const prev = useCallback(() => {
@@ -833,6 +843,7 @@ export function usePlaybackController(deps) {
     removeFromQueue,
     removeFromQueueToast,
     prefetchNext,
+    temporaryDownloadRef,
   };
 }
 

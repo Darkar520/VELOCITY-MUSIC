@@ -510,3 +510,14 @@ test('A38 grants only native recovery for the current ready resource, never a st
   assert.ok(hasEffect(refresh.effects,'ensureStream'));
   assert.equal(refresh.state.sessionPosition,20);
 });
+
+test('A41: a valid end does not replay the old resource when starting a temporary download', () => {
+  const previous = {...initialState(),trackId:'remote',intent:'play',srcStatus:'ready',livePosition:160};
+  const end = reduce(previous,{type:'ENDED'});
+  assert.equal(end.state.intent,'pause');
+  assert.equal(hasEffect(end.effects,'play'),false);
+  const local = reduce(end.state,{type:'TRACK_SET',trackId:'download',intent:'play'});
+  assert.equal(local.state.livePosition,0);
+  assert.deepEqual(effectsOfType(local.effects,'ensureStream'),[{type:'ensureStream',trackId:'download'}]);
+  assert.equal(hasEffect(local.effects,'play'),false);
+});

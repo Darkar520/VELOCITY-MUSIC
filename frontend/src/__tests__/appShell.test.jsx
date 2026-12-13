@@ -91,6 +91,8 @@ import App from '../App.jsx';
 import { usePlayerStore } from '../store/playerStore.js';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { cacheTrack } from '../catalog.js';
+import { getBlob } from '../offline.js';
+import { useConnectionStore } from '../store/connectionStore.js';
 import { makeTrack } from './uiFixtures.js';
 
 let playSpy;
@@ -512,6 +514,62 @@ describe('App shell — flujos críticos', () => {
       expect(apiMock.ensureStreamUrl.mock.calls.some(([params])=>params.id===b.id)).toBe(true);
       expect(audio.getAttribute('src')).toContain('stream-proxy');
     }finally{delete document.visibilityState;}
+  });
+
+  it.each([[true,'end'],[false,'end'],[true,'error']])('una cola remota pierde la red con autoplay=%s y evento %s', async (autoplay, event) => {
+    localStorage.setItem('velocity.settings', JSON.stringify({autoplay}));
+    const {a,b}=seedTracks();
+    const downloads = new Set(['local1','local2']);
+    for (const id of downloads) cacheTrack(makeTrack({ id, title:id, artist:'Offline' }));
+    getBlob.mockImplementation(async id=>downloads.has(id) ? new Blob(['test'],{type:'audio/mp4'}) : null);
+    apiMock.radio.mockImplementation(() => new Promise(() => {}));
+    const {container}=render(<App/>);
+    const audio=mainAudio(container);
+    const end=async()=>{
+      Object.defineProperties(audio,{
+        readyState:{value:4,configurable:true},
+        ended:{value:true,configurable:true},
+      });
+      await act(async()=>{fireEvent.ended(audio);});
+    };
+    try {
+      await act(async()=>{
+        usePlayerStore.setState({queue:[a.id,b.id],downloaded:downloads});
+        usePlayerStore.getState().dispatchPolicy({type:'TRACK_SET',trackId:a.id,intent:'play'});
+      });
+      await waitFor(()=>expect(audio.getAttribute('src')).toContain('stream-proxy'));
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+      await act(async()=>useConnectionStore.getState().setNetworkDown(true));
+      apiMock.ensureStreamUrl.mockClear();
+      if (event === 'error') {
+        Object.defineProperty(audio,'error',{configurable:true,value:{code:2}});
+        await act(async()=>{fireEvent.error(audio);});
+        delete audio.error;
+      } else await end();
+      if (!autoplay) {
+        expect(usePlayerStore.getState().getMachineState()).toMatchObject({trackId:a.id,intent:'pause'});
+        expect(usePlayerStore.getState().queue).toEqual([a.id,b.id]);
+        return;
+      }
+      for (const id of downloads) {
+        if (id === 'local2') await end();
+        await waitFor(()=>expect(usePlayerStore.getState().getMachineState()).toMatchObject({trackId:id,intent:'play',srcStatus:'ready'}));
+        expect(audio.getAttribute('src')).toMatch(/^blob:/);
+        expect(usePlayerStore.getState().queue).toEqual([a.id,id,b.id]);
+      }
+      expect(apiMock.ensureStreamUrl).not.toHaveBeenCalled();
+      apiMock.radio.mockClear();
+      await act(async()=>useConnectionStore.getState().setNetworkDown(false));
+      expect(apiMock.radio).not.toHaveBeenCalled();
+      await end();
+      await waitFor(()=>expect(usePlayerStore.getState().track?.id).toBe(b.id));
+      expect(usePlayerStore.getState().queue).toEqual([a.id,b.id]);
+    } finally {
+      delete document.visibilityState;
+      await act(async()=>useConnectionStore.getState().setNetworkDown(false));
+      getBlob.mockResolvedValue(null);
+      localStorage.removeItem('velocity.settings');
+    }
   });
 
   it('vuelve al principio si la radio no responde y solo existe una canción', async () => {
