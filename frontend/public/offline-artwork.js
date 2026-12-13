@@ -69,7 +69,17 @@
           if (candidate.id && key.id && candidate.id !== key.id) continue;
           if (!allowSmaller && key.size && (!candidate.size || candidate.size < key.size)) continue;
           const response = await cache.match(candidate.url);
-          if (isImage(response)) return response;
+          if (!isImage(response)) continue;
+          if (key.size && (!candidate.size || candidate.size < key.size)) {
+            // Preserve provenance even if the caller reaches this cache through
+            // the service worker. This image is usable, but still needs repair.
+            return new Response(response.body, {headers:{
+              'Content-Type':response.headers.get('content-type'),
+              'Cache-Control':'no-store',
+              'X-Velocity-Artwork-Preview':'1',
+            }});
+          }
+          return response;
         }
       }
     } catch { /* private mode/quota/storage errors must not break playback */ }
@@ -99,10 +109,10 @@
       return '/img?' + query;
     } catch { return null; }
   }
-  async function toDataUrl(cover, id) {
+  async function readCover(cover, id) {
     let url = source(cover, id);
     if (!url) return null;
-    if (/^data:image\//i.test(url)) return url.length <= MAX_BYTES * 1.4 ? url : null;
+    if (/^data:image\//i.test(url)) return url.length <= MAX_BYTES * 1.4 ? {cover:url} : null;
     try {
       const proxy = new URL(url, root.location?.origin || 'https://velocity.invalid');
       if (proxy.pathname === '/img') {
@@ -126,8 +136,9 @@
       try {
         return await Promise.race([
           (async () => {
-            const local = await cached(url, { allowSmaller: root.navigator?.onLine === false });
-            if (!local && (root.navigator?.onLine === false || await root.velocityManualOffline?.())) return null;
+            const offline = root.navigator?.onLine === false || await root.velocityManualOffline?.();
+            const local = await cached(url, { allowSmaller: !!offline });
+            if (!local && (offline || root.navigator?.onLine === false || await root.velocityManualOffline?.())) return null;
             let response = local || await root.fetch(url, { signal: controller.signal }).catch(() => cached(url));
             if (!response?.ok) response = await cached(url) || response;
             if (!response?.ok || Number(response.headers?.get('content-length')) > MAX_BYTES) return null;
@@ -136,7 +147,9 @@
             const bytes = new Uint8Array(await blob.arrayBuffer());
             let binary = '';
             for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-            return `data:${blob.type};base64,${root.btoa(binary)}`;
+            const result = {cover:`data:${blob.type};base64,${root.btoa(binary)}`};
+            if (response.headers.get('X-Velocity-Artwork-Preview') === '1') result.artworkRetryUrl = url;
+            return result;
           })(),
           new Promise(resolve => { timer = setTimeout(() => { controller.abort(); resolve(null); }, 8000); }),
         ]);
@@ -146,14 +159,18 @@
     pending.set(url, task);
     try { return await task; } finally { pending.delete(url); }
   }
+  async function toDataUrl(cover, id) {
+    return (await readCover(cover, id))?.cover || null;
+  }
   async function prepare(meta, previous = null) {
     const merged = { ...previous, ...meta };
     for (const key of ['title', 'artist', 'album', 'artistId', 'albumId', 'genre', 'durationSeconds']) {
       if (!meta?.[key] && previous?.[key]) merged[key] = previous[key];
     }
-    const cover = /^data:image\//i.test(previous?.cover || '') ? previous.cover
-      : await toDataUrl(merged.cover || merged.artworkUrl, merged.id);
-    return { ...merged, ...(cover ? { cover } : {}), artworkStatus: cover ? 'ready' : 'pending' };
+    const saved = /^data:image\//i.test(previous?.cover || '') ? previous : merged;
+    const art = /^data:image\//i.test(saved.cover || '') ? {cover:saved.cover}
+      : await readCover(merged.cover || merged.artworkUrl, merged.id);
+    return { ...merged, ...art, artworkStatus: art ? 'ready' : 'pending' };
   }
   // A stable same-origin URL lets the OS load artwork after page/blob lifetimes.
   // Only the lightweight metadata store is read; the route never needs a server.
@@ -167,5 +184,5 @@
       return new Response(bytes, { headers: { 'Content-Type': match[1], 'Cache-Control': 'no-store' } });
     } catch { return new Response(null, { status: 404 }); }
   }
-  root.VelocityOfflineArtwork = { CACHE, source, cached, remember, toDataUrl, prepare, respond };
+  root.VelocityOfflineArtwork = { CACHE, source, cached, remember, readCover, toDataUrl, prepare, respond };
 })(globalThis);

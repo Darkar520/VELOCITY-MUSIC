@@ -73,6 +73,7 @@ test('worker update retains artwork, discards old shell, and leaves other caches
   for (const size of [96, 900, 1200]) {
     const response = await f.fetch(f.imageUrl(size));
     assert.equal(response.status, 200);
+    assert.equal(response.headers.get('X-Velocity-Artwork-Preview'), size > 512 ? '1' : null);
     assert.equal(await response.text(), 'album bytes');
   }
   assert.equal(f.network(), 2);
