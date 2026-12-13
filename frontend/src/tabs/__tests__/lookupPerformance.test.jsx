@@ -15,7 +15,13 @@ it('matches equivalent recordings in constant time after one index pass',()=>{
   expect(get).toHaveBeenCalledTimes(638);
   const page=songs.slice(-50).map(t=>({...t,id:'other'+t.id,title:t.title.toUpperCase()}));
   expect(page.every(match)).toBe(true);
-  expect(match({...page[0],artist:'Other'})).toBe(false);
+  const mutable = {...page[0]};
+  expect(match(mutable)).toBe(true);
+  mutable.artist = 'Other';
+  expect(match(mutable)).toBe(false);
+  mutable.artist = page[0].artist;
+  mutable.title = 'Other';
+  expect(match(mutable)).toBe(false);
   const samples=Array.from({length:15},()=>{
     const start=performance.now();
     page.forEach(match);

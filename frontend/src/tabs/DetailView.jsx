@@ -13,7 +13,17 @@ import { usePlaylistDetails } from './search/usePlaylistDetails.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
 const normalize = value => (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const recordingKey = t => normalize(t.title) + '|' + normalize(t.artist);
+// Reuse the normalized pair across renders and index rebuilds. Some catalog
+// integrations enrich a track in place, so object identity alone isn't enough.
+const recordingKeys = new WeakMap();
+function recordingKey(t) {
+  const {title, artist} = t;
+  const previous = recordingKeys.get(t);
+  if (previous && previous.title === title && previous.artist === artist) return previous.key;
+  const key = normalize(title) + '|' + normalize(artist);
+  recordingKeys.set(t, {title, artist, key});
+  return key;
+}
 
 export function createDownloadLookup(downloaded, lookup=trackById) {
   const keys = new Set();
