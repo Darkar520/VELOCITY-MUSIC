@@ -150,7 +150,7 @@ export function createApp(deps = {}) {
         'Content-Security-Policy',
         [
           "default-src 'self'",
-          "script-src 'self' 'sha256-zvt1Rdu4aXcM4KAXFxTpomJDII7RciJhJ0v6GT4Ht4Y='", // hash del inline script de registro del SW en public/index.html — si ese script cambia, actualizar este hash
+          "script-src 'self'",
           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", // Tailwind/Vite inyectan estilos inline; Google Fonts via @import en constants.js
           "img-src 'self' data: blob: https:",
           "media-src 'self' https: blob: data:",

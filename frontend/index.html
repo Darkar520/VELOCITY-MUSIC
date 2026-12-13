@@ -22,31 +22,5 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
-
-    <!-- Registro del Service Worker (PWA) + detección automática de versiones -->
-    <script>
-      if ('serviceWorker' in navigator) {
-        const offline = () => localStorage.getItem('velocity.manualOffline') === 'true';
-        const register = () => {
-          if (offline()) { window.addEventListener('velocity:reconnect', register, { once:true }); return; }
-          navigator.serviceWorker.register('/sw.js').then((reg) => {
-            const check = () => !offline() && reg.update().catch(() => {});
-            check();
-            // Revisar si hay versión nueva cada 20 min y al volver a la app.
-            setInterval(check, 20 * 60 * 1000);
-            document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
-            reg.addEventListener('updatefound', () => {
-              const nw = reg.installing;
-              if (!nw) return;
-              nw.addEventListener('statechange', () => {
-                // Nueva versión instalada y ya hay uno controlando → activarla.
-                if (nw.state === 'installed' && navigator.serviceWorker.controller) nw.postMessage('SKIP_WAITING');
-              });
-            });
-          }).catch(() => {});
-        };
-        window.addEventListener('load', register);
-      }
-    </script>
   </body>
 </html>

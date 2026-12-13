@@ -155,10 +155,10 @@
     const meta = await store.getSavedMeta(id);
     if (!/^data:image\//i.test(meta?.cover || '')) return new Response(null, { status: 404 });
     try {
-      if (await root.velocityManualOffline?.()) return new Response(null, {status:404});
-      const image = await root.fetch(meta.cover);
-      if (!image.ok) return new Response(null, { status: 404 });
-      return new Response(await image.blob(), { headers: { 'Content-Type': image.headers.get('content-type'), 'Cache-Control': 'no-store' } });
+      const match = /^data:(image\/[\w.+-]+);base64,(.+)$/i.exec(meta.cover);
+      if (!match || match[2].length > MAX_BYTES * 1.4) return new Response(null, { status: 404 });
+      const bytes = Uint8Array.from(root.atob(match[2]), c => c.charCodeAt(0));
+      return new Response(bytes, { headers: { 'Content-Type': match[1], 'Cache-Control': 'no-store' } });
     } catch { return new Response(null, { status: 404 }); }
   }
   root.VelocityOfflineArtwork = { CACHE, source, cached, remember, toDataUrl, prepare, respond };

@@ -523,7 +523,11 @@ export default function App() {
   const autoExtendRef = useRef(null);
   const continuationRef = useRef({ key: null, ids: [] });
   useEffect(() => {
-    if (!track || !settings.autoplay) return;
+    if (!track || !settings.autoplay || backendDown || repeat) {
+      autoExtendRef.current = null;
+      continuationRef.current = {key:null,ids:[]};
+      return;
+    }
     const ids = queue.length ? queue : [track.id];
     const i = ids.indexOf(track.id);
     if (!shouldPreExtendQueue(i, ids.length)) return;
@@ -535,7 +539,7 @@ export default function App() {
     (async () => {
       try {
         const addIds = await buildContinuation(track, ids);
-        if (!addIds.length || trackRef.current?.id !== track.id) return;
+        if (!addIds.length || autoExtendRef.current !== key || usePlayerStore.getState().track?.id !== track.id) return;
         continuationRef.current = { key, ids: addIds };
         setQueue(q => {
           const base = q && q.length ? q : [track.id];
@@ -545,7 +549,7 @@ export default function App() {
         });
       } catch {}
     })();
-  }, [track?.id, queue, settings.autoplay]);
+  }, [track?.id, queue, settings.autoplay, backendDown, repeat]);
 
   // Salir del modo selección al navegar.
   useEffect(() => { if (selecting) { setSelecting(false); setSelection(new Set()); } /* eslint-disable-next-line */ }, [tab, view]);
@@ -592,10 +596,11 @@ export default function App() {
   // ── Fin de pista: repeat / autoplay / continuación ya precargada ──
   // Este handler debe ser síncrono: con la pantalla bloqueada no puede esperar
   // radio/búsqueda de red. La continuación se prepara por autoExtend mientras
-  // la app está activa; si no está lista, se detiene honestamente.
+  // la app está activa. Si no llega a tiempo se recorre la cola disponible.
   const onEnded = () => {
-    const currentTrack = trackRef.current;
-    const currentQueue = queueRef.current;
+    const current = usePlayerStore.getState();
+    const currentTrack = current.track || trackRef.current;
+    const currentQueue = current.queue;
     const currentSettings = settingsRef.current;
 
     if (repeat && audioRef.current) {
@@ -623,7 +628,8 @@ export default function App() {
     const nxt = trackById(addIds[0]);
     if (nxt) { play(nxt, [...ids, ...addIds], { keepMix: true }); return; }
 
-    // Fin de la cola sin continuación preparada → notificar stop.
+    // Sin radio (o sin red), volver al principio sin perder la cola.
+    if (i >= 0) { next(); return; }
     api.updateNowPlaying({ trackId: '', title: '', artist: '', cover: '', position: 0, duration: 0, playing: false, deviceName: '', quality: '' });
     setPlaying(false);
   };

@@ -239,7 +239,7 @@ export async function saveCover(id, cover) {
 
 // Rellena las carátulas (data URL) de descargas antiguas que aún tengan URL
 // remota. También recupera variantes del caché sin red. Devuelve las metas
-// actualizadas para refrescar la interfaz. Secuencial para no saturar la red.
+// actualizadas para refrescar la interfaz. Dos peticiones como máximo.
 let _backfill = null;
 export function backfillCovers({ coverFor } = {}) {
   if (!_backfill) _backfill = fillCovers(coverFor).finally(() => { _backfill = null; });
@@ -251,10 +251,15 @@ async function fillCovers(coverFor) {
   // individualmente y solo para los pocos que hay que reescribir.
   const pend = (await listMetas()).filter(m => m?.id && !isSavedCover(m.cover));
   const updated = [];
-  for (const { id, cover } of pend) {
-    const saved = await saveCover(id, coverFor?.(id, cover) || cover);
-    if (saved) updated.push(saved);
+  let cursor = 0;
+  async function lane() {
+    while (cursor < pend.length) {
+      const {id, cover} = pend[cursor++];
+      const saved = await saveCover(id, coverFor?.(id, cover) || cover);
+      if (saved) updated.push(saved);
+    }
   }
+  await Promise.all([lane(), lane()]);
   return updated;
 }
 

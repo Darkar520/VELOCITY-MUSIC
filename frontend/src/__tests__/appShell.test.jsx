@@ -514,7 +514,30 @@ describe('App shell — flujos críticos', () => {
     }finally{delete document.visibilityState;}
   });
 
-  it('onEnded al final de la cola sin continuación preparada detiene honestamente', async () => {
+  it('vuelve al principio si la radio no responde y solo existe una canción', async () => {
+    const { a } = seedTracks();
+    apiMock.radio.mockImplementation(() => new Promise(() => {}));
+    const { container } = render(<App />);
+    await act(async () => {
+      usePlayerStore.setState({ queue:[a.id] });
+      usePlayerStore.getState().dispatchPolicy({type:'TRACK_SET',trackId:a.id,intent:'play'});
+    });
+    const audio = mainAudio(container);
+    await waitFor(() => expect(audio.getAttribute('src')).toBeTruthy());
+    Object.defineProperties(audio, {
+      readyState: {value:4,configurable:true},
+      ended: {value:true,configurable:true},
+    });
+    audio.currentTime = 120;
+    playSpy.mockClear();
+    await act(async () => { fireEvent.ended(audio); });
+    expect(audio.currentTime).toBe(0);
+    expect(usePlayerStore.getState().getMachineState()).toMatchObject({trackId:a.id,intent:'play'});
+    await waitFor(() => expect(playSpy).toHaveBeenCalled());
+  });
+
+  it('onEnded con reproducción automática desactivada detiene incluso una cola de una pista', async () => {
+    localStorage.setItem('velocity.settings', JSON.stringify({autoplay:false}));
     const { a } = seedTracks();
     const { container } = render(<App />);
     await act(async () => {

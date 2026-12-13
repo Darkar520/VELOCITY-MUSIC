@@ -77,9 +77,8 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
   // hiResCover(): track.cover llega en CRUDO (lh3.googleusercontent.com,
   // i.ytimg.com…), y con un origen cruzado getImageData lanza SecurityError
   // siempre → el ambiente caía sistemáticamente al acento del tema.
-  // Solo desktop se proxifica: en móvil el halo pinta con esta misma
-  // ambientRgba y no debe cambiar de aspecto (se pasa track.cover intacta).
-  const dominantColor = useDominantColor(desktop ? hiResCover(track?.cover, 512) : track?.cover);
+  // Reutilizar la misma imagen que CoverSwipe en móvil y escritorio.
+  const dominantColor = useDominantColor(hiResCover(bestCoverFor(track?.id, track?.cover), 900));
   const ambientHex = dominantColor?.hex || T.accent;
   const ambientR = dominantColor?.r ?? parseInt(T.accent.slice(1,3),16);
   const ambientG = dominantColor?.g ?? parseInt(T.accent.slice(3,5),16);

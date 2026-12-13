@@ -14,6 +14,7 @@ import { useAudioElement } from '../useAudioElement.js';
 import { usePlayerStore } from '../../store/playerStore.js';
 import { initialState } from '../../audio/audioMachine.js';
 import { cacheTrack } from '../../catalog.js';
+import { useConnectionStore } from '../../store/connectionStore.js';
 
 function setup(downloaded = false) {
   const track = { id: 'source-test', artist: 'Artist', title: 'Song' };
@@ -149,6 +150,45 @@ it('advances two ended events while hidden without waiting for storage or React 
   expect(mocks.blob).toHaveBeenCalledWith('third');
   expect(mocks.ensure).not.toHaveBeenCalled();
   expect(deps.trackRef.current.id).toBe(track.id);
+});
+
+it('cycles through downloaded tracks while hidden and ignores a late ended after focus loss', async () => {
+  const {result,track,audio,deps} = setup(true);
+  const other = {...track,id:'other-local'};
+  cacheTrack(other);
+  cacheTrack({...track,id:'remote-only'});
+  const ids = [track.id,'remote-only',other.id];
+  deps.downloaded.add(other.id);
+  const old = usePlayerStore.getState().downloaded;
+  usePlayerStore.setState({downloaded:deps.downloaded});
+  mocks.blob.mockImplementation(async id => deps.downloaded.has(id) ? new Blob([id],{type:'audio/mp4'}) : null);
+  Object.defineProperties(audio,{
+    readyState:{get:()=>4}, ended:{get:()=>true},
+    currentSrc:{get:()=>audio.getAttribute('src') || ''},
+  });
+  const handlers = renderHook(() => useAudioElement({
+    ...deps, getMachine:result.current.getMachine, dispatchAudio:result.current.dispatchAudio, onTrackEnded:result.current.next,
+  }));
+  vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');
+  useConnectionStore.getState().setManualOffline(true,false);
+  try {
+    await act(async () => { result.current.play(track,ids); });
+    for (let i=0; i<8; i++) {
+      await act(async () => { handlers.result.current.onEnded(); });
+      expect(result.current.getMachine()).toMatchObject({trackId:i%2 ? track.id : other.id,intent:'play',srcStatus:'ready'});
+      expect(usePlayerStore.getState().queue).toEqual(ids);
+    }
+    expect(mocks.ensure).not.toHaveBeenCalled();
+    expect(mocks.blob).not.toHaveBeenCalledWith('remote-only');
+    usePlayerStore.getState().patchMachine({focus:'yielded'});
+    audio.play.mockClear();
+    act(() => handlers.result.current.onEnded());
+    expect(result.current.getMachine().focus).toBe('yielded');
+    expect(audio.play).not.toHaveBeenCalled();
+  } finally {
+    useConnectionStore.getState().setManualOffline(false,false);
+    usePlayerStore.setState({downloaded:old});
+  }
 });
 
 it('preloads a downloaded next track before background and starts it from the prepared blob', async () => {
