@@ -27,6 +27,17 @@ import { initialState, reduce, canStartPlayback } from '../frontend/src/audio/au
 
 const scenarios = [
   {
+    id: 'A41-only-an-owned-playing-resource-can-advance-offline', ids: ['A7', 'A13', 'A40', 'A41'],
+    check() {
+      const playing = {...initialState(), trackId:'remote', intent:'play', focus:'own', srcStatus:'ready'};
+      assert.equal(canStartPlayback(playing), true);
+      const yielded = reduce(playing, {type:'EXTERNAL_PAUSE', hidden:true, position:21}).state;
+      assert.equal(canStartPlayback(yielded), false);
+      const paused = reduce(playing, {type:'USER_PAUSE', position:21}).state;
+      assert.equal(canStartPlayback(paused), false);
+    },
+  },
+  {
     id: 'A34-next-transition-versus-real-interruption', ids: ['A7', 'A10', 'A11', 'A34'],
     check() {
       const loading = { ...initialState(), intent: 'play', trackId: 'next' };

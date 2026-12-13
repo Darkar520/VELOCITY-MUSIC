@@ -307,7 +307,7 @@ export default function App() {
     dispatchAudio, getMachine,
     restoreInterruptPosition, applySessionResume,
     fadeInAudio, effectCtxRef, nextCover, prevCover,
-    addToQueue, reorderQueue, removeFromQueue, removeFromQueueToast, prefetchNext,
+    addToQueue, reorderQueue, removeFromQueue, removeFromQueueToast, prefetchNext, temporaryDownloadRef,
   } = usePlaybackController({
     account: authed ? cacheIdentity(email || '', getToken()) : '',
     audioRef, selfPauseRef, playingRef, fadeRafRef, fadeSafetyRef, pendingFadeRef,
@@ -523,7 +523,7 @@ export default function App() {
   const autoExtendRef = useRef(null);
   const continuationRef = useRef({ key: null, ids: [] });
   useEffect(() => {
-    if (!track || !settings.autoplay || backendDown || repeat) {
+    if (!track || !settings.autoplay || backendDown || repeat || temporaryDownloadRef.current?.queue === queue) {
       autoExtendRef.current = null;
       continuationRef.current = {key:null,ids:[]};
       return;
@@ -618,7 +618,10 @@ export default function App() {
     const i = ids.indexOf(currentTrack?.id);
 
     // Hay siguiente en la cola → reproducir.
-    if (i !== -1 && i < ids.length - 1) { next(); return; }
+    if (i !== -1 && (i < ids.length - 1 || backendDown || navigator.onLine === false)) {
+      next({ automatic: true });
+      return;
+    }
 
     // Solo usar una continuación que ya terminó de resolverse mientras estaba
     // en foreground. Nunca bloquear onEnded con llamadas de red.
@@ -629,7 +632,7 @@ export default function App() {
     if (nxt) { play(nxt, [...ids, ...addIds], { keepMix: true }); return; }
 
     // Sin radio (o sin red), volver al principio sin perder la cola.
-    if (i >= 0) { next(); return; }
+    if (i >= 0) { next({ automatic: true }); return; }
     api.updateNowPlaying({ trackId: '', title: '', artist: '', cover: '', position: 0, duration: 0, playing: false, deviceName: '', quality: '' });
     setPlaying(false);
   };
@@ -655,7 +658,7 @@ export default function App() {
     playErrorRef, consecutiveFailsRef,
     track, queue, quality,
     getMachine, dispatchAudio, setTrack, setLoadingAudio, setPlaying,
-    showToast, next, retrySource,
+    showToast, next, retrySource, allowOfflineAdvance: settings.autoplay && !repeat,
   });
   stallRecoveryRef.current = handleAudioError;
 

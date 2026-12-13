@@ -6,7 +6,7 @@ function setup({ status = 'ready', paused = false, position = 0.8 } = {}) {
   const machine = { trackId: 'second', intent: 'play', focus: 'own', srcStatus: status };
   const audio = { paused, ended: false, readyState: status === 'ready' ? 4 : 0,
     currentTime: position, volume: 1, getAttribute: () => status === 'ready' ? '/second' : '' };
-  const deps = { audioRef: { current: audio }, preloadAudioRef: { current: null }, preloadAudio2Ref: { current: null },
+  const deps = { audioRef: { current: audio }, onStallTimeout:vi.fn(), preloadAudioRef: { current: null }, preloadAudio2Ref: { current: null },
     playingRef: { current: true }, selfPauseRef: { current: false }, systemPausedRef: { current: false },
     reacquireInFlight: { current: false }, lastTimeRef: { current: 170 }, stuckCheckRef: { current: null },
     bgLastCtRef: { current: 170 }, bgLastProgressRef: { current: Date.now() - 9000 },
@@ -16,6 +16,28 @@ function setup({ status = 'ready', paused = false, position = 0.8 } = {}) {
 }
 beforeEach(() => { vi.useFakeTimers(); Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); });
 afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); delete document.visibilityState; });
+
+it('observes an exhausted stream only after progress stops, once, while offline and hidden', async () => {
+  Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+  try {
+    const { deps, audio, machine } = setup({position:32});
+    audio.readyState = 2;
+    for (let i=0;i<5;i++) {
+      audio.currentTime++;
+      await act(()=>vi.advanceTimersByTimeAsync(1500));
+    }
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    await act(()=>vi.advanceTimersByTimeAsync(4500));
+    expect(deps.onStallTimeout).toHaveBeenCalledWith({kind:'offline-stall',position:37});
+    await act(()=>vi.advanceTimersByTimeAsync(9000));
+    expect(deps.onStallTimeout).toHaveBeenCalledTimes(1);
+    machine.focus='yielded';
+    audio.currentTime++;
+    await act(()=>vi.advanceTimersByTimeAsync(9000));
+    expect(deps.onStallTimeout).toHaveBeenCalledTimes(1);
+    expect(deps.dispatchAudio).not.toHaveBeenCalled();
+  } finally { delete navigator.onLine; }
+});
 
 it('does not classify the paused element during next-track preparation as loss of audio focus', async () => {
   const { deps } = setup({ status: 'none', paused: true, position: 0 });
