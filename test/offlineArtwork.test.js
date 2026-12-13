@@ -113,6 +113,8 @@ test('a network failure still repairs original-size metadata using cached artwor
     const meta = await art.prepare({ id: 'saved', cover: original });
     assert.equal(meta.cover, image);
     assert.equal(meta.artworkStatus, 'ready');
+    assert.equal(new URL(meta.artworkRetryUrl, 'https://velocity.invalid').searchParams.get('u'),
+      'https://lh3.googleusercontent.com/album=w1200-h1200-l90-rj');
     assert.equal(network, 1);
   } finally { globalThis.fetch = fetcher; globalThis.caches = cacheStorage; }
 });

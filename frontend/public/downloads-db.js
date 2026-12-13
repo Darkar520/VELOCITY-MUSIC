@@ -48,7 +48,7 @@
         try { return (await request(db.transaction('meta').objectStore('meta').get(id)))?.meta || null; }
         finally { db.close(); }
       },
-      async saveCoverIfPending(id, cover) {
+      async saveCoverIfPending(id, cover, artworkRetryUrl) {
         const db = await open('velocity-offline', 3, ['tracks', 'meta', 'lyrics']);
         try {
           const tx = db.transaction('meta', 'readwrite');
@@ -58,7 +58,8 @@
           req.onsuccess = () => {
             const record = req.result;
             if (record?.meta?.artworkStatus === 'pending') {
-              meta.put({ ...record, meta: { ...record.meta, cover, artworkStatus: 'ready' } });
+              meta.put({ ...record, meta: { ...record.meta, cover, artworkStatus: 'ready',
+                ...(artworkRetryUrl ? {artworkRetryUrl} : {}) } });
             }
           };
           await done;

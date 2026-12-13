@@ -199,10 +199,6 @@ export async function saveTrack(meta, blob, { cacheCover = true } = {}) {
   return m;
 }
 
-// El helper compartido conserva proxies existentes y sus parámetros de fallback.
-async function coverToDataUrl(coverUrl, id) {
-  return globalThis.VelocityOfflineArtwork.toDataUrl(coverUrl, id);
-}
 const isSavedCover = cover => typeof cover === 'string' && /^data:image\//i.test(cover) && cover !== FALLBACK_COVER;
 
 /** Persist a discovered image without fetching or replacing downloaded audio. */
@@ -210,9 +206,13 @@ export async function saveCover(id, cover) {
   if (!id || !cover || cover === FALLBACK_COVER) return null;
   const meta = await getMeta(id);
   if (!meta) return null;
-  if (isSavedCover(meta.cover)) return meta;
-  const dataUrl = await coverToDataUrl(cover, id);
-  if (!dataUrl) return null;
+  const repair = meta.artworkRetryUrl;
+  if (isSavedCover(meta.cover) && !repair) return meta;
+  if (repair && (globalThis.navigator?.onLine === false || await globalThis.velocityManualOffline?.())) return null;
+  // The catalog may already contain the preview data URL. Only the original
+  // resource can replace it, and another preview must never downgrade it.
+  const art = await globalThis.VelocityOfflineArtwork.readCover(repair || cover, id);
+  if (!art || (repair && art.artworkRetryUrl)) return null;
   const db = await openDB();
   const stores = db.objectStoreNames.contains(META_STORE) ? [STORE, META_STORE] : [STORE];
   return new Promise((resolve) => {
@@ -224,8 +224,10 @@ export async function saveCover(id, cover) {
     request.onsuccess = () => {
       const rec = request.result;
       if (!rec?.meta) return;
-      if (isSavedCover(rec.meta.cover)) { updated = rec.meta; return; }
-      updated = { ...rec.meta, cover: dataUrl, artworkStatus: 'ready' };
+      if (isSavedCover(rec.meta.cover) && !rec.meta.artworkRetryUrl) { updated = rec.meta; return; }
+      if (rec.meta.artworkRetryUrl && rec.meta.artworkRetryUrl !== repair) return;
+      updated = { ...rec.meta, ...art, artworkStatus: 'ready' };
+      if (!art.artworkRetryUrl) delete updated.artworkRetryUrl;
       tx.objectStore(STORE).put({ ...rec, meta: updated });
       if (stores.length > 1) tx.objectStore(META_STORE).put({
         id, meta: updated, at: rec.at || 0,
@@ -249,7 +251,7 @@ async function fillCovers(coverFor) {
   // Primero recolectar SOLO metadatos (sin cargar los blobs de la biblioteca).
   // El registro completo se lee
   // individualmente y solo para los pocos que hay que reescribir.
-  const pend = (await listMetas()).filter(m => m?.id && !isSavedCover(m.cover));
+  const pend = (await listMetas()).filter(m => m?.id && (m.artworkRetryUrl || !isSavedCover(m.cover)));
   const updated = [];
   let cursor = 0;
   async function lane() {

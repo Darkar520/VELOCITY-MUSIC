@@ -70,7 +70,7 @@
             try {
               const art = await root.VelocityOfflineArtwork.prepare(meta);
               if (art.artworkStatus === 'ready') {
-                await store.saveCoverIfPending(meta.id, art.cover);
+                await store.saveCoverIfPending(meta.id, art.cover, art.artworkRetryUrl);
                 artwork.push(meta.id);
               }
             } catch { /* optional artwork */ }
