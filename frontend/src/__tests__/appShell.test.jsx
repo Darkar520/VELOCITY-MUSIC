@@ -92,6 +92,7 @@ import { usePlayerStore } from '../store/playerStore.js';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { cacheTrack } from '../catalog.js';
 import { getBlob } from '../offline.js';
+import { clearRepairs, pendingRepairs } from '../downloadRepair.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { makeTrack } from './uiFixtures.js';
 
@@ -569,6 +570,51 @@ describe('App shell — flujos críticos', () => {
       await act(async()=>useConnectionStore.getState().setNetworkDown(false));
       getBlob.mockResolvedValue(null);
       localStorage.removeItem('velocity.settings');
+    }
+  });
+
+  it.each([true, false])('un registro ilegible en la siguiente pista se confirma antes de saltarlo, permanente=%s', async permanent => {
+    const { a,b } = seedTracks();
+    const c = makeTrack({id:'valid-next', title:'Tercera'});
+    cacheTrack(c);
+    const audioBlob = new Blob(['real'],{type:'audio/mp4'});
+    let reads = 0;
+    getBlob.mockImplementation(async id => {
+      if (id === b.id && (++reads === 1 || permanent)) return null;
+      return audioBlob;
+    });
+    const initialOnline = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+    const {container,unmount} = render(<App />);
+    const audio = mainAudio(container);
+    const ids = [a.id,b.id,c.id];
+    try {
+      await act(async () => {
+        useConnectionStore.getState().setNetworkDown(true);
+        usePlayerStore.setState({track:a,queue:ids,downloaded:new Set(ids)});
+        usePlayerStore.getState().dispatchPolicy({type:'TRACK_SET',trackId:a.id,intent:'play'});
+      });
+      await waitFor(()=>expect(reads).toBeGreaterThanOrEqual(2));
+      expect(pendingRepairs()).toEqual(permanent ? [b.id] : []);
+      expect(usePlayerStore.getState().downloaded.has(b.id)).toBe(!permanent);
+      expect(usePlayerStore.getState().getMachineState().trackId).toBe(a.id);
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+      Object.defineProperties(audio,{readyState:{value:4,configurable:true},ended:{value:true,configurable:true}});
+      await act(async()=>{fireEvent.ended(audio);});
+      await waitFor(()=>expect(usePlayerStore.getState().getMachineState()).toMatchObject({
+        trackId:permanent ? c.id : b.id, intent:'play', srcStatus:'ready',
+      }));
+      expect(audio.getAttribute('src')).toMatch(/^blob:/);
+      expect(usePlayerStore.getState().queue).toEqual(ids);
+    } finally {
+      unmount();
+      if (initialOnline) Object.defineProperty(navigator,'onLine',initialOnline);
+      else delete navigator.onLine;
+      delete document.visibilityState;
+      clearRepairs();
+      localStorage.removeItem('velocity.pendingDl');
+      getBlob.mockResolvedValue(null);
+      await act(async()=>useConnectionStore.getState().setNetworkDown(false));
     }
   });
 

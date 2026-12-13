@@ -36,6 +36,22 @@ describe('fallback seguro de álbum', () => {
     })).toEqual([mixedSearch[0]]);
   });
 
+  it('recupera el orden del álbum aunque la caché esté en otro orden y conserva el filtro por ID', () => {
+    const list = filterVerifiedAlbumTracks(mixedSearch, {
+      albumId:'album-bangarang', trackIds:['kyoto','zeet','bangarang'],
+    });
+    expect(list.map(track=>track.id)).toEqual(['kyoto','bangarang']);
+    expect(mixedSearch[1].id).toBe('bangarang');
+  });
+
+  it('no agrega versiones alternativas a un álbum con toda la lista guardada', () => {
+    const alternate = { ...mixedSearch[2], id:'other-video' };
+    const tracks = filterVerifiedAlbumTracks([alternate,...mixedSearch], {
+      albumId:'album-bangarang', trackIds:['kyoto','bangarang'],
+    });
+    expect(tracks.map(track=>track.id)).toEqual(['kyoto','bangarang']);
+  });
+
   it('sin albumId exige nombre de álbum exacto y artista contribuyente', () => {
     expect(filterVerifiedAlbumTracks(mixedSearch, {
       name: 'F CK U SKRILLEX',

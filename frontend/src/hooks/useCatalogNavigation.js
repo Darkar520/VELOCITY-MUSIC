@@ -18,6 +18,7 @@ import { encodeLocal } from '../storage.js';
  */
 import { api } from '../api.js';
 import * as offline from '../offline.js';
+import { useLibraryStore } from '../store/libraryStore.js';
 import { dedupeArtistTracks } from '../searchRanking.js';
 import {buildSeedMix, selectSearchSeed} from '../feed/seededMix.js';
 import {starterQueries, artistIdentity} from '../feed/tasteProfile.js';
@@ -65,9 +66,23 @@ function albumArtistMatches(actual, expected) {
  * Acepta pistas de respaldo solo cuando existe evidencia de pertenencia al
  * álbum: albumId exacto, o nombre+artista exactos si todavía no hay ID.
  */
-export function filterVerifiedAlbumTracks(tracks, { albumId, name, artist } = {}) {
+export function filterVerifiedAlbumTracks(tracks, { albumId, name, artist, trackIds } = {}) {
   const list = Array.isArray(tracks) ? tracks : [];
-  if (albumId) return list.filter((track) => track?.albumId === albumId);
+  if (albumId) {
+    const verified = list.filter(track => track?.albumId === albumId);
+    if (!Array.isArray(trackIds) || !trackIds.length) return verified;
+    // Access order in the LRU and primary key order in IndexedDB are both
+    // unrelated to album order. Only order previously verified members.
+    const byId = new Map(verified.map(track => [track.id, track]));
+    const saved = [...new Set(trackIds.filter(Boolean))];
+    const ordered = saved.map(id => byId.get(id)).filter(Boolean);
+    // Search may cache alternate videos with the same album ID and title.
+    // A complete saved track list is authoritative. For a partial legacy
+    // list retain other verified members after the known positions.
+    if (saved.length && ordered.length === saved.length) return ordered;
+    for (const id of saved) byId.delete(id);
+    return [...ordered, ...byId.values()];
+  }
   const nameKey = catalogIdentity(name);
   if (!nameKey) return [];
   return list.filter((track) => (
@@ -260,11 +275,13 @@ export function useCatalogNavigation({
       return true;
     };
 
+    const savedOrder = aid => useLibraryStore.getState().savedAlbums.find(album => album.albumId === aid)?.trackIds;
     const offlineFallback = async (aid, aName, aArtist, aCover) => {
       try {
         const metas = await offline.listMetas();
         const tracks = filterVerifiedAlbumTracks(metas, {
           albumId: aid,
+          trackIds: savedOrder(aid),
           name: aName,
           artist: aArtist,
         }).map(normalizeTrack);
@@ -277,6 +294,7 @@ export function useCatalogNavigation({
     const catalogFallback = (aid, aName, aArtist) => {
       const tracks = filterVerifiedAlbumTracks(allCached(), {
         albumId: aid,
+        trackIds: savedOrder(aid),
         name: aName,
         artist: aArtist,
       });

@@ -1,4 +1,4 @@
-import { request as networkRequest, isManualOffline } from '../store/connectionStore.js';
+import { request as networkRequest, isManualOffline, isEffectivelyOffline } from '../store/connectionStore.js';
 /** Browser-owned background transfers where supported; one bounded foreground
  * queue shared by songs and playlists everywhere else. */
 import { useCallback, useEffect, useRef } from 'react';
@@ -8,6 +8,7 @@ import { cacheTrack, saveMeta, trackById, bestCoverFor, hasCover } from '../cata
 import { slimTrack } from '../helpers.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { reportTransfer, forgetTransfer } from '../downloadProgress.js';
+import { needsRepair, pendingRepairs } from '../downloadRepair.js';
 import { scheduleLibraryOfflineSync } from '../offlineLibrary.js';
 import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground } from '../downloads.js';
 
@@ -187,7 +188,9 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     try {
       // Background Fetch commits only at the end of a whole batch. While
       // visible, persist the list and make each track available immediately.
-      const native = !foreground && document.visibilityState === 'hidden';
+      // A browser-owned batch deduplicates by raw keys, including unreadable
+      // records. A repair must replace that key in the foreground transaction.
+      const native = !foreground && document.visibilityState === 'hidden' && !todo.some(needsRepair);
       if (native && await enqueueBackground(tracks, QUALITY_MAP[quality] || 'high', { resume })) {
         release();
         if (generation !== downloadSession.generation) return;
@@ -336,6 +339,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         recovered.forEach((id) => usePlayerStore.getState().removeDownloading(id));
         const jobs = await downloadJobs.list().catch(() => []);
         const current = options.current;
+        for (const id of pendingRepairs()) current.pendingRef?.current?.add(id);
         jobs.forEach((job) => {
           if (job.meta) cacheTrack(job.meta);
           if (job.status === 'paused') current.pendingRef?.current?.delete(job.id);
@@ -347,7 +351,8 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           }
         });
         current.savePending?.();
-        const pending = [...(current.pendingRef?.current || [])];
+        const pending = [...(current.pendingRef?.current || [])]
+          .filter(id => !needsRepair(id) || !isEffectivelyOffline());
         if (pending.length && !stopped) await runLatest.current(pending, { resume: true });
       } finally {
         resuming = false;
@@ -368,10 +373,17 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
       finally { checking = false; }
     }, 20000);
     resume();
+    const repair = ({ detail: id }) => {
+      if (!needsRepair(id)) return;
+      options.current.pendingRef?.current?.add(id);
+      options.current.savePending?.();
+      if (navigator.onLine !== false && !isEffectivelyOffline()) resume();
+    };
+    window.addEventListener('velocity:repair-download', repair);
     window.addEventListener('online', resume);
     window.addEventListener('velocity:reconnect', resume);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { stopped = true; clearInterval(monitor); window.removeEventListener('velocity:reconnect', resume); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { stopped = true; clearInterval(monitor); window.removeEventListener('velocity:repair-download', repair); window.removeEventListener('velocity:reconnect', resume); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', onVisible); };
   }, [authed, downloadsHydratedRef]);
 
   const download = useCallback((track) => {
