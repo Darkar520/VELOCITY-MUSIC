@@ -257,7 +257,7 @@ function extractArtist(song) {
  * @param {number} [limit=20]
  * @returns {Promise<object[]>}
  */
-export async function searchYTMusic(query, limit = 20) {
+export async function searchYTMusic(query, limit = 20, signal) {
   // Si el cliente todavía está inicializando (cold-start), esperamos a que
   // termine antes de intentar la búsqueda. Esto evita el race condition donde
   // metadataService.withTimeout cancela la espera cuando initialize() todavía
@@ -265,7 +265,13 @@ export async function searchYTMusic(query, limit = 20) {
   // el mismo _initPromise-ya-completado en lugar de poder reutilizarlo.
   return withClient(async (client) => {
     // searchSongs busca solo en el catálogo de canciones (no videos).
-    const results = await client.searchSongs(query);
+    if (signal?.aborted) return [];
+    const scoped = signal ? clientWithSignal(client, signal, 2500) : client;
+    const results = await scoped.searchSongs(query).catch(error => {
+      // An abandoned lookup must not reset the shared catalog client.
+      if (signal?.aborted) return [];
+      throw error;
+    });
     return results
       .slice(0, limit)
       .map(mapYTMusicSong)
@@ -277,8 +283,8 @@ export async function searchYTMusic(query, limit = 20) {
  * Catálogo inyectable con la firma (query, limit) que espera metadataService.
  */
 export function createYTMusicCatalog() {
-  return async function catalogImpl(query, limit) {
-    return searchYTMusic(query, limit);
+  return async function catalogImpl(query, limit, signal) {
+    return searchYTMusic(query, limit, signal);
   };
 }
 
@@ -288,8 +294,7 @@ export function createYTMusicCatalog() {
  * una vista del cliente añade signal/timeout al POST sin mutar el transporte
  * compartido ni cancelar las búsquedas de otros usuarios.
  */
-export async function searchYTMusicVideosWithClient(client, query, limit = 8, { signal, timeoutMs = 2000 } = {}) {
-  if (signal?.aborted) return [];
+function clientWithSignal(client, signal, timeoutMs) {
   const scoped = Object.create(client);
   const transport = client.client;
   if (transport) {
@@ -298,6 +303,12 @@ export async function searchYTMusicVideosWithClient(client, query, limit = 8, { 
       post: (url, body, config) => transport.post(url, body, { ...config, signal, timeout: timeoutMs }),
     };
   }
+  return scoped;
+}
+
+export async function searchYTMusicVideosWithClient(client, query, limit = 8, { signal, timeoutMs = 2000 } = {}) {
+  if (signal?.aborted) return [];
+  const scoped = clientWithSignal(client, signal, timeoutMs);
   const results = await scoped.searchVideos(query);
   if (signal?.aborted) return [];
   return results.slice(0, limit).map((video) => ({
