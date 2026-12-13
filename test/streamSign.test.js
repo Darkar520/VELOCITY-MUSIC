@@ -10,6 +10,14 @@ import {
 
 const SECRET = 'test-stream-secret-do-not-use-in-prod';
 const RUNS = { numRuns: 80 };
+test('expected duration is bound to the signature while old links without duration stay valid',()=>{
+  const track = {artist:'A',title:'B',id:'original',durationSeconds:180};
+  const signed = Object.fromEntries(new URLSearchParams(buildSignedStreamQuery(track,SECRET).query));
+  assert.equal(verifyStreamParams(signed,SECRET),true);
+  assert.equal(verifyStreamParams({...signed,durationSeconds:25},SECRET),false);
+  delete signed.durationSeconds;
+  assert.equal(verifyStreamParams(signed,SECRET),false);
+});
 
 test('AAC capability profile stays bound to the HMAC signature', () => {
   const params = { artist: 'Artist', title: 'Song', id: 'a', quality: 'high-aac' };

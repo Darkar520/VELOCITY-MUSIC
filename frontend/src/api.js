@@ -239,7 +239,7 @@ export const api = {
   // URL base del proxy (sin firma). Preferir ensureStreamUrl para <audio>/descargas.
   // quality: 'high' | 'medium' | 'low' (mapeado desde la preferencia del usuario)
   // stream: URL directa (opcional, para SoundCloud/fuentes sin resolución).
-  streamUrl({ artist, title, id, quality, stream }) {
+  streamUrl({ artist, title, id, quality, stream, durationSeconds }) {
     quality = compatiblePlaybackQuality(quality);
     const params = new URLSearchParams();
     params.set('transport', '2'); // Evita reutilizar audio truncado de cachés previas.
@@ -247,17 +247,19 @@ export const api = {
     if (title) params.set('title', title);
     if (id) params.set('id', id);
     if (quality) params.set('quality', quality);
+    if (durationSeconds > 0) params.set('durationSeconds', Number(durationSeconds));
     if (stream) params.set('stream', stream);  // URL directa: no requiere yt-dlp
     return `/api/stream-proxy?${params.toString()}`;
   },
   // Ensambla URL firmada a partir de exp/sig del backend (puro, sin red).
-  buildSignedStreamUrl({ artist, title, id, quality, stream, exp, sig }) {
+  buildSignedStreamUrl({ artist, title, id, quality, stream, durationSeconds, exp, sig }) {
     const params = new URLSearchParams();
     params.set('transport', '2');
     if (artist) params.set('artist', artist);
     if (title) params.set('title', title);
     if (id) params.set('id', id);
     if (quality) params.set('quality', quality);
+    if (durationSeconds > 0) params.set('durationSeconds', Number(durationSeconds));
     if (stream) params.set('stream', stream);
     params.set('exp', String(exp));
     params.set('sig', String(sig));
@@ -266,9 +268,9 @@ export const api = {
   // Caché de firmas (clave por pista/calidad). Margen 60s al reutilizar con ensure.
   _streamSignCache: new Map(),
   _streamSignInflight: new Map(),
-  _streamSignKey({ artist, title, id, quality, stream }) {
+  _streamSignKey({ artist, title, id, quality, stream, durationSeconds }) {
     quality = compatiblePlaybackQuality(quality);
-    return [artist || '', title || '', id || '', quality || '', stream || ''].join('\0');
+    return [artist || '', title || '', id || '', quality || '', stream || '', durationSeconds || ''].join('\0');
   },
   /**
    * Lectura síncrona de la caché de firmas (sin red).
@@ -311,7 +313,7 @@ export const api = {
   // Prepara la ruta para <audio>. El modo proxy conserva compatibilidad por
   // defecto; el llamador de playback puede solicitar directo o auto con fallback.
   // Requiere JWT (Bearer) y cachea por separado la expiración de ambas rutas.
-  async ensureStreamUrl({ artist, title, id, quality, stream }, {
+  async ensureStreamUrl({ artist, title, id, quality, stream, durationSeconds }, {
     forceRefresh = false,
     purpose = 'playback',
     signal,
@@ -320,7 +322,7 @@ export const api = {
     if (!['proxy', 'direct-experimental', 'auto'].includes(playbackMode)) playbackMode = 'proxy';
     quality = compatiblePlaybackQuality(quality);
     if (signal?.aborted) throw playbackPrepareAbortError();
-    const params = { artist, title, id, quality, stream };
+    const params = { artist, title, id, quality, stream, durationSeconds };
     const key = this._streamSignKey(params);
     const now = Date.now();
     const nowSeconds = Math.floor(now / 1000);
@@ -350,6 +352,7 @@ export const api = {
       if (title) q.set('title', title);
       if (id) q.set('id', id);
       if (quality) q.set('quality', quality);
+      if (durationSeconds > 0) q.set('durationSeconds', Number(durationSeconds));
       if (stream) q.set('stream', stream);
       if (playbackMode !== 'proxy') q.set('playbackMode', playbackMode);
       if (purpose !== 'playback') q.set('purpose', purpose);
@@ -388,7 +391,7 @@ export const api = {
       // Una respuesta tardía tras cancelación no debe poblar la caché de firmas.
       if (prepareSignal.aborted) throw playbackPrepareAbortError();
       const fallbackProxyUrl = this.buildSignedStreamUrl({
-        artist, title, id, quality, stream,
+        artist, title, id, quality, stream, durationSeconds,
         exp: data.exp,
         sig: data.sig,
       });
@@ -438,7 +441,7 @@ export const api = {
   async signDownloadUrl(params) {
     params = { ...params, quality: compatiblePlaybackQuality(params.quality) };
     const query = new URLSearchParams();
-    for (const key of ['artist', 'title', 'id', 'quality', 'stream']) {
+    for (const key of ['artist', 'title', 'id', 'quality', 'stream','durationSeconds']) {
       if (params[key]) query.set(key, params[key]);
     }
     const controller = new AbortController();
@@ -451,13 +454,14 @@ export const api = {
   // Precarga (warm-up) de la resolución de una pista en la caché del backend.
   // No descarga audio: solo fuerza a que yt-dlp resuelva la URL y quede cacheada,
   // para que al reproducir esa pista el arranque sea instantáneo.
-  prefetchStream({ artist, title, id, quality }) {
+  prefetchStream({ artist, title, id, quality, durationSeconds }) {
     quality = compatiblePlaybackQuality(quality);
     const params = new URLSearchParams();
     if (artist) params.set('artist', artist);
     if (title) params.set('title', title);
     if (id) params.set('id', id);
     if (quality) params.set('quality', quality);
+    if (durationSeconds > 0) params.set('durationSeconds', Number(durationSeconds));
     // redirect:'manual' → no seguimos el 302 (no descargamos el audio),
     // solo disparamos la resolución que llena el StreamCache del backend.
     // Requiere JWT (resolve está protegido).

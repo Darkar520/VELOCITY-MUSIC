@@ -168,10 +168,11 @@ export function normalizeTrack(t) {
     // No usar FALLBACK_COVER aquí: es un data: URL que saveMeta borra a '',
     // dejando pistas sin carátula tras persistir.
     cover: resilientArtworkUrl(rawCover, t.id),
-    durationSeconds: t.durationSeconds || t.duration || 0,
+    durationSeconds: t.durationSeconds || (t.durationMs > 0 ? t.durationMs / 1000 : t.duration || 0),
   };
   n.url = api.streamUrl({
     artist: n.artist, title: n.title, id: n.id,
+    durationSeconds: n.durationSeconds,
     // SoundCloud: pasar la URL directa para evitar la resolución con yt-dlp.
     stream: (t.source === 'soundcloud' && t.streamUrl) ? t.streamUrl : undefined,
   });

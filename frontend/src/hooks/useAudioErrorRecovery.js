@@ -100,6 +100,7 @@ export function useAudioErrorRecovery({
     // Reintentos solo con intención de play y con límite corto.
     const q = QUALITY_MAP[quality] || 'high';
     const sp = { artist:track.artist, title:track.title, id:cur, quality:q,
+      ...(track.durationSeconds > 0 && {durationSeconds:Number(track.durationSeconds)}),
       stream:track.source === 'soundcloud' ? track.stream : undefined };
     const resumeAt = Number.isFinite(interruptedAt) && interruptedAt >= 0 &&
       (!Number.isFinite(duration) || interruptedAt < duration - 2) ? interruptedAt : undefined;

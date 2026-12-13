@@ -86,6 +86,12 @@ test('Frontend catalog: trackById devuelve null para ID desconocido', () => {
 });
 
 // normalizeTrack asegna campos obligatorios y no usa FALLBACK_COVER como cover.
+test('Frontend catalog: search duration in milliseconds reaches the playback metadata in seconds',()=>{
+  const track = normalizeTrack({id:'duration-ms',artist:'Artist',title:'Song',durationMs:32000});
+  assert.equal(track.durationSeconds,32);
+  assert.equal(trackById(track.id).durationSeconds,32);
+});
+
 test('Frontend catalog: normalizeTrack no usa FALLBACK_COVER como cover inicial', () => {
   fc.assert(
     fc.property(

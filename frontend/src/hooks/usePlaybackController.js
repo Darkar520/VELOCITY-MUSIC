@@ -306,6 +306,7 @@ export function usePlaybackController(deps) {
     title: nt.title,
     id: nt.id,
     quality: qParam,
+    ...(nt.durationSeconds > 0 && {durationSeconds:Number(nt.durationSeconds)}),
     stream: (nt.source === 'soundcloud' && nt.stream) ? nt.stream : undefined,
   }), []);
 

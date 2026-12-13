@@ -13,9 +13,9 @@ export const DEFAULT_STREAM_TTL_SECONDS = 23 * 3600;
  * Mensaje canónico para HMAC (orden fijo, UTF-8).
  * El prefijo v1 evita colisiones con otros usos del mismo secreto.
  */
-export function canonicalStreamMessage({ exp, artist, title, id, quality, stream }) {
+export function canonicalStreamMessage({ exp, artist, title, id, quality, stream, durationSeconds }) {
   return [
-    'v1',
+    ...(durationSeconds == null ? ['v1'] : ['v2',String(durationSeconds)]),
     String(exp ?? ''),
     String(artist ?? ''),
     String(title ?? ''),
@@ -49,6 +49,7 @@ export function signStreamParams(params, secret, opts = {}) {
     id: params.id,
     quality: params.quality,
     stream: params.stream,
+    durationSeconds: params.durationSeconds,
   });
   const sig = hmacBase64Url(secret, message);
   return { exp, sig };
@@ -82,6 +83,7 @@ export function verifyStreamParams(params, secret, opts = {}) {
       id: params.id,
       quality: params.quality,
       stream: params.stream,
+      durationSeconds: params.durationSeconds,
     });
     const expected = hmacBase64Url(secret, message);
     const a = Buffer.from(sig);
@@ -104,6 +106,7 @@ export function buildSignedStreamQuery(params, secret, opts = {}) {
   if (params.id) q.set('id', String(params.id));
   if (params.quality) q.set('quality', String(params.quality));
   if (params.stream) q.set('stream', String(params.stream));
+  if (params.durationSeconds != null) q.set('durationSeconds', String(params.durationSeconds));
   q.set('exp', String(exp));
   q.set('sig', sig);
   return { exp, sig, query: q.toString() };

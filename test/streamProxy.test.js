@@ -799,6 +799,22 @@ test('Handler: la resolución del extractor también expira dentro del deadline 
   assert.ok(Date.now() - started < 200, 'no deja la petición abierta 30 s durante resolución');
 });
 
+test('full download preserves signed duration and terminal source failure for the queue', async () => {
+  let attempts = 0;
+  const handler = createStreamProxyHandler({resolveUrl:async (args,options)=>{
+    attempts++;
+    assert.equal(args.durationSeconds,180);
+    assert.equal(options.preferComplete,true);
+    return {status:'degraded',errorCode:'YT_PREMIUM_REQUIRED',retryable:false};
+  }});
+  const res = makeRes();
+  await handler({query:{artist:'A',title:'B',durationSeconds:'180'},headers:{}},res);
+  assert.equal(attempts,1);
+  assert.equal(res.statusCode,503);
+  assert.equal(res.body.code,'YT_PREMIUM_REQUIRED');
+  assert.equal(res.body.retryable,false);
+});
+
 test('Handler: resolución degradada no se confunde con pista inexistente (404)', async () => {
   const handler = createStreamProxyHandler({
     resolveUrl: async () => ({

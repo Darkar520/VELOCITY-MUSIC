@@ -109,7 +109,8 @@ export async function resolve(params = {}, ctx = {}) {
     try {
       url = await runExtractorWithDeadline(
         (extractorSignal) => extractorImpl(
-          { artist, title, videoId: params.videoId, quality },
+          { artist, title, videoId: params.videoId, quality,
+            ...(params.durationSeconds > 0 && {durationSeconds:Number(params.durationSeconds)}) },
           { timeoutMs: remainingTimeoutMs(), signal: extractorSignal },
         ),
         remainingTimeoutMs(),

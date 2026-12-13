@@ -583,7 +583,8 @@ export function createStreamProxyHandler({
       try {
         const resolved = await raceWithTimeout(
           resolveUrl(
-            { artist: v.artist, title: v.title, stream, videoId, quality },
+            { artist: v.artist, title: v.title, stream, videoId, quality,
+              ...(req.query.durationSeconds > 0 && {durationSeconds:Number(req.query.durationSeconds)}) },
             // A download needs the entire file. On a cache miss go straight
             // to the complete-source resolver instead of extracting a prefix
             // and queuing a second extraction under the same startup deadline.
@@ -597,7 +598,7 @@ export function createStreamProxyHandler({
         // a playable URL (including provider timeouts). That is not evidence
         // that the track does not exist, so do not misreport it as HTTP 404.
         if (resolved?.status === 'degraded' || resolved?.mode === 'degraded') {
-          return { kind: 'resolveError', status: 503 };
+          return { kind: 'resolveError', status:503, code:resolved.errorCode, retryable:resolved.retryable };
         }
         targetUrl = resolved && resolved.url;
         const prefix = /^bytes=(\d+)-(\d+)$/i.exec(plan.range || '');
@@ -723,7 +724,10 @@ export function createStreamProxyHandler({
       return res.status(502).json({ error: 'La fuente de audio redirigió a un destino no permitido.' });
     }
     if (r.kind === 'notFound') return res.status(404).json({ error: 'No se encontró una fuente de audio.' });
-    if (r.kind === 'resolveError') return res.status(r.status).json({ error: 'No se pudo resolver la pista.' });
+    if (r.kind === 'resolveError') return res.status(r.status).json({
+      error:'No se pudo resolver la pista.',
+      ...(r.code && {code:r.code,retryable:r.retryable !== false}),
+    });
     if (r.kind === 'networkError') return res.status(504).json({ error: 'La fuente de audio no está disponible.' });
     if (r.kind === 'upstreamRangeInvalid') return res.status(502).json({ error: 'La fuente de audio no respetó el rango solicitado.' });
     // upstreamBad tras reintento.

@@ -250,6 +250,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     const work = queued.map((id) => {
       const track = trackById(id);
       const params = {artist:track.artist, title:track.title, id, quality:qualityFor(id)};
+      if (track.durationSeconds > 0) params.durationSeconds = Number(track.durationSeconds);
       if (track.source === 'soundcloud' && track.stream) params.stream = track.stream;
       const job = { batch, cancelled: false, controller: null, started:false };
       job.prepare = () => {

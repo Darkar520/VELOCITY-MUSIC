@@ -771,6 +771,10 @@ export function createApp(deps = {}) {
   });
 
   // ---- Resolución de audio (requiere JWT: fetch del cliente, no <audio>) ----
+  const trackDuration = query => {
+    const n = Number(query.durationSeconds);
+    return Number.isFinite(n) && n > 0 ? {durationSeconds:n} : {};
+  };
   const resolveHandler = async (req, res) => {
     const mode = getActiveMode();
     const stream = String(req.query.stream || '').trim() || undefined;
@@ -789,6 +793,7 @@ export function createApp(deps = {}) {
         stream,
         videoId,
         quality,
+        ...trackDuration(req.query),
       }, {background:true});
       if (result.status === 302) {
         firstBlock?.warm(result.url);
@@ -824,6 +829,7 @@ export function createApp(deps = {}) {
         id: String(req.query.id || '').trim() || undefined,
         quality: String(req.query.quality || '').trim() || undefined,
         stream: String(req.query.stream || '').trim() || undefined,
+        ...trackDuration(req.query),
       };
       const { exp, sig } = signStreamParams(params, streamSecret);
       return res.json({ exp, sig });
@@ -846,6 +852,7 @@ export function createApp(deps = {}) {
         id: String(req.query.id || '').trim() || undefined,
         quality: String(req.query.quality || '').trim() || undefined,
         stream: String(req.query.stream || '').trim() || undefined,
+        ...trackDuration(req.query),
       };
       const playbackMode = String(req.query.playbackMode || 'proxy');
       if (!['proxy', 'direct-experimental', 'auto'].includes(playbackMode)) {
@@ -914,7 +921,7 @@ export function createApp(deps = {}) {
           const { exp, sig } = signStreamParams(params, streamSecret);
           const provider = result.provider || 'youtube';
           const proxyQuery = new URLSearchParams({ transport: '2' });
-          for (const key of ['artist', 'title', 'id', 'quality', 'stream']) {
+          for (const key of ['artist', 'title', 'id', 'quality', 'stream','durationSeconds']) {
             if (params[key]) proxyQuery.set(key, String(params[key]));
           }
           proxyQuery.set('exp', String(exp));

@@ -130,7 +130,8 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
       try {
         await waitForPlayback();
         if (isManualOffline()) return;
-        const url = await api.signDownloadUrl({ artist: meta.artist, title: meta.title, id: meta.id, quality: jobQuality });
+        const url = await api.signDownloadUrl({ artist: meta.artist, title: meta.title, id: meta.id, quality: jobQuality,
+          ...(meta.durationSeconds>0 && {durationSeconds:Number(meta.durationSeconds)}) });
         await downloadJobs.put({ id: meta.id, meta, quality: jobQuality, url, status: 'queued', attempts: 0 });
       } catch {
         await downloadJobs.put({ id: meta.id, meta, quality, status: 'failed', error: 'sign_failed', attempts: 0 });
