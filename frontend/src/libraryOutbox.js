@@ -1,3 +1,4 @@
+import { isManualOffline } from './store/connectionStore.js';
 import { api, getToken, getAuthGeneration } from './api.js';
 import { cacheIdentity } from './favoriteOutbox.js';
 import { useLibraryStore } from './store/libraryStore.js';
@@ -71,7 +72,7 @@ const allowed = new Set(['createPlaylist','addToPlaylist','removeFromPlaylist','
 
 export function flushEdits(scope) {
   if (workers.has(scope)) return workers.get(scope);
-  if (!pendingEdits(scope).length ||
+  if (isManualOffline() || !pendingEdits(scope).length ||
       globalThis.navigator?.onLine === false) return Promise.resolve();
   const generation = getAuthGeneration();
   const current = () => generation === getAuthGeneration() &&
@@ -79,7 +80,7 @@ export function flushEdits(scope) {
   const run = Promise.resolve().then(async () => {
     const blocked = new Set();
     const attempted = new Set();
-    while (current()) {
+    while (current() && !isManualOffline()) {
       const entry = pendingEdits(scope).find(e => !attempted.has(e.id) && !blocked.has(e.args[0]));
       if (!entry) break;
       const { method, args, tracks } = entry;

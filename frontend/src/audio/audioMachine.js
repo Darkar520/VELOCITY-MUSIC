@@ -138,6 +138,17 @@ export function reduce(state, event) {
       break;
     }
 
+    case 'MANUAL_OFFLINE': {
+      if (!state.trackId) break;
+      const pos = state.yieldPosition ?? state.sessionPosition ?? event.position ?? state.livePosition;
+      next = { ...state, livePosition:pos, sessionPosition:pos, srcStatus:'none' };
+      push(effects, {type:'clearSrc'});
+      push(effects, {type:'syncReact', patch:{time:pos, playing:false, loadingAudio:canStartPlayback(state)}});
+      push(effects, {type:'mediaSession', state:'paused', position:pos});
+      if (canStartPlayback(state)) push(effects, {type:'ensureStream', trackId:state.trackId});
+      break;
+    }
+
     case 'USER_PAUSE': {
       next = {
         ...state,

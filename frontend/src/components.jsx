@@ -1,3 +1,4 @@
+import { useConnectionStore } from './store/connectionStore.js';
 // ═══════════════════════════════════════════════════════════════
 // Componentes presentacionales reutilizables.
 // ═══════════════════════════════════════════════════════════════
@@ -81,7 +82,21 @@ export function CoverImg({ src, alt = '', radius = 12, className = '', style = {
   const [attempt, setAttempt] = useState(0);
   const retries = useRef(0);
   const imgRef = useRef(null);
-  const real = step >= 2 || !src
+  const manual = useConnectionStore(s => s.manualOffline);
+  const [cached, setCached] = useState(null);
+  useEffect(() => {
+    if (!manual || !src || /^(data:|blob:)/.test(src)) return;
+    let disposed = false, url;
+    globalThis.VelocityOfflineArtwork?.cached?.(src).then(r => r?.blob()).then(blob => {
+      if (disposed || !blob) return;
+      url = URL.createObjectURL(blob);
+      setCached({src, url});
+    }).catch(() => {});
+    return () => { disposed = true; if (url) URL.revokeObjectURL(url); setCached(null); };
+  }, [manual, src]);
+  const real = manual && !/^(data:|blob:)/.test(src)
+    ? (cached?.src === src && cached?.url || FALLBACK_COVER)
+    : step >= 2 || !src
     ? FALLBACK_COVER
     : (step === 1 ? src : hiResCover(src, size));
   useEffect(() => {
@@ -90,14 +105,14 @@ export function CoverImg({ src, alt = '', radius = 12, className = '', style = {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) setLoaded(true);
     else setLoaded(false);
-  }, [src, size]);
+  }, [src, size, manual]);
   useEffect(() => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) setLoaded(true);
     else setLoaded(false);
   }, [real]);
   useEffect(() => {
-    if (step < 2 || !src || /^(data:|blob:)/.test(src)) return;
+    if (manual || step < 2 || !src || /^(data:|blob:)/.test(src)) return;
     const recover = () => {
       if (navigator.onLine === false || document.visibilityState === 'hidden') return;
       retries.current += 1;

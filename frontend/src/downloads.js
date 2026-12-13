@@ -1,3 +1,4 @@
+import { isManualOffline, useConnectionStore } from './store/connectionStore.js';
 import '../public/downloads-db.js';
 import { api } from './api.js';
 
@@ -60,6 +61,7 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
   const registration = await backgroundRegistration();
   if (!registration) return false;
   const enqueue = async () => {
+    if (isManualOffline()) return false;
     const previous = new Map((await downloadJobs.list()).map((job) => [job.id, job]));
     const activeBatches = new Set(await registration.backgroundFetch.getIds());
     const completed = new Set(await downloadJobs.savedIds());
@@ -88,6 +90,7 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
       // Chrome 149+ blocks new fetch registrations from a service worker.
       // Hand off EVERY request from the page; the browser bounds concurrency
       // and continues the whole playlist without requiring a live JS queue.
+      if (isManualOffline()) throw Error('Modo offline');
       const transfer = await registration.backgroundFetch.fetch(batchId, jobs.map((job) => job.url), {
         title: `Velocity · ${jobs.length} canciones`,
         icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
@@ -119,6 +122,17 @@ export async function recoverStalledBackground() {
   }
   return recovered;
 }
+
+// Detach native jobs before aborting so the worker retains a resumable queue.
+useConnectionStore.subscribe(async (s, previous) => {
+  if (!s.manualOffline || previous.manualOffline) return;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    for (const id of (await reg?.backgroundFetch?.getIds()) || []) {
+      if (id.startsWith('velocity-download-')) await message(reg.active, {type:'vm-download-abandon', batchId:id});
+    }
+  } catch { /* browser may not support Background Fetch */ }
+});
 
 export async function cancelBackgroundDownloads() {
   const cancel = async () => {

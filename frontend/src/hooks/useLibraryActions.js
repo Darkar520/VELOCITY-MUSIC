@@ -1,3 +1,4 @@
+import { isManualOffline } from '../store/connectionStore.js';
 import { enqueueEdit } from '../libraryOutbox.js';
 /**
  * useLibraryActions — acciones asíncronas de biblioteca (fav, playlist, search).
@@ -87,7 +88,7 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
     const state = scopeStateRef.current;
     const previous = state.workers.get(id) || Promise.resolve();
     const worker = previous.catch(() => {}).then(async () => {
-      while (isCurrentScope(state) && state.pending.has(id)) {
+      while (!isManualOffline() && isCurrentScope(state) && state.pending.has(id)) {
         const op = state.pending.get(id);
         try {
           const completed = await runFavoriteIntent(state, id, op);
@@ -140,7 +141,11 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
   useEffect(() => {
     const onOnline = () => { if (authed) flushPendingFavs(); };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    window.addEventListener('velocity:reconnect', onOnline);
+    return () => {
+      window.removeEventListener('velocity:reconnect', onOnline);
+      window.removeEventListener('online', onOnline);
+    };
   }, [authed, flushPendingFavs]);
 
   // Sincronizar al iniciar sesión

@@ -1,3 +1,4 @@
+import { isManualOffline } from './store/connectionStore.js';
 import { encodeLocal } from './storage.js';
 /**
  * Offline de biblioteca: solo letra al guardar (Me gusta / playlist / mezcla).
@@ -24,6 +25,7 @@ export async function ensureLyricsOffline(track) {
     const existing = await offline.getLyrics(track.id);
     if (existing?.synced && matchingTranslation(existing)?.engineVersion === TRANSLATION_ENGINE_VERSION) return { status: 'synced', record: existing };
 
+    if (isManualOffline()) return { status:'pending' };
     const base = {
       artist: track.artist,
       title: track.title,
@@ -117,7 +119,7 @@ export function scheduleLibraryOfflineSync(trackIds, { scope } = {}) {
 
   // Keep one backend translation slot available for the visible player.
   const run = Promise.all(Array.from({ length: Math.min(1, queue.length) }, async () => {
-    while (queue.length) {
+    while (!isManualOffline() && queue.length) {
       const id = queue.shift();
       const tk = trackById(id);
       const ok = !!tk && await ensureLyricsOffline(tk);

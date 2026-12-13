@@ -1,3 +1,4 @@
+import { request as networkRequest, useConnectionStore } from '../store/connectionStore.js';
 /** OS controls and artwork have their own lifecycle, independent of audio URLs. */
 import { useEffect, useRef } from 'react';
 import { bestCoverFor } from '../catalog.js';
@@ -9,6 +10,7 @@ export function useMediaSession({
   track, playing, dur, vol, mediaInterrupted, interruptPositionRef,
   audioRef, ctlRef, nextTrackActionRef, prevTrackActionRef,
 }) {
+  const manual = useConnectionStore(s => s.manualOffline);
   const latest = useRef(null);
   latest.current = { track, vol, audioRef, ctlRef, nextTrackActionRef, prevTrackActionRef };
   const cover = bestCoverFor(track?.id, track?.cover);
@@ -37,6 +39,10 @@ export function useMediaSession({
       if (cancelled) return;
       try { session.metadata = new MediaMetadata({ title: track.title || '', artist: track.artist || '', album: track.album || '', artwork }); } catch {}
     };
+    if (manual) {
+      apply(/^(data:|blob:)/i.test(cover) ? [{src:cover}] : []);
+      return;
+    }
     if (cover && /^(data:|blob:)/i.test(cover)) {
       apply(appArt);
       timer = setTimeout(() => controller.abort(), 8000);
@@ -48,7 +54,7 @@ export function useMediaSession({
           const localArt = new URL('/offline-artwork/' + encodeURIComponent(track.id), location.href).href;
           if (navigator.serviceWorker?.controller && track.id) {
             try {
-              const local = await fetch(localArt, { signal: controller.signal, cache: 'no-store' });
+              const local = await networkRequest(localArt, { signal: controller.signal, cache: 'no-store' });
               if (local.ok && /^image\//i.test(local.headers?.get('content-type') || '')) {
                 apply([{ src: localArt, type: local.headers.get('content-type') }]);
                 return;
@@ -56,7 +62,7 @@ export function useMediaSession({
             } catch { /* data/blob cover remains available */ }
           }
           if (cancelled) return;
-          const response = await fetch(cover, { signal: controller.signal.aborted ? undefined : controller.signal });
+          const response = await networkRequest(cover, { signal: controller.signal.aborted ? undefined : controller.signal });
           if (!response.ok) return;
           const blob = await response.blob();
           if (cancelled || !blob.size || !blob.type.startsWith('image/')) return;
@@ -86,7 +92,7 @@ export function useMediaSession({
       if (image) { image.onload = null; image.onerror = null; }
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [track?.id, track?.title, track?.artist, track?.album, cover]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [track?.id, track?.title, track?.artist, track?.album, cover, manual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const session = navigator.mediaSession;

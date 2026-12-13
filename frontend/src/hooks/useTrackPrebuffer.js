@@ -1,3 +1,4 @@
+import { useConnectionStore } from '../store/connectionStore.js';
 /**
  * useTrackPrebuffer — precarga de audio configurable para la cola inmediata.
  *
@@ -44,6 +45,7 @@ export function useTrackPrebuffer({
   preloadAudioRef, preloadAudio2Ref, preloadEpochRef, preloadEpoch,
   track, queue, quality, downloaded, mode = 'current', playbackMode = 'auto', prefetchNext,
 }) {
+  const manual = useConnectionStore(s => s.manualOffline);
   const prefetchNextRef = useRef(prefetchNext);
   prefetchNextRef.current = prefetchNext;
 
@@ -62,7 +64,7 @@ export function useTrackPrebuffer({
     const ids = queue.length ? queue : (track ? [track.id] : []);
     const i = track ? ids.indexOf(track.id) : -1;
     const qParam = QUALITY_MAP[quality] || 'high';
-    const desiredTracks = isDocumentVisible() && track && i >= 0 && ids.length > 1
+    const desiredTracks = !manual && isDocumentVisible() && track && i >= 0 && ids.length > 1
       ? offsets
         .map((offset) => ({ id: ids[(i + offset) % ids.length], offset }))
         .filter((entry, index, all) => entry.id && entry.id !== track.id && !downloaded.has(entry.id) && all.findIndex((candidate) => candidate.id === entry.id) === index)
@@ -129,7 +131,7 @@ export function useTrackPrebuffer({
       }
     };
     // NO depender de downloaded: causa re-renders que limpian el buffer.
-  }, [track?.id, queue, quality, preloadEpoch, mode, playbackMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [track?.id, queue, quality, preloadEpoch, mode, playbackMode, manual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const elements = [preloadAudioRef.current, preloadAudio2Ref.current];

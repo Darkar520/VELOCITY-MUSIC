@@ -3,7 +3,7 @@ import { ownsLoadedAudioResource } from './audio/audioResource.js';
 
 const KEY = 'velocity.player';
 const queueKey = slot => KEY + '.queue.' + slot;
-const flushEvents = new Set(['TRACK_SET','USER_PAUSE','USER_SEEK','EXTERNAL_PAUSE','PIPELINE_DEAD','ENDED','PLAY_FAILED']);
+const flushEvents = new Set(['TRACK_SET','MANUAL_OFFLINE','USER_PAUSE','USER_SEEK','EXTERNAL_PAUSE','PIPELINE_DEAD','ENDED','PLAY_FAILED']);
 let serial = 0;
 let dbPromise;
 let restored;

@@ -1,3 +1,4 @@
+import { request as networkRequest, isManualOffline } from '../store/connectionStore.js';
 /** Browser-owned background transfers where supported; one bounded foreground
  * queue shared by songs and playlists everywhere else. */
 import { useCallback, useEffect, useRef } from 'react';
@@ -17,7 +18,7 @@ async function fetchAudio(url, job) {
   job.controller = controller;
   const timeout = setTimeout(() => controller.abort(), 240000);
   try {
-    const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    const response = await networkRequest(url, { signal: controller.signal, cache: 'no-store' });
     if (!response.ok) throw Object.assign(new Error(`http_${response.status}`), { retryable: ![400, 401, 403, 404].includes(response.status) });
     const blob = await response.blob();
     const expected = Number(response.headers?.get('content-length'));
@@ -113,6 +114,12 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     const release = () => ids.forEach((id) => downloadSession.preparing.delete(id));
     ids.forEach((id) => pendingRef?.current?.add(id));
     savePending?.(); saveMeta();
+    if (isManualOffline()) {
+      ids.forEach(id => state.removeDownloading(id));
+      release();
+      showToast?.('Descarga pendiente para el modo online');
+      return;
+    }
     offline.ensurePersistentStorage();
     let onDisk;
     try { onDisk = new Set(await offline.listIds()); }
@@ -159,7 +166,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     const work = todo.filter((id) => !browserOwned.has(id)).map((id) => {
       const job = { cancelled: false, controller: null };
       const promise = transferSlot(async () => {
-        if (quotaHit || job.cancelled) return;
+        if (isManualOffline() || quotaHit || job.cancelled) return;
         const track = trackById(id);
         try {
           let blob;
@@ -218,7 +225,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     if (!authed) return;
     let stopped = false, resuming = false, requested = false;
     const resume = async () => {
-      if (stopped || navigator.onLine === false) return;
+      if (isManualOffline() || stopped || navigator.onLine === false) return;
       if (resuming) { requested = true; return; }
       resuming = true;
       try {
@@ -246,8 +253,9 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     const onVisible = () => { if (document.visibilityState === 'visible') resume(); };
     resume();
     window.addEventListener('online', resume);
+    window.addEventListener('velocity:reconnect', resume);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { stopped = true; window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { stopped = true; window.removeEventListener('velocity:reconnect', resume); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', onVisible); };
   }, [authed, downloadsHydratedRef]);
 
   const download = useCallback((track) => {

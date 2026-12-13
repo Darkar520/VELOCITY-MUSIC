@@ -1,3 +1,4 @@
+import { isManualOffline } from '../store/connectionStore.js';
 import { encodeLocal } from '../storage.js';
 import {api} from '../api.js';
 import {artistIdentity} from './tasteProfile.js';
@@ -22,7 +23,7 @@ export function getCachedPortrait(name){
 }
 export function requestArtistPortrait(artist,signal){
   const key=artistIdentity(artist.name),cached=getCachedPortrait(artist.name);
-  if(cached)return Promise.resolve(cached);
+  if(cached||isManualOffline())return Promise.resolve(cached);
   return new Promise(resolve=>{queue.push({resolve,run:async()=>{
     if(signal?.aborted)return null;
     const existing=getCachedPortrait(artist.name);if(existing)return existing;

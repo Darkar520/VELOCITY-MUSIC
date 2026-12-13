@@ -1,3 +1,4 @@
+import { request as networkRequest, isManualOffline } from '../store/connectionStore.js';
 /**
  * useAppUpdate — detección de versión desactualizada + instalación de la PWA.
  *
@@ -52,10 +53,10 @@ export function useAppUpdate({ playing }) {
     } catch {}
     let stop = false, checking = false;
     const checkVersion = async () => {
-      if (stop || checking || document.visibilityState === 'hidden' || navigator.onLine === false || !runningBundleRef.current) return;
+      if (isManualOffline() || stop || checking || document.visibilityState === 'hidden' || navigator.onLine === false || !runningBundleRef.current) return;
       checking = true;
       try {
-        const html = await fetch('/?_v=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
+        const html = await networkRequest('/?_v=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
         const m = html.match(/index-[A-Za-z0-9_-]+\.js/);
         if (m && m[0] !== runningBundleRef.current) setUpdateReady(true);
       } catch {}

@@ -1,3 +1,4 @@
+import { isManualOffline } from '../store/connectionStore.js';
 import { flushEdits, pendingEdits, mergeEdits, mergeHistory, revision } from '../libraryOutbox.js';
 import { saveLocal } from '../storage.js';
 /**
@@ -268,7 +269,7 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
     // Si no hay caché utilizable no hay NADA que preservar, así que vale la
     // pena intentar la red: cada petición ya degrada a null por su cuenta y
     // writeLibCache no crea entradas vacías (no puede envenenar la clave).
-    const skipNetwork = isOffline && libCacheScore(readLibCache(email)) > 0;
+    const skipNetwork = isManualOffline() || (isOffline && libCacheScore(readLibCache(email)) > 0);
     (async () => {
       try {
         if (skipNetwork) {

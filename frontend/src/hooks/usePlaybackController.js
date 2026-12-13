@@ -1,3 +1,4 @@
+import { isManualOffline, useConnectionStore } from '../store/connectionStore.js';
 import { persistAudioEvent } from '../playerSnapshot.js';
 import { queueListening } from '../libraryOutbox.js';
 /**
@@ -121,6 +122,7 @@ export function usePlaybackController(deps) {
   }, [playingRef, systemPausedRef, interruptPositionRef, interruptTrackIdRef, sessionResumeRef]);
 
   const dispatchAudio = useCallback((event) => {
+    if (isManualOffline() && event.type === 'STREAM_READY' && !/^(blob:|data:)/.test(event.url)) return getMachine();
     const { state } = usePlayerStore.getState().dispatchPolicy(event);
     syncMirrorsFromMachine(state);
     persistAudioEvent(usePlayerStore, audioRef.current, event);
@@ -185,6 +187,16 @@ export function usePlaybackController(deps) {
       usePlayerStore.getState().setPolicyEffectCtx(null);
     };
   }, []);
+
+  useEffect(() => useConnectionStore.subscribe((s, prev) => {
+    if (!s.manualOffline || prev.manualOffline) return;
+    prefetchRequestRef.current?.controller.abort();
+    resolveAbortRef.current?.abort();
+    const a = audioRef.current;
+    if (!/^(blob:|data:)/.test(a?.getAttribute?.('src') || '')) {
+      dispatchAudio({type:'MANUAL_OFFLINE', position:a?.currentTime || usePlayerStore.getState().time});
+    }
+  }), [audioRef, dispatchAudio]);
 
   const clearYieldedFocus = useCallback(() => {
     const m = getMachine();
@@ -265,7 +277,7 @@ export function usePlaybackController(deps) {
     const resolveController = new AbortController();
     resolveAbortRef.current = resolveController;
     try {
-      const online = !backendDown && navigator.onLine !== false;
+      const online = !isManualOffline() && !backendDown && navigator.onLine !== false;
       const qParam = QUALITY_MAP[quality] || 'high';
       const sp = t?.title && t?.artist ? streamParamsFor(t, qParam) : null;
       const prefetchedBlob = prefetchedOfflineRef.current.get(trackId);
@@ -330,7 +342,7 @@ export function usePlaybackController(deps) {
         return;
       }
       if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
-      if (backendDown || navigator.onLine === false) {
+      if (isManualOffline() || backendDown || navigator.onLine === false) {
         dispatchAudio({ type: 'USER_PAUSE' });
         showToast?.('Sin conexión: no hay una copia local reproducible. La descarga pendiente se conserva para repararla al volver.');
         return;
@@ -428,7 +440,7 @@ export function usePlaybackController(deps) {
       });
       prefetchedOfflineRef.current.set(nextId, entry);
     }
-    if (downloaded.has(nextId)) return Promise.resolve(null);
+    if (isManualOffline() || downloaded.has(nextId)) return Promise.resolve(null);
     const nt = trackById(nextId);
     if (!nt) return Promise.resolve(null);
     if (prefetchRequestRef.current?.key === key) return prefetchRequestRef.current.promise;
@@ -462,7 +474,7 @@ export function usePlaybackController(deps) {
   }, [downloaded, playbackMode, streamParamsFor]);
 
   const ensureRadioFull = useCallback(async (seed, existingIds = []) => {
-    if (!seed?.id) return;
+    if (isManualOffline() || !seed?.id) return;
     radioSeedRef.current = seed.id;
     if (radioRequestRef.current === seed.id) return;
     radioRequestRef.current = seed.id;

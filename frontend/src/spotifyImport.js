@@ -1,3 +1,4 @@
+import { request as networkRequest } from './store/connectionStore.js';
 /**
  * Importación Spotify → lista "título - artista" para emparejar con YouTube Music.
  * Las playlists privadas / Made For You requieren un access token de la cuenta dueña.
@@ -56,7 +57,7 @@ export async function fetchSpotifyTracks(resource, accessToken) {
   const { type, id } = resource;
 
   if (type === 'playlist') {
-    const metaRes = await fetch(`https://api.spotify.com/v1/playlists/${id}?fields=name,tracks.total`, { headers });
+    const metaRes = await networkRequest(`https://api.spotify.com/v1/playlists/${id}?fields=name,tracks.total`, { headers });
     if (metaRes.status === 401) {
       const err = new Error('Sesión de Spotify expirada.');
       err.code = 'AUTH';
@@ -97,7 +98,7 @@ export async function fetchSpotifyTracks(resource, accessToken) {
   }
 
   // Álbum
-  const metaRes = await fetch(`https://api.spotify.com/v1/albums/${id}`, { headers });
+  const metaRes = await networkRequest(`https://api.spotify.com/v1/albums/${id}`, { headers });
   if (metaRes.status === 401) {
     const err = new Error('Sesión de Spotify expirada.');
     err.code = 'AUTH';
@@ -131,7 +132,7 @@ async function paginateSpotifyTracks(startUrl, headers, mapItem) {
   const lines = [];
   let url = startUrl;
   while (url) {
-    const res = await fetch(url, { headers });
+    const res = await networkRequest(url, { headers });
     if (res.status === 401) {
       const err = new Error('Sesión de Spotify expirada.');
       err.code = 'AUTH';
