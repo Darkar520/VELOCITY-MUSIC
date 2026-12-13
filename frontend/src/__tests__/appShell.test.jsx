@@ -403,7 +403,7 @@ describe('App shell — flujos críticos', () => {
     expect(usePlayerStore.getState().loadingAudio).toBe(true);
   }, 20000);
 
-  it('flujo error: después de dos re-resoluciones fallidas salta a la siguiente pista de la cola', async () => {
+  it.each([2,4])('tras dos reintentos, conserva la pista por red o avanza por fuente incompatible (MediaError %s)', async code => {
     vi.useFakeTimers();
     const { a, b } = seedTracks();
     const { container } = render(<App />);
@@ -415,19 +415,20 @@ describe('App shell — flujos críticos', () => {
     const audio = mainAudio(container);
     expect(audio.getAttribute('src')).toBeTruthy();
 
-    Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true });
+    Object.defineProperty(audio, 'error', { value: { code }, configurable: true });
     await act(async () => { fireEvent.error(audio); });
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     await act(async () => { fireEvent.error(audio); });
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(usePlayerStore.getState().track?.id).toBe(a.id);
     // Solo el tercer error agota los dos intentos de recuperación.
-    Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true });
+    Object.defineProperty(audio, 'error', { value: { code }, configurable: true });
     await act(async () => { fireEvent.error(audio); });
     await act(async () => { await vi.advanceTimersByTimeAsync(700); });
 
     // Aserción síncrona: bajo fake timers waitFor no avanza el reloj.
-    expect(usePlayerStore.getState().track?.id).toBe(b.id);
+    expect(usePlayerStore.getState().track?.id).toBe(code === 2 ? a.id : b.id);
+    if (code === 2) expect(usePlayerStore.getState().getMachineState().intent).toBe('pause');
   }, 20000);
 
   it('flujo error: sin src real el error se ignora (cambio de pista, no cuenta como fallo)', async () => {
