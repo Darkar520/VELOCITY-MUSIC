@@ -1,5 +1,5 @@
 import {useTabSelector} from './TabHost.jsx';
-import {CardRail} from '../components/FeedSlot.jsx';
+import {CardRail, FeedSlot} from '../components/FeedSlot.jsx';
 import {VirtualList} from '../components/VirtualList.jsx';
 import React, { useState, useEffect } from 'react';
 import { hex2rgba, grad } from '../helpers.js';
@@ -149,12 +149,12 @@ export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist
       ))}
 
       {albums.length > 0 && (
-        <>
+        <FeedSlot estimate={240}>
           <SectionHeader label="Álbumes Guardados" accent={T.accent} />
           <CardRail>
             {albums.map(a => <MediaCard key={a.albumId} cover={a.cover} title={a.name} subtitle={a.artist || 'Álbum'} T={T} onClick={() => goAlbum(a.albumId, a.name, a.artist, null, a.cover)} />)}
           </CardRail>
-        </>
+        </FeedSlot>
       )}
 
       {savedPlaylists && savedPlaylists.length > 0 && (

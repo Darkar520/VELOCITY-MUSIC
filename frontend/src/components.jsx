@@ -288,7 +288,7 @@ export function SettingCard({ title, children, badge, accent }) {
         <div style={{ fontSize:10, fontWeight:900, letterSpacing:2, color:'var(--txt-1)', textTransform:'uppercase' }}>{title}</div>
         {badge && (React.isValidElement(badge)
           ? badge
-          : <span style={{ fontSize:12, fontWeight:800, fontFamily:'monospace', color:accent }}>{badge}</span>)}
+          : <span style={{ fontSize:12, fontWeight:800, fontVariantNumeric:'tabular-nums', color:accent }}>{badge}</span>)}
       </div>
       {children}
     </div>
