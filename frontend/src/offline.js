@@ -4,6 +4,7 @@
 
 import '../public/offline-artwork.js';
 import { FALLBACK_COVER } from './constants.js';
+import { needsRepair, finishRepair, clearRepairs } from './downloadRepair.js';
 const DB_NAME = 'velocity-offline';
 const STORE = 'tracks';
 const LYRICS_STORE = 'lyrics';
@@ -196,6 +197,7 @@ export async function saveTrack(meta, blob, { cacheCover = true } = {}) {
     if (isQuotaError(err)) throw new QuotaError();
     throw err;
   }
+  finishRepair(m.id);
   return m;
 }
 
@@ -310,7 +312,7 @@ export async function deleteTrack(id) {
     const tx = db.transaction(stores, 'readwrite');
     tx.objectStore(STORE).delete(id);
     if (stores.length > 1) tx.objectStore(META_STORE).delete(id);
-    tx.oncomplete = () => resolve(true);
+    tx.oncomplete = () => { finishRepair(id); resolve(true); };
     tx.onerror = () => resolve(false);
   });
 }
@@ -320,7 +322,7 @@ export async function listIds() {
   return new Promise((resolve) => {
     const tx = db.transaction(STORE, 'readonly');
     const rq = tx.objectStore(STORE).getAllKeys();
-    rq.onsuccess = () => resolve(rq.result || []);
+    rq.onsuccess = () => resolve((rq.result || []).filter(id => !needsRepair(id)));
     rq.onerror = () => resolve([]);
   });
 }
@@ -422,7 +424,7 @@ export async function deleteAll() {
     const tx = db.transaction(stores, 'readwrite');
     tx.objectStore(STORE).clear();
     if (stores.length > 1) tx.objectStore(META_STORE).clear();
-    tx.oncomplete = () => resolve(true);
+    tx.oncomplete = () => { clearRepairs(); resolve(true); };
     tx.onerror = () => resolve(false);
   });
 }
