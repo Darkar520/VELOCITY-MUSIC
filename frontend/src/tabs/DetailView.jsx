@@ -8,13 +8,15 @@ import { Spinner, DownloadAllButton, CoverImg, SectionHeader, TrackRow, MediaCar
 import { SearchBar } from './SearchBar.jsx';
 import { useListSearch } from './useListSearch.js';
 import { useLibraryStore } from '../store/libraryStore.js';
+import { usePlaylistDetails } from './search/usePlaylistDetails.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
 export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, goArtist, goAlbum, setView, detailLoading, detailData, downloadMany, saveAlbum, unsaveAlbum, savePlaylist, unsavePlaylist, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue }) {
   // Library store
   const favs = useLibraryStore((s) => s.favs);
   const isAlbumSaved = useLibraryStore((s) => s.isAlbumSaved);
-  const isPlaylistSaved = useLibraryStore((s) => s.isPlaylistSaved);
+  const savedPlaylists = useLibraryStore(s => s.savedPlaylists);
+  const playlist = usePlaylistDetails(view);
   // Player store
   const track = usePlayerStore((s) => s.track);
   const playing = usePlayerStore((s) => s.playing);
@@ -87,8 +89,12 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
   }
 
   // ── Mezcla / playlist generada (tracklist embebido en la vista) ──
-  if (view.type === 'mix') {
-    const songs = (view.tracks || []).map(t => trackById(t.id) || t).filter(Boolean);
+  if (view.type === 'mix' || view.type === 'ytm-playlist') {
+    const remote = view.type === 'ytm-playlist';
+    if (remote && playlist.loading) return <div><Back /><p role="status">Cargando lista…</p></div>;
+    if (remote && playlist.error) return <div><Back /><p role="alert">{playlist.error}</p>
+      <button type="button" onClick={playlist.retry}>Reintentar</button></div>;
+    const songs = (remote ? playlist.tracks : view.tracks || []).map(t => trackById(t.id) || t).filter(Boolean);
     const ids = songs.map(s => s.id);
     // Búsqueda dentro del mix
     const showSearch = songs.length >= 8;
@@ -97,7 +103,8 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
       ? songs.filter(t => normS(t.title).includes(normS(detailSearch)) || normS(t.artist).includes(normS(detailSearch)))
       : songs;
     // Origen para el botón "Ir a la playlist" del menú de 3 puntitos
-    const mixFrom = { kind:'mix', label: view.label, tracks: view.tracks };
+    const mixFrom = remote ? {kind:'ytm-playlist',playlistId:view.playlistId, title:view.label,cover:view.cover,tracks:songs}
+      : { kind:'mix', label: view.label, tracks: view.tracks };
     let covers = [...new Set(songs.map(s => s.cover).filter(c => c && !c.startsWith('data:')))].slice(0, 4);
     if (!covers.length) covers = [FALLBACK_COVER];
     while (covers.length < 4) covers.push(covers[covers.length - 1]);
@@ -106,10 +113,10 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
         <Back />
         <div style={{ display:'flex', alignItems:'flex-end', gap:18, marginBottom:24 }}>
           <div style={{ width:'var(--card-w)', aspectRatio:'1', borderRadius:18, overflow:'hidden', flexShrink:0, boxShadow:`0 16px 40px ${hex2rgba(T.accent,.3)}`, display:'grid', gridTemplateColumns:'1fr 1fr', gridTemplateRows:'1fr 1fr', gap:1, background:'var(--surf-2)' }}>
-            {covers.map((c, i) => <CoverImg key={i} src={c} alt="" radius={0} size={256} eager priority="high" style={{ width:'100%', height:'100%' }} />)}
+            {remote && view.cover ? <CoverImg src={view.cover} alt="" radius={0} size={512} style={{gridArea:'1/1/3/3',width:'100%',height:'100%'}} /> : covers.map((c, i) => <CoverImg key={i} src={c} alt="" radius={0} size={256} eager priority="high" style={{ width:'100%', height:'100%' }} />)}
           </div>
           <div style={{ minWidth:0 }}>
-            <div style={{ fontSize:9, fontWeight:900, letterSpacing:2.5, color:T.accent, textTransform:'uppercase' }}>Mezcla</div>
+            <div style={{ fontSize:9, fontWeight:900, letterSpacing:2.5, color:T.accent, textTransform:'uppercase' }}>{remote ? 'Lista de reproducción' : 'Mezcla'}</div>
             <div style={{ fontSize:'var(--fs-h2)', fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6, marginTop:3 }}>{view.label}</div>
             <div style={{ fontSize:11, color:'var(--txt-2)', marginTop:3 }}>{songs.length} canciones{detailSearch.trim() && filteredSongs.length !== songs.length ? ` · ${filteredSongs.length} resultados` : ''}</div>
           </div>
@@ -117,25 +124,25 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
         {songs.length > 0 && (
           <div style={{ display:'flex', gap:8, marginBottom:18, flexWrap:'wrap' }}>
             <button onClick={() => play(songs[0], ids, { mixLabel: view.label, from: mixFrom })} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:8, background:grad(T), border:'none', borderRadius:99, padding:'10px 22px', cursor:'pointer', color:'#04060a', fontSize:12.5, fontWeight:800, boxShadow:`0 6px 18px ${hex2rgba(T.accent,.45)}` }}><Icon.Play c="#04060a" sz={16} /> Reproducir</button>
-            <DownloadAllButton ids={ids} downloaded={downloaded} downloading={downloading} onClick={() => downloadMany(ids)} T={T} />
+            <DownloadAllButton ids={ids} label={remote ? 'Descargar todo' : undefined} downloaded={downloaded} downloading={downloading} onClick={() => downloadMany(ids)} T={T} />
             {(() => {
-              const pid = 'mix:' + (view.label || '').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').slice(0, 60);
-              const saved = isPlaylistSaved && isPlaylistSaved(pid);
+              const pid = view.playlistId || 'mix:' + (view.label || '').toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').slice(0, 60);
+              const saved = savedPlaylists.some(p => p.playlistId === pid);
               return (
-                <button onClick={() => saved ? unsavePlaylist(pid) : savePlaylist({ label: view.label, tracks: songs })} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:7, background: saved ? hex2rgba(T.accent,.14) : 'var(--surf-1)', border:`1px solid ${saved ? hex2rgba(T.accent,.4) : 'var(--line)'}`, borderRadius:99, padding:'10px 18px', cursor:'pointer', color: saved ? T.accent : 'var(--txt-1)', fontSize:12, fontWeight:700 }}>
-                  <Icon.Heart c={saved ? T.accent : 'var(--txt-1)'} filled={saved} sz={15} /> {saved ? 'Guardado' : 'Guardar'}
+                <button onClick={() => saved ? unsavePlaylist(pid) : savePlaylist({ playlistId:view.playlistId, cover:view.cover, label:view.label, tracks:songs })} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:7, background: saved ? hex2rgba(T.accent,.14) : 'var(--surf-1)', border:`1px solid ${saved ? hex2rgba(T.accent,.4) : 'var(--line)'}`, borderRadius:99, padding:'10px 18px', cursor:'pointer', color: saved ? T.accent : 'var(--txt-1)', fontSize:12, fontWeight:700 }}>
+                  <Icon.Heart c={saved ? T.accent : 'var(--txt-1)'} filled={saved} sz={15} /> {saved ? 'Guardado' : remote ? 'Guardar en Biblioteca' : 'Guardar'}
                 </button>
               );
             })()}
             {!selecting && <button onClick={() => startSelection()} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:7, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:99, padding:'10px 16px', cursor:'pointer', color:'var(--txt-1)', fontSize:12, fontWeight:700 }}><Icon.Check c={T.accent} sz={15} /> Seleccionar</button>}
           </div>
         )}
-        {showSearch && <SearchBar value={detailSearch} onChange={setDetailSearch} placeholder="Buscar en esta mezcla…" T={T} />}
+        {showSearch && <SearchBar value={detailSearch} onChange={setDetailSearch} placeholder={remote ? 'Buscar en esta lista…' : 'Buscar en esta mezcla…'} T={T} />}
         {filteredSongs.length === 0 ? (
           <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
         ) : (
           <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-            {filteredSongs.map(t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, ids, { mixLabel: view.label, from: mixFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+            {filteredSongs.map((t,index) => <TrackRow key={t.id+':'+index} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, ids, { mixLabel: view.label, from: mixFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
           </div>
         )}
       </div>
@@ -192,7 +199,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
               <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
             ) : (
               <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-                {songs.map(t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, all.map(s=>s.id), { from: artistFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+                {songs.map(t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, all.map(s=>s.id), { from: artistFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
               </div>
             )}
             {!showAll && filteredAll.length > 25 && (
@@ -255,7 +262,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
             <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
           ) : (
             <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-              {songs.map((t, i) => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, allSongs.map(s=>s.id), { from: albumFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+              {songs.map((t, i) => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, allSongs.map(s=>s.id), { from: albumFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
             </div>
           )}
         </>

@@ -355,3 +355,14 @@ test('matriz: cobertura mínima de IDs de regresión', () => {
     assert.ok(covered.has(id), `falta escenario que cubra ${id}`);
   }
 });
+
+test('A38 hidden yield never triggers JS play, including a delayed promise', async () => {
+  const { initialState, reduce } = await import('../frontend/src/audio/audioMachine.js');
+  let state = {...initialState(),trackId:'current',intent:'play',srcStatus:'ready'};
+  for (const event of [{type:'DOC_HIDDEN'}, {type:'EXTERNAL_PAUSE',hidden:true}, {type:'PLAYING'}, {type:'PIPELINE_DEAD',hidden:true}]) {
+    const result = reduce(state,event);
+    assert.ok(!result.effects.some(e => e.type === 'play'));
+    state = result.state;
+  }
+  assert.equal(state.focus,'yielded');
+});

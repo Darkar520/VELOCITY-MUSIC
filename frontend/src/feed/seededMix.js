@@ -1,3 +1,4 @@
+import { encodeLocal } from '../storage.js';
 import {genreArtists} from './tasteProfile.js';
 
 export const MIX_MIN = 50;
@@ -109,7 +110,7 @@ export function rememberSearchSeed(query, track, account) {
     const identity = titleKey(query);
     delete saved[identity];
     const entries = [...Object.entries(saved), [identity, {id:track.id,title:track.title,artist:track.artist,artistId:track.artistId,album:track.album,albumId:track.albumId,source:track.source,durationSeconds:track.durationSeconds,cover:track.cover}]].slice(-8);
-    localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(key, encodeLocal(Object.fromEntries(entries)));
   } catch { /* search remains usable when storage is unavailable */ }
 }
 export function rememberedSearchSeed(query, account) {

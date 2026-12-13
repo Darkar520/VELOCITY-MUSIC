@@ -168,3 +168,14 @@ test('bumpAudioEpoch limpia pendingSeek', () => {
   assert.equal(ctx._pendingSeek, null);
   assert.equal(ctx._audioEpoch, 1);
 });
+
+test('A38 cancel scheduled JS play without repeating a native pause', () => {
+  let pauses = 0;
+  const audio = {paused:true, pause(){ pauses++; }};
+  const ctx = {audioRef:{current:audio}};
+  runAudioEffects([{type:'pause',self:true}],ctx);
+  assert.equal(pauses,0);
+  audio.paused = false;
+  runAudioEffects([{type:'pause',self:true}],ctx);
+  assert.equal(pauses,1);
+});

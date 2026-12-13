@@ -36,7 +36,7 @@ export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMen
   const [artistSel, setArtistSel] = useState([]);
   const [artistFilter, setArtistFilter] = useState('');
   const [editingPrefs, setEditingPrefs] = useState(false);
-  const showOnboarding = editingPrefs || (onboardPrefs === null && !recent.length && !favs.length);
+  const showOnboarding = editingPrefs || (!backendDown && onboardPrefs === null && !recent.length && !favs.length);
   const finishOnboarding = value => {
     setOnboardPrefs(value);
     useLibraryStore.setState(s=>({homeRows:[],homeLoading:true,feedNonce:s.feedNonce+1}));
@@ -193,7 +193,7 @@ export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMen
 
 
       {/* Modo sin conexión: mostrar biblioteca cacheada en vez del feed */}
-      {backendDown && homeRows.length === 0 && (
+      {backendDown && (
         <>
           {recentTracks.length > 0 && (
             <>

@@ -1,4 +1,6 @@
+import { isManualOffline, useConnectionStore } from './store/connectionStore.js';
 import '../public/downloads-db.js';
+import { usePlayerStore } from './store/playerStore.js';
 import { api } from './api.js';
 
 export const downloadJobs = globalThis.VelocityDownloadDB.createStore();
@@ -17,14 +19,29 @@ export function limitConcurrency(limit) {
 }
 
 // Shared across single songs, overlapping lists and hook re-renders.
-export const transferSlot = limitConcurrency(8);
+export const transferSlot = limitConcurrency(3);
+
+export async function waitForPlayback() {
+  if (!usePlayerStore.getState().loadingAudio || isManualOffline()) return;
+  await new Promise(resolve => {
+    const check = () => {
+      if (usePlayerStore.getState().loadingAudio && !isManualOffline()) return;
+      offPlayer();
+      offConnection();
+      resolve();
+    };
+    const offPlayer = usePlayerStore.subscribe(check);
+    const offConnection = useConnectionStore.subscribe(check);
+    check();
+  });
+}
 export const prepareSlot = limitConcurrency(4);
 export const activeDownloads = new Map();
 export const downloadSession = { generation: 0, preparing: new Set() };
 const UNSUPPORTED_UNTIL = 'velocity.backgroundUnavailableUntil';
 function deferBackground() { try { localStorage.setItem(UNSUPPORTED_UNTIL, String(Date.now() + 3600000)); } catch {} }
 
-export function waitForBackgroundStart(registration, timeoutMs = 45000) {
+export function waitForBackgroundStart(registration, timeoutMs = 11000) {
   if (!registration?.addEventListener) return Promise.resolve(true);
   return new Promise((resolve) => {
     let timer;
@@ -60,6 +77,7 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
   const registration = await backgroundRegistration();
   if (!registration) return false;
   const enqueue = async () => {
+    if (isManualOffline()) return false;
     const previous = new Map((await downloadJobs.list()).map((job) => [job.id, job]));
     const activeBatches = new Set(await registration.backgroundFetch.getIds());
     const completed = new Set(await downloadJobs.savedIds());
@@ -73,6 +91,8 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
       if ((old?.status === 'background' && activeBatches.has(old.batchId)) || (resume && old?.status === 'paused')) return;
       const jobQuality = resume && old?.quality ? old.quality : quality;
       try {
+        await waitForPlayback();
+        if (isManualOffline()) return;
         const url = await api.signDownloadUrl({ artist: meta.artist, title: meta.title, id: meta.id, quality: jobQuality });
         await downloadJobs.put({ id: meta.id, meta, quality: jobQuality, url, status: 'queued', attempts: 0 });
       } catch {
@@ -88,6 +108,8 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
       // Chrome 149+ blocks new fetch registrations from a service worker.
       // Hand off EVERY request from the page; the browser bounds concurrency
       // and continues the whole playlist without requiring a live JS queue.
+      await waitForPlayback();
+      if (isManualOffline()) throw Error('Modo offline');
       const transfer = await registration.backgroundFetch.fetch(batchId, jobs.map((job) => job.url), {
         title: `Velocity · ${jobs.length} canciones`,
         icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
@@ -119,6 +141,17 @@ export async function recoverStalledBackground() {
   }
   return recovered;
 }
+
+// Detach native jobs before aborting so the worker retains a resumable queue.
+useConnectionStore.subscribe(async (s, previous) => {
+  if (!s.manualOffline || previous.manualOffline) return;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    for (const id of (await reg?.backgroundFetch?.getIds()) || []) {
+      if (id.startsWith('velocity-download-')) await message(reg.active, {type:'vm-download-abandon', batchId:id});
+    }
+  } catch { /* browser may not support Background Fetch */ }
+});
 
 export async function cancelBackgroundDownloads() {
   const cancel = async () => {

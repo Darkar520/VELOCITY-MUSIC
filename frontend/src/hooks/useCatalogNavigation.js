@@ -1,3 +1,4 @@
+import { encodeLocal } from '../storage.js';
 /**
  * useCatalogNavigation — navegación del catálogo (artista, álbum, mezcla,
  * wrapped), hidratación de metadatos, AI DJ y compartir.
@@ -92,6 +93,13 @@ export function useCatalogNavigation({
   recent, favs, onboardPrefs,
   playingFrom, playlists, savedPlaylists,
 }) {
+  const goPlaylist = (item) => {
+    if (!item?.playlistId) return;
+    setExpanded(false);
+    setView({type:'ytm-playlist',playlistId:item.playlistId,label:item.title || item.name,
+      cover:item.cover,tracks:item.tracks});
+  };
+
   const goMix = (mix) => {
     if (!mix || !mix.tracks) return;
     mix.tracks.forEach(cacheTrack);
@@ -131,7 +139,7 @@ export function useCatalogNavigation({
     } catch {} finally { clearTimeout(timer); }
     if (pool.length!==50) { showToast('No se pudo reunir una estación de 50 canciones relacionadas. Revisa tus gustos e inténtalo de nuevo.'); return; }
     pool = orderDjStation(pool, { recent, favorites: favs, previous, prefs: onboardPrefs });
-    try { if (stationKey) localStorage.setItem(stationKey, JSON.stringify(pool.map(track => track.id))); } catch { /* optional */ }
+    try { if (stationKey) localStorage.setItem(stationKey, encodeLocal(pool.map(track => track.id))); } catch { /* optional */ }
     pool.forEach(cacheTrack);
     play(pool[0], pool.map(t => t.id), { radio: true });
     showToast('AI DJ sonando tu estacion personalizada');
@@ -206,6 +214,9 @@ export function useCatalogNavigation({
         setTab('library'); setView(null); setOpenPlaylist('saved:' + playingFrom.id);
         return;
       }
+      case 'ytm-playlist':
+        goPlaylist(playingFrom);
+        return;
       case 'mix':
         // Re-abrir el mix con los tracks que ya tenemos en playingFrom
         setTab('home'); setView({ type:'mix', label: playingFrom.label, tracks: playingFrom.tracks });
@@ -357,7 +368,7 @@ export function useCatalogNavigation({
     else showToast(url);
   };
 
-  return { goMix, goWrapped, startAiDj, hydrateTracks, goArtist, goToPlayingPlaylist, goAlbum, shareTrack };
+  return { goPlaylist, goMix, goWrapped, startAiDj, hydrateTracks, goArtist, goToPlayingPlaylist, goAlbum, shareTrack };
 }
 
 export default useCatalogNavigation;

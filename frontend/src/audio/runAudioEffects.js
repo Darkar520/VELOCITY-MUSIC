@@ -97,7 +97,7 @@ export function runAudioEffects(effects, ctx) {
         cancelScheduledPlay(ctx);
         const a = ctx.audioRef?.current;
         if (ctx.selfPauseRef) ctx.selfPauseRef.current = true;
-        try { a?.pause(); } catch {}
+        try { if (a && !a.paused) a.pause(); } catch {}
         if (ctx.selfPauseRef) ctx.selfPauseRef.current = false;
         break;
       }
@@ -224,7 +224,7 @@ function schedulePlay(ctx, seekHint) {
     if (p && p.then) {
       p.then(() => {
         // A stale promise must neither reclaim focus nor pause a newer track.
-        if (!current()) return;
+        if (!current() || a.paused === true) return;
         if (ctx._pendingSeek != null && a.readyState >= 1) {
           try { a.currentTime = ctx._pendingSeek; } catch {}
           ctx._pendingSeek = null;

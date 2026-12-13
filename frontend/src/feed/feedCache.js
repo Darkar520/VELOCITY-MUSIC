@@ -1,3 +1,4 @@
+import { encodeLocal } from '../storage.js';
 /**
  * feedCache.js — caché "last-good" del feed de Inicio en localStorage.
  *
@@ -67,7 +68,7 @@ export function saveFeedCache(sections, context = '') {
       tracksById[t.id]=t;
       return t.id;
     })}))}));
-    localStorage.setItem(KEY, JSON.stringify({ ts: Date.now(), sections: compact, tracksById, format: 2, context }));
+    localStorage.setItem(KEY, encodeLocal({ ts: Date.now(), sections: compact, tracksById, format: 2, context }));
   } catch {
     // Cuota excedida u otro fallo: descartar la caché para no dejarla corrupta.
     try { localStorage.removeItem(KEY); } catch { /* ignore */ }

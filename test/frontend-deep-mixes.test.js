@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {balancedMix,contextualPool,deepRecommendationRows} from '../frontend/src/feed/deepMixes.js';
+import {balancedMix,contextualPool,deepRecommendationRows,deepRecommendationRowsAsync} from '../frontend/src/feed/deepMixes.js';
 import {genreArtists} from '../frontend/src/feed/tasteProfile.js';
 const names=['Deftones','Metallica','Iron Maiden','Queen','Radiohead','Pink Floyd','Avicii','Calvin Harris','Skrillex','Madeon','Paramore','Korn'];
 const pool=names.flatMap(artist=>Array.from({length:20},(_,i)=>({id:artist+i,title:artist+' song '+i,artist})));
+test('cooperative feed generation preserves results and cancels stale work',async()=>{
+ const prefs={genres:[{label:'Rock',q:'Rock'},{label:'Metal',q:'Metal'}],artists:[]};
+ assert.deepEqual(await deepRecommendationRowsAsync(pool,prefs,2),deepRecommendationRows(pool,prefs,2));
+ let checks=0;
+ assert.equal(await deepRecommendationRowsAsync(pool,prefs,2,{},()=>++checks>3),null);
+});
 test('an Oasis selection cannot borrow unrelated selected genres to reach its target',()=>{
  const mixed=['Oasis','Queen','The Doors','Skrillex','Porter Robinson','José José','Unknown artist'].map((artist,i)=>({id:String(i),title:'Track '+i,artist}));
  const qualified=contextualPool(mixed,'Oasis',{genres:[{label:'Rock'},{label:'EDM'},{label:'Baladas'}]});

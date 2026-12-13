@@ -1,3 +1,4 @@
+import { request as networkRequest, isManualOffline } from './store/connectionStore.js';
 /**
  * coverEnrich.js — Enriquecimiento de carátulas vía iTunes Search API.
  *
@@ -50,7 +51,7 @@ async function fetchItunesCover(artist, title) {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 5000);
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await networkRequest(url, { signal: ctrl.signal });
     clearTimeout(timer);
     if (!res.ok) return null;
     const data = await res.json();
@@ -84,6 +85,7 @@ async function fetchItunesCover(artist, title) {
  * @param {(id: string, coverUrl: string) => void} onUpdate
  */
 export function enrichCoverIfNeeded(track, onUpdate) {
+  if (isManualOffline()) return;
   if (!track || !track.id || !track.artist || !track.title) return;
   if (!isYouTubeVideoThumb(track.cover)) return;
 

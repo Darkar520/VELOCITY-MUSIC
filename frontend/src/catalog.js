@@ -5,6 +5,16 @@
 import { api } from './api.js';
 import { FALLBACK_COVER } from './constants.js';
 
+import { saveLocal } from './storage.js';
+import { readSnapshot } from './playerSnapshot.js';
+
+let priority = () => new Set();
+let notify;
+let queued = false;
+export function connectCatalog(ids, bump) {
+  priority = ids;
+  notify = bump;
+}
 const _catalog = new Map();
 const _listeners = new Map();
 export function subscribeTrack(id, listener) {
@@ -70,7 +80,12 @@ export function cacheTrack(t) {
         t = { ...t, cover: prev.cover };
       }
     }
+    _catalog.delete(t.id);
     _catalog.set(t.id, t);
+    if (notify && !queued && (!prev || Object.keys(t).some(k => t[k] !== prev[k]))) {
+      queued = true;
+      queueMicrotask(() => { queued = false; notify(); });
+    }
     _listeners.get(t.id)?.forEach(listener => listener(t));
   }
   return t;
@@ -89,7 +104,13 @@ export function bestCoverFor(id, fallback) {
   return (c && c.cover) || fallback || '';
 }
 export function cacheTracks(arr) { (arr || []).forEach(cacheTrack); return arr || []; }
-export const trackById = (id) => _catalog.get(id) || null;
+export function trackById(id) {
+  const found = _catalog.get(id);
+  if (!found) return null;
+  _catalog.delete(id);
+  _catalog.set(id, found);
+  return found;
+}
 export const allCached = () => [..._catalog.values()];
 
 export function loadMeta() {
@@ -99,7 +120,7 @@ export function loadMeta() {
 // Estado del reproductor persistido (última pista + cola + posición), como Spotify.
 export function loadPlayerState() {
   try {
-    const s = JSON.parse(localStorage.getItem('velocity.player') || 'null');
+    const s = readSnapshot();
     // Reading position/queue must not re-publish an old metadata snapshot.
     // The store explicitly caches the initial track once, before IDB hydration.
     if (s && s.track && s.track.id) return s;
@@ -108,25 +129,14 @@ export function loadPlayerState() {
   return null;
 }
 
-export function saveMeta() {
-  try {
-    // Persistir TODA pista cacheada: `velocity.meta` es el único almacén de
-    // metadata que sobrevive a un arranque sin red, así que la durabilidad no
-    // puede depender de tener carátula. Filtrar por `https://` dejaba fuera las
-    // pistas de radio/álbum con artworkUrl null y las descargadas (cover data:),
-    // y al recargar `trackById(id)` devolvía null: la fila no se renderizaba y
-    // el blob de IndexedDB quedaba huérfano ("la descarga desapareció").
-    // Lo que sí se excluye es el VALOR data:/blob: del cover (decenas de KB por
-    // pista reventarían la cuota de localStorage y los blob: mueren al recargar).
-    // El cover real se recupera de IndexedDB (descargas) o de la API; el feed ya
-    // conserva el suyo en feedCache, así que un cover vacío aquí no lo degrada.
-    const arr = [..._catalog.values()].slice(-500).filter(Boolean).map((t) => (
-      (typeof t.cover === 'string' && (isDataUrl(t.cover) || t.cover.startsWith('blob:')))
-        ? { ...t, cover: '' }
-        : t
-    ));
-    localStorage.setItem('velocity.meta', JSON.stringify(arr));
-  } catch {}
+export function saveMeta(protectedIds = priority()) {
+  if (!(protectedIds instanceof Set)) protectedIds = priority();
+  const pinned = [], discovery = [];
+  for (const [id, track] of _catalog) {
+    const { url, streamUrl, ...meta } = track;
+    (protectedIds.has(id) ? pinned : discovery).push(meta);
+  }
+  return saveLocal('velocity.meta', [...discovery.slice(Math.max(0, discovery.length + pinned.length - 500)), ...pinned]);
 }
 
 // Invalidación de caché: si subimos la versión, descartamos metadata/feed viejos
@@ -135,7 +145,7 @@ export function saveMeta() {
 const CACHE_VERSION = '13';
 try {
   if (localStorage.getItem('velocity.cacheVer') !== CACHE_VERSION) {
-    localStorage.removeItem('velocity.meta');
+    // Keep the only offline metadata copy across schema upgrades.
     localStorage.removeItem('velocity.home');
     localStorage.setItem('velocity.cacheVer', CACHE_VERSION);
   }

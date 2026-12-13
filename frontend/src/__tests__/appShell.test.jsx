@@ -244,7 +244,7 @@ describe('App shell — flujos críticos', () => {
   });
 
   // ── FLUJO 2: re-resolución única + anti-cascada ───────────────────────────
-  it('flujo error: intenta una sola re-resolución fresca tras ~450ms', async () => {
+  it('flujo error: el primer reintento solicita una fuente fresca tras 180 ms', async () => {
     vi.useFakeTimers();
     const { a } = seedTracks();
     const { container } = render(<App />);
@@ -261,9 +261,9 @@ describe('App shell — flujos críticos', () => {
     Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true });
     await act(async () => { fireEvent.error(audio); });
     // Antes del plazo no debe haber otra resolución.
-    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
     expect(apiMock.ensureStreamUrl.mock.calls.length).toBe(callsBefore);
-    // Pasados los 450 ms se pide una sola URL fresca.
+    // Pasados los 180 ms se pide una sola URL fresca.
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(apiMock.ensureStreamUrl.mock.calls.length).toBeGreaterThan(callsBefore);
   }, 20000);
@@ -303,7 +303,7 @@ describe('App shell — flujos críticos', () => {
     expect(position).toBeCloseTo(26.95, 2);
   }, 20000);
 
-  it('flujo stall: una segunda congelación detiene la carga y explica el timeout de transporte', async () => {
+  it('flujo stall: una tercera congelación detiene la carga y explica el timeout de transporte', async () => {
     vi.useFakeTimers();
     const { a, b } = seedTracks();
     const { container } = render(<App />);
@@ -325,9 +325,12 @@ describe('App shell — flujos críticos', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(13000); });
     // El navegador pudo emitir playing con la fuente nueva y aun así atascarse.
     await act(async () => { fireEvent.playing(audio); fireEvent.waiting(audio); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(13000); });
+    expect(apiMock.ensureStreamUrl.mock.calls.filter(([, opts]) => opts?.forceRefresh === true)).toHaveLength(2);
+    expect(usePlayerStore.getState().playing).toBe(true);
+    await act(async () => { fireEvent.playing(audio); fireEvent.waiting(audio); });
     await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
-
-    expect(apiMock.ensureStreamUrl.mock.calls.filter(([, opts]) => opts?.forceRefresh === true)).toHaveLength(1);
+    expect(apiMock.ensureStreamUrl.mock.calls.filter(([, opts]) => opts?.forceRefresh === true)).toHaveLength(2);
     expect(usePlayerStore.getState().track?.id).toBe(a.id);
     expect(usePlayerStore.getState().playing).toBe(false);
     expect(usePlayerStore.getState().loadingAudio).toBe(false);
@@ -353,6 +356,7 @@ describe('App shell — flujos críticos', () => {
     expect(audio.getAttribute('src')).toContain(nearExpiry);
     let position = 45;
     Object.defineProperties(audio, {
+      paused: {value:false, configurable:true},
       duration: { value: 200, configurable: true },
       readyState: { value: 2, configurable: true },
       currentTime: { get: () => position, set: (value) => { position = value; }, configurable: true },
@@ -396,7 +400,7 @@ describe('App shell — flujos críticos', () => {
     expect(usePlayerStore.getState().loadingAudio).toBe(true);
   }, 20000);
 
-  it('flujo error: después de una re-resolución fallida salta a la siguiente pista de la cola', async () => {
+  it('flujo error: después de dos re-resoluciones fallidas salta a la siguiente pista de la cola', async () => {
     vi.useFakeTimers();
     const { a, b } = seedTracks();
     const { container } = render(<App />);
@@ -411,7 +415,10 @@ describe('App shell — flujos críticos', () => {
     Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true });
     await act(async () => { fireEvent.error(audio); });
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-    // Segundo error tras la nueva URL: detención y salto acotado.
+    await act(async () => { fireEvent.error(audio); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(usePlayerStore.getState().track?.id).toBe(a.id);
+    // Solo el tercer error agota los dos intentos de recuperación.
     Object.defineProperty(audio, 'error', { value: { code: 2 }, configurable: true });
     await act(async () => { fireEvent.error(audio); });
     await act(async () => { await vi.advanceTimersByTimeAsync(700); });

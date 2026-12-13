@@ -121,7 +121,7 @@
         return await Promise.race([
           (async () => {
             const local = await cached(url, { allowSmaller: root.navigator?.onLine === false });
-            if (!local && root.navigator?.onLine === false) return null;
+            if (!local && (root.navigator?.onLine === false || await root.velocityManualOffline?.())) return null;
             let response = local || await root.fetch(url, { signal: controller.signal }).catch(() => cached(url));
             if (!response?.ok) response = await cached(url) || response;
             if (!response?.ok || Number(response.headers?.get('content-length')) > MAX_BYTES) return null;
@@ -155,6 +155,7 @@
     const meta = await store.getSavedMeta(id);
     if (!/^data:image\//i.test(meta?.cover || '')) return new Response(null, { status: 404 });
     try {
+      if (await root.velocityManualOffline?.()) return new Response(null, {status:404});
       const image = await root.fetch(meta.cover);
       if (!image.ok) return new Response(null, { status: 404 });
       return new Response(await image.blob(), { headers: { 'Content-Type': image.headers.get('content-type'), 'Cache-Control': 'no-store' } });

@@ -94,7 +94,26 @@ describe('useDownloads', () => {
     const { result } = setup();
     await act(async () => { await result.current.download(t); });
     expect(offlineMock.saveTrack).toHaveBeenCalled();
+    expect(offlineMock.saveTrack.mock.calls[0][2]).toEqual({ cacheCover: false });
     expect(usePlayerStore.getState().downloaded.has('x1')).toBe(true);
+  });
+
+  it('espera al reproductor antes de preparar transferencias nuevas', async () => {
+    const t = makeTrack({id:'priority'});
+    cacheTrack(t);
+    const { result } = setup();
+    let pending;
+    await act(async () => {
+      usePlayerStore.setState({ loadingAudio:true });
+      pending = result.current.download(t);
+      await new Promise(done => setTimeout(done, 20));
+    });
+    expect(apiMock.ensureStreamUrl).not.toHaveBeenCalled();
+    await act(async () => {
+      usePlayerStore.setState({ loadingAudio:false });
+      await pending;
+    });
+    expect(offlineMock.saveTrack).toHaveBeenCalledOnce();
   });
 
   it('deduplica IDs repetidos dentro de una lista', async () => {
@@ -182,11 +201,11 @@ describe('useDownloads', () => {
     const { result, showToast } = setup();
     await act(async () => { await result.current.downloadMany(ids); });
     expect(showToast.mock.calls.flat().join(' ')).toMatch(/lleno/i);
-    expect(offlineMock.saveTrack.mock.calls.length).toBeLessThanOrEqual(8);
+    expect(offlineMock.saveTrack.mock.calls.length).toBeLessThanOrEqual(3);
     expect(usePlayerStore.getState().downloading.size).toBe(0);
   });
 
-  it('dos listas comparten un máximo de 8 transferencias y 4 preparaciones', async () => {
+  it('dos listas comparten un máximo de 3 transferencias y 4 preparaciones', async () => {
     const ids = Array.from({ length: 36 }, (_, index) => `limit-${index}`);
     ids.forEach((id) => cacheTrack(makeTrack({ id })));
     let transfers = 0, maxTransfers = 0, preparing = 0, maxPreparing = 0;
@@ -205,7 +224,7 @@ describe('useDownloads', () => {
     const a = setup(), b = setup();
     await act(async () => { await Promise.all([a.result.current.downloadMany(ids.slice(0, 24)), b.result.current.downloadMany(ids.slice(12))]); });
     expect(offlineMock.saveTrack).toHaveBeenCalledTimes(36);
-    expect(maxTransfers).toBeLessThanOrEqual(8);
+    expect(maxTransfers).toBeLessThanOrEqual(3);
     expect(maxPreparing).toBeLessThanOrEqual(4);
     expect(maxTransfers).toBeGreaterThan(1);
     expect(usePlayerStore.getState().downloading.size).toBe(0);

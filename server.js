@@ -1,16 +1,18 @@
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { loadEnv } from './src/lib/loadEnv.js';
+import { createFirstAudioBlock } from './src/services/firstAudioBlock.js';
+import { createMediaContinuation } from './src/services/mediaContinuation.js';
 import { createApp } from './src/app.js';
 import { createPlaybackMetrics } from './src/services/playbackMetrics.js';
 import { StreamCache } from './src/services/streamCache.js';
-import { createCancellableInflight, withAbortableTimeout } from './src/lib/concurrency.js';
+import { createTieredAudio } from './src/extractors/tieredAudio.js';
+import { createCancellableInflight } from './src/lib/concurrency.js';
 import { normalizeText } from './src/lib/normalize.js';
 import { resolveActiveMode, createModeWatchdog } from './src/services/resolutionMode.js';
 import { probeYtDlp, getYtDlpDiagnostics, getYtDlpLoad, createYtDlpExtractor, createYtDlpCatalog, createSoundCloudCatalog, createSoundCloudExtractor, YT_DLP_BIN_DIR, resolveYtDlpBin } from './src/extractors/ytdlp.js';
 import { startYtDlpAutoUpdate } from './src/services/ytdlpUpdater.js';
 import { createYTMusicCatalog, createYTMusicVideoSearch, createYTMusicArtist, createYTMusicAlbum, createYTMusicLyrics, createYTMusicSearchAll, createYTMusicSearchMore, createYTMusicRadio, createYTMusicSong, readyPromise as ytMusicReadyPromise } from './src/extractors/ytmusic.js';
-import { combineSearchResults } from './src/lib/searchPagination.js';
 import { installYtDlpByDownload } from './src/services/extractorSetup.js';
 import {
   createJsonUserRepo,
@@ -217,6 +219,11 @@ export async function bootstrap() {
     scFallback: scSearchAndResolve,
     searchVideos: createYTMusicVideoSearch(),
   });
+  const audioTiers = createTieredAudio(baseExtractor, {
+    observe:process.env.VELOCITY_STAGING === '1'
+      ? sample => console.log('[staging-tier]', JSON.stringify(sample)) : undefined,
+  });
+  audioTiers.warm();
   const extractorImpl = (args = {}, options = {}) => {
     const q = args.quality ? `#${args.quality}` : '';
     const key = args.videoId
@@ -224,7 +231,7 @@ export async function bootstrap() {
       : `${normalizeText(args.artist)}:${normalizeText(args.title)}${q}`;
     return resolveInflight(
       key,
-      (signal) => baseExtractor(args, { ...options, signal }),
+      (signal) => audioTiers.extract(args, { ...options, signal }),
       options.signal,
     );
   };
@@ -244,7 +251,7 @@ export async function bootstrap() {
 
   // Auto-actualización de yt-dlp — solo worker 0 (o proceso único) para no
   // lanzar N self-updates simultáneos que se pisen el binario en cluster.
-  if (process.env.WORKER_ID === '0' || !process.env.WORKER_ID) {
+  if (process.env.VELOCITY_STAGING !== '1' && (process.env.WORKER_ID === '0' || !process.env.WORKER_ID)) {
     startYtDlpAutoUpdate({
       resolveBin: resolveYtDlpBin,
       // La sonda se repite justo antes de cada actualización: /api/status no
@@ -260,6 +267,11 @@ export async function bootstrap() {
   }
 
   const app = createApp({
+    firstBlock: {
+      ...createFirstAudioBlock(),
+      // Exact ID only. Alternate uploads cannot resume a byte range.
+      complete: createMediaContinuation({extract:createYtDlpExtractor()}),
+    },
     cache,
     playbackMetrics: process.env.VELOCITY_STAGING === '1' ? createPlaybackMetrics() : null,
     // Catálogo: YouTube Music API (rápido, portadas de álbum, solo canciones).
@@ -284,53 +296,7 @@ export async function bootstrap() {
     albumImpl: createYTMusicAlbum(),
     radioImpl: createYTMusicRadio(),
     lyricsByIdImpl: createYTMusicLyrics(),
-    searchAllImpl: (() => {
-      const ytSearchAll = createYTMusicSearchAll();
-      const scCatalog = createSoundCloudCatalog();
-      // YT Music principal; SoundCloud solo como cola y solo si título/artista
-      // se parecen a la query (evita basura que no reproduce y "Charyl - System of a Down").
-      // SoundCloud (scsearch vía yt-dlp subproceso) tarda ~5-6 s y arrastraba
-      // toda la búsqueda combinada, mientras que YouTube Music responde en <1 s.
-      // Se le pone un tope duro (SC_SEARCH_CAP_MS): si SoundCloud no responde a
-      // tiempo, la búsqueda devuelve solo YouTube Music sin bloquearse. El
-      // timeout debe ABORTAR scCatalog; un Promise.race simple dejaba vivo el
-      // yt-dlp hasta 15 s, ocupando los cupos compartidos y bloqueando la
-      // reproducción con YT_EXTRACTOR_BUSY.
-      const SC_SEARCH_CAP_MS = Number(process.env.SC_SEARCH_CAP_MS || 1200);
-      const scCapped = (query, lim) => withAbortableTimeout(
-        (signal) => scCatalog(query, lim, { signal }),
-        SC_SEARCH_CAP_MS,
-        [],
-      );
-      return async (q, limit) => {
-        const [ytData, scTracks] = await Promise.allSettled([
-          ytSearchAll(q, limit),
-          scCapped(q, Math.min(limit ?? 8, 8)),
-        ]);
-        const yt = ytData.status === 'fulfilled' ? ytData.value : { songs: [], albums: [], artists: [] };
-        const scRaw = scTracks.status === 'fulfilled' ? scTracks.value : [];
-        const nq = String(q || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        const sc = (scRaw || []).filter((t) => {
-          if (!t || !t.id || !t.title) return false;
-          if (!t.streamUrl && !t.stream) return false; // sin stream no se puede reproducir
-          const blob = `${t.title || ''} ${t.artist || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          // Al menos un token significativo de la query debe aparecer.
-          const tokens = nq.split(/\s+/).filter((w) => w.length > 2);
-          if (!tokens.length) return false;
-          const hits = tokens.filter((w) => blob.includes(w)).length;
-          return hits >= Math.min(2, tokens.length) || blob.includes(nq);
-        }).slice(0, 5);
-        // Si YouTube Music falló por completo (incluso tras la auto-sanación de
-        // withClient) Y SoundCloud tampoco aportó nada, propagar el error para
-        // que el endpoint reintente (cold-start) y el frontend caiga a
-        // /api/search (catálogo con fallback a yt-dlp). Sin esto, un fallo total
-        // se mostraría como "Sin resultados" (engañoso) y no habría reintento.
-        if (ytData.status === 'rejected' && sc.length === 0) {
-          throw ytData.reason || new Error('searchAll: catálogo no disponible');
-        }
-        return combineSearchResults(yt, sc);
-      };
-    })(),
+    searchAllImpl: createYTMusicSearchAll(),
     searchMoreImpl: createYTMusicSearchMore(),
     songByIdImpl: createYTMusicSong(),
     getActiveMode: () => activeMode,
@@ -367,6 +333,7 @@ export async function bootstrap() {
   // EADDRINUSE no es un error recuperable dentro de esta instancia: si se
   // absorbe con el handler global, el proceso sigue vivo pero no atiende HTTP.
   // Terminar aquí permite que el guardian/restart detecte el fallo real.
+  server.once('close', () => audioTiers.stop());
   attachFatalListenHandler(server, { port: PORT });
   return server;
 }

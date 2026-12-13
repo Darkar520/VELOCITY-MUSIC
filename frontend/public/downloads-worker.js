@@ -1,6 +1,6 @@
 // The PAGE registers the entire playlist with Background Fetch. Chrome 149+
 // forbids starting new registrations in workers. This worker only commits the
-// browser's completed responses, one file at a time, without fetching audio.
+// browser's completed responses, two files at a time, without fetching audio.
 (function (root) {
   const PREFIX = 'velocity-download-';
   function createWorker({ store, manager, notify = async () => {}, origin }) {
@@ -15,7 +15,9 @@
       const byUrl = new Map(records.map((record) => [new URL(record.request.url, origin).href, record]));
       let saved = 0;
       let quotaHit = registration.failureReason === 'quota-exceeded';
-      for (const job of jobs) {
+      let cursor = 0;
+      const extras = [];
+      async function commit(job) {
         let response;
         try {
           if (quotaHit) throw Object.assign(new Error('storage full'), { name: 'QuotaExceededError' });
@@ -26,30 +28,52 @@
           if (!blob.size || (expected > 0 && blob.size !== expected)) throw new Error('incomplete_audio');
           if (!/^(audio\/|video\/webm)/i.test(blob.type)) throw new Error('invalid_audio');
           const previous = await store.getSavedMeta?.(job.id);
-          const meta = root.VelocityOfflineArtwork ? await root.VelocityOfflineArtwork.prepare(job.meta, previous) : job.meta;
+          const meta = { ...previous, ...job.meta };
+          if (/^data:image\//i.test(previous?.cover)) meta.cover = previous.cover;
+          meta.artworkStatus = /^data:image\//i.test(meta.cover) ? 'ready' : 'pending';
           const current = await store.get(job.id);
-          if (current?.batchId !== registration.id || current.status !== 'background') continue;
+          if (current?.batchId !== registration.id || current.status !== 'background') return;
           const writing = store.saveAudio(meta, blob);
           writes.add(writing);
           try { await writing; } finally { writes.delete(writing); }
           await store.remove(job.id);
           saved++;
+          if (meta.artworkStatus === 'pending' && (meta.cover || meta.artworkUrl)) extras.push(meta);
         } catch (error) {
           if (/quota/i.test(error.name)) quotaHit = true;
           const current = await store.get(job.id);
-          if (!current || current.batchId !== registration.id) continue;
+          if (!current || current.batchId !== registration.id) return;
           await store.put({ ...current, batchId: null,
             status: quotaHit ? 'paused' : 'failed',
             error: quotaHit ? 'storage_full' : response && !response.ok ? `http_${response.status}` : error.message,
           });
         }
       }
+      async function lane() {
+        while (cursor < jobs.length) await commit(jobs[cursor++]);
+      }
+      await Promise.all([lane(), lane()]);
       if (quotaHit) {
         await store.putMany((await store.list()).filter((job) => job.batchId === registration.id || jobs.some((item) => item.id === job.id))
           .map((job) => ({ ...job, status: 'paused', error: 'storage_full' })));
       }
       await notify({ saved, failed: jobs.length - saved, quotaHit });
       try { await event.updateUI?.({ title: `Velocity · ${saved}/${jobs.length} descargadas${quotaHit ? ' · almacenamiento lleno' : ''}` }); } catch {}
+      // Audio and completion notifications are committed before any image I/O.
+      // An interrupted repair remains pending for the next foreground backfill.
+      if (!quotaHit && root.VelocityOfflineArtwork && store.saveCoverIfPending) {
+        let index = 0;
+        async function repair() {
+          while (index < extras.length) {
+            const meta = extras[index++];
+            try {
+              const art = await root.VelocityOfflineArtwork.prepare(meta);
+              if (art.artworkStatus === 'ready') await store.saveCoverIfPending(meta.id, art.cover);
+            } catch { /* optional artwork */ }
+          }
+        }
+        await Promise.all([repair(), repair()]);
+      }
     }
     async function abort(event) {
       if (!owned(event.registration.id)) return;

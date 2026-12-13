@@ -1,5 +1,8 @@
 # ── Variables de entorno (nunca al repo) ──────────────────────
 .env
+.env.bak.*
+.env.rotate.tmp
+__pycache__/
 .env.local
 .env.*.local
 

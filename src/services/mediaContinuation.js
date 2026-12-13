@@ -1,0 +1,66 @@
+import { createCancellableInflight, withAbortableTimeout } from '../lib/concurrency.js';
+import { playableUrl } from '../extractors/nativeAudio.js';
+
+// Some Music responses serve the first range without serving the entire
+// track. Never join fragments of two encodings, even for the same ID.
+function representation(url) {
+  if (!playableUrl(url)) return null;
+  const target = new URL(url);
+  const p = target.searchParams;
+  if (target.port || !['itag','clen','lmt'].every(key => /^\d+$/.test(p.get(key)))) return null;
+  const total = Number(p.get('clen'));
+  if (!Number.isSafeInteger(total) || total < 1 || !/^audio\/(webm|mp4)$/.test(p.get('mime'))) return null;
+  return {
+    key: [p.get('itag'), total, p.get('lmt'), p.get('mime')].join('/'),
+    client: p.get('c'), total, expires: Number(p.get('expire')) * 1000,
+  };
+}
+
+export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.now}) {
+  const cache = new Map();
+  const share = createCancellableInflight();
+  let active = 0;
+  async function check(url, total, signal) {
+    const last = total - 1;
+    const res = await fetchImpl(url, {
+      headers:{Range:'bytes=' + last + '-' + last}, redirect:'error', signal,
+    });
+    try {
+      return res.status === 206 && res.headers.get('content-range') === 'bytes ' + last + '-' + last + '/' + total;
+    } finally { await res.body?.cancel(); }
+  }
+  return async function complete(url, {videoId, quality}, {priority, background, signal}) {
+    const ref = representation(url);
+    if (ref?.client !== 'WEB_REMIX' || !/^[\w-]{11}$/.test(videoId)) return url;
+    const key = videoId + ':' + ref.key;
+    const hit = cache.get(key);
+    if (hit) {
+      cache.delete(key);
+      if (hit.until > now()) {
+        cache.set(key, hit);
+        return hit.url;
+      }
+    }
+    return share(key, async shared => {
+      if (active >= 8) return null;
+      active++;
+      try {
+        const candidate = await withAbortableTimeout(async budget => {
+          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 2300, false, budget);
+          if (await probe(url)) return url;
+          const alternate = await priority('resolve', background, budget,
+            () => extract({videoId,quality}, {signal:budget,timeoutMs:17000}));
+          if (representation(alternate)?.key !== ref.key || !(await probe(alternate))) return null;
+          return alternate;
+        }, 22000, null, shared);
+        if (candidate) {
+          const until = Math.min(representation(candidate).expires - 15000, now() + 5 * 60000);
+          if (!(until > now())) return null;
+          cache.set(key, {url:candidate, until});
+          if (cache.size > 128) cache.delete(cache.keys().next().value);
+        }
+        return candidate;
+      } finally { active--; }
+    }, signal).catch(() => null);
+  };
+}

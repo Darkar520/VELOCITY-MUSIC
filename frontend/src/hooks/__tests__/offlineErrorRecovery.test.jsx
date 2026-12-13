@@ -4,7 +4,7 @@ import { useAudioErrorRecovery } from '../useAudioErrorRecovery.js';
 import { api } from '../../api.js';
 vi.mock('../../api.js', () => ({ api: {
   reportPlaybackError: vi.fn(async () => {}),
-  ensureStreamUrl: vi.fn(),
+  ensureStreamUrl: vi.fn(), peekStreamUrl:vi.fn(() => null),
   isDirectPlaybackUrl: vi.fn(() => false),
   recordDirectPlaybackFailure: vi.fn(() => true),
 } }));
@@ -25,7 +25,7 @@ it('replaces a failed direct URL with the signed proxy once and preserves positi
   const setTrack = vi.fn();
   const playingRef = { current: true };
   api.isDirectPlaybackUrl.mockReturnValue(true);
-  api.ensureStreamUrl.mockResolvedValue('/api/stream-proxy?exp=1&sig=signed');
+  api.peekStreamUrl.mockReturnValueOnce('/api/stream-proxy?exp=1900000000&sig=signed');
   const { result } = renderHook(() => useAudioErrorRecovery({
     audioRef: { current: audio }, effectCtxRef: { current: {} }, selfPauseRef: { current: false },
     playingRef, trackRef: { current: track }, playErrorRef: { current: { id: null, n: 0 } },
@@ -35,14 +35,10 @@ it('replaces a failed direct URL with the signed proxy once and preserves positi
   }));
 
   result.current.handleAudioError();
-  await vi.advanceTimersByTimeAsync(450);
-  expect(api.ensureStreamUrl).toHaveBeenCalledWith(
-    expect.objectContaining({ id: track.id }),
-    expect.objectContaining({ forceRefresh: true, playbackMode: 'proxy' }),
-  );
+  expect(api.ensureStreamUrl).not.toHaveBeenCalled();
   expect(api.recordDirectPlaybackFailure).toHaveBeenCalledWith(directUrl);
   expect(dispatchAudio).toHaveBeenCalledWith(expect.objectContaining({ type: 'STREAM_READY', url: expect.stringContaining('/api/stream-proxy') }));
-  expect(dispatchAudio).toHaveBeenCalledWith({ type: 'USER_SEEK', position: 32 });
+  expect(dispatchAudio).toHaveBeenCalledWith(expect.objectContaining({type:'STREAM_READY',resumeAt:32}));
   expect(api.reportPlaybackError).toHaveBeenCalledWith(expect.objectContaining({
     errorCode: 'DIRECT_FALLBACK_PROXY_MOUNTED',
   }));

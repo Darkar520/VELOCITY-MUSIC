@@ -11,7 +11,7 @@ import {trackById,normalizeTrack,cacheTrack} from '../catalog.js';
 import {loadFeedCache,saveFeedCache} from '../feed/feedCache.js';
 import {readFeedMixCycle} from '../feed/feedCycle.js';
 import {preferenceKey,starterQueries,genreArtists,artistIdentity} from '../feed/tasteProfile.js';
-import {balancedMix,contextualPool,deepRecommendationRows,MIX_TARGET} from '../feed/deepMixes.js';
+import {balancedMix,canFillMix,contextualPool,deepRecommendationRowsAsync,MIX_TARGET} from '../feed/deepMixes.js';
 import {offlineMixes,favArtistMixes,recentSliceMixes} from '../feed/mixBuilders.js';
 import {useLibraryStore} from '../store/libraryStore.js';
 import {usePlayerStore} from '../store/playerStore.js';
@@ -38,7 +38,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
     return()=>clearTimeout(timer);
   },[baseProfile,mixCycle]);
   const signature=useMemo(()=>JSON.stringify({
-    account,preferences:preferenceKey(onboardPrefs),favs:hasExplicitTaste?null:lib.favs,recent:hasExplicitTaste?null:lib.recent,
+    account,preferences:preferenceKey(onboardPrefs),favs:hasExplicitTaste&&!offline?null:lib.favs,recent:hasExplicitTaste&&!offline?null:lib.recent,
     playlists:lib.playlists.map(p=>[p.id,p.trackIds]),saved:lib.savedPlaylists.map(p=>[p.playlistId,p.trackIds]),
     downloads:offline?[...downloads]:[],nonce:lib.feedNonce,offline,mixCycle,
   }),[account,onboardPrefs,hasExplicitTaste,lib.favs,lib.recent,lib.playlists,lib.savedPlaylists,downloads,recentSearches,lib.feedNonce,offline,mixCycle]);
@@ -63,7 +63,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       if(!visible.length)return;
       store.setHomeRows(visible);
       if(visible.some(row=>row.mixes.some(m=>!m.pending)))store.setHomeLoading(false);
-      if(!firstSaved){saveFeedCache(visible,profile);firstSaved=true;}
+      if(!localOnly&&!firstSaved){saveFeedCache(visible,profile);firstSaved=true;}
     };
     const add=(section,mix)=>{
       if(!alive()||!mix?.tracks?.length)return;
@@ -161,14 +161,15 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
           const familiarTracks=[...store.recent.slice(0,10),...store.favs.slice(0,10)].map(trackById).filter(Boolean);
           // A retry or reconnect may refresh the catalog, but it must not rotate
           // the user's featured selection before the persisted three-day cycle.
-          const expanded=deepRecommendationRows(catalog,onboardPrefs,mixCycle,{familiarTracks});
+          const expanded=await deepRecommendationRowsAsync(catalog,onboardPrefs,mixCycle,{familiarTracks},()=>!alive());
+          if(!alive()||!expanded)return;
           const local=rows.filter(s=>['Tus playlists','Escuchado recientemente','De tus Me gusta'].includes(s.section));
           rows.splice(0,rows.length,...local,...expanded,...savedExtra);
           if(rows.length)publish();else store.setHomeRows([]);
         }
       }finally{
         clearTimeout(safety);
-        if(alive()){store.setHomeLoading(false);if(rows.length)saveFeedCache(rows,profile);}
+        if(alive()){store.setHomeLoading(false);if(!localOnly&&rows.length)saveFeedCache(rows,profile);}
       }
     })();
     return ()=>{cancelled=true;clearTimeout(safety);controllers.forEach(c=>c.abort());};
@@ -223,16 +224,21 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
         const novelIds=new Set(novel.map(t=>t.id));
         const mixes=[];
         for(const [i,name] of names.entries()){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          if(disposed)break;
           if(mixes.length===10)break;
           const qualified=contextualPool(catalog,name,onboardPrefs);
+          if(!canFillMix(qualified))continue;
           for(let attempt=0;attempt<20;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,0));
+            if(disposed)break;
             const tracks=balancedMix(qualified,name,i+cursor+attempt);
             if(tracks.length===MIX_TARGET&&tracks.filter(t=>novelIds.has(t.id)).length>=5){
               mixes.push({label:'Descubre '+name,tracks});break;
             }
           }
         }
-        if(mixes.length>=8){
+        if(!disposed&&mixes.length>=8){
           mixes.flatMap(m=>m.tracks).forEach(cacheTrack);
           const sectionNo=current.filter(r=>/^Más por descubrir \d+$/.test(r.section)).length+1;
           const next=[...current,{section:'Más por descubrir '+sectionNo,mixes}];

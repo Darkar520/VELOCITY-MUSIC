@@ -179,3 +179,8 @@ test('A13: isStreamUrlFresh — no restaurar URL firmada caducada', () => {
   assert.equal(isStreamUrlFresh(`/api/stream-proxy?exp=${now + 10}&sig=x`, now, 45), false, 'expira pronto');
   assert.equal(isStreamUrlFresh(`/api/stream-proxy?exp=${now + 120}&sig=x`, now, 45), true);
 });
+
+test('A38 direct URLs use expire and the same freshness margin', () => {
+  assert.equal(isStreamUrlFresh('https://media.example/?expire=500',400),true);
+  assert.equal(isStreamUrlFresh('https://media.example/?expire=425',400),false);
+});

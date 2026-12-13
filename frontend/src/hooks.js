@@ -1,3 +1,5 @@
+import { isManualOffline } from './store/connectionStore.js';
+import { encodeLocal } from './storage.js';
 // ═══════════════════════════════════════════════════════════════
 // Hooks reutilizables.
 // ═══════════════════════════════════════════════════════════════
@@ -63,7 +65,7 @@ export function usePersisted(key, def) {
   const [v, setV] = useState(() => {
     try { const s = localStorage.getItem(key); return s != null ? JSON.parse(s) : def; } catch { return def; }
   });
-  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} }, [key, v]);
+  useEffect(() => { try { localStorage.setItem(key, encodeLocal(v)); } catch {} }, [key, v]);
   return [v, setV];
 }
 
@@ -87,7 +89,7 @@ export function useViewport() {
 export function useDominantColor(src) {
   const [color, setColor] = useState(null);
   useEffect(() => {
-    if (!src || src.startsWith('data:')) { setColor(null); return; }
+    if (isManualOffline() || !src || src.startsWith('data:')) { setColor(null); return; }
     let cancelled = false;
     const img = new Image();
     // Servimos por nuestro proxy (mismo origen) → el canvas no queda "tainted"

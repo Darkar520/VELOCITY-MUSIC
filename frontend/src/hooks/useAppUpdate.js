@@ -1,3 +1,4 @@
+import { request as networkRequest, isManualOffline } from '../store/connectionStore.js';
 /**
  * useAppUpdate — detección de versión desactualizada + instalación de la PWA.
  *
@@ -16,10 +17,9 @@
  */
 import { useState, useEffect, useRef } from 'react';
 
-export function useAppUpdate({ playing }) {
+export function useAppUpdate({ beforeUpdate }) {
   const [updateReady, setUpdateReady] = useState(false);
   const runningBundleRef = useRef(null);
-  const mountedAtRef = useRef(Date.now());
 
   // Aplicar la actualización: activa el SW en espera (si lo hay) y recarga.
   const applyUpdate = async () => {
@@ -27,6 +27,7 @@ export function useAppUpdate({ playing }) {
       const reg = await navigator.serviceWorker?.getRegistration?.();
       if (reg && reg.waiting) reg.waiting.postMessage('SKIP_WAITING');
     } catch {}
+    beforeUpdate?.();
     window.location.reload();
   };
 
@@ -52,10 +53,10 @@ export function useAppUpdate({ playing }) {
     } catch {}
     let stop = false, checking = false;
     const checkVersion = async () => {
-      if (stop || checking || document.visibilityState === 'hidden' || navigator.onLine === false || !runningBundleRef.current) return;
+      if (isManualOffline() || stop || checking || document.visibilityState === 'hidden' || navigator.onLine === false || !runningBundleRef.current) return;
       checking = true;
       try {
-        const html = await fetch('/?_v=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
+        const html = await networkRequest('/?_v=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '');
         const m = html.match(/index-[A-Za-z0-9_-]+\.js/);
         if (m && m[0] !== runningBundleRef.current) setUpdateReady(true);
       } catch {}
@@ -76,13 +77,6 @@ export function useAppUpdate({ playing }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!updateReady || playing) return;
-    const elapsed = Date.now() - mountedAtRef.current;
-    const delay = Math.max(0, 30000 - elapsed); // espera mínimo 30s desde el montaje
-    const t = setTimeout(() => applyUpdate(), delay + 2000);
-    return () => clearTimeout(t);
-  }, [updateReady, playing]);
 
   // ── Instalación de la PWA (pantalla de inicio) ──
   const [installEvt, setInstallEvt] = useState(null);
