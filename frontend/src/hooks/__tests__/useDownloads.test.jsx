@@ -42,6 +42,8 @@ vi.mock('../../offlineLibrary.js', () => ({ scheduleLibraryOfflineSync: vi.fn() 
 
 import { useDownloads } from '../useDownloads.js';
 import { progressLabel } from '../../downloadProgress.js';
+import { requestRepair, clearRepairs, finishRepair } from '../../downloadRepair.js';
+import { useConnectionStore } from '../../store/connectionStore.js';
 import { usePlayerStore } from '../../store/playerStore.js';
 import { cacheTrack, trackById } from '../../catalog.js';
 import { makeTrack } from '../../__tests__/uiFixtures.js';
@@ -98,6 +100,33 @@ describe('useDownloads', () => {
     expect(offlineMock.saveTrack).toHaveBeenCalled();
     expect(offlineMock.saveTrack.mock.calls[0][2]).toEqual({ cacheCover: false });
     expect(usePlayerStore.getState().downloaded.has('x1')).toBe(true);
+  });
+
+  it('repara solo la pista ilegible cuando vuelve la conexión', async () => {
+    const t = makeTrack({id:'broken-offline'});
+    cacheTrack(t);
+    useConnectionStore.getState().setNetworkDown(true);
+    const pendingRef = {current:new Set()};
+    offlineMock.saveTrack.mockImplementationOnce(async track => { finishRepair(track.id); });
+    const {unmount} = renderHook(()=>useDownloads({quality:'high',pendingRef,authed:true}));
+    try {
+      await act(async()=>{ await new Promise(resolve=>setTimeout(resolve, 0)); });
+      await act(async()=>requestRepair(t.id));
+      expect(fetch).not.toHaveBeenCalled();
+      expect(pendingRef.current.has(t.id)).toBe(true);
+      await act(async()=>{
+        useConnectionStore.getState().setNetworkDown(false);
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(()=>expect(offlineMock.saveTrack).toHaveBeenCalledOnce());
+      });
+      expect(pendingRef.current.size).toBe(0);
+      expect(usePlayerStore.getState().downloaded.has(t.id)).toBe(true);
+      expect(apiMock.signDownloadUrl).toHaveBeenCalledOnce();
+    } finally {
+      unmount();
+      clearRepairs();
+      useConnectionStore.getState().setNetworkDown(false);
+    }
   });
 
   it('espera al reproductor antes de preparar transferencias nuevas', async () => {

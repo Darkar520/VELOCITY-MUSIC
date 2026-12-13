@@ -237,6 +237,21 @@ function makeIDBStubV3(records, metaRecords = [], opts = {}) {
 describe('integridad del audio guardado', () => {
   beforeEach(() => { vi.resetModules(); });
 
+  it('excluye una clave ilegible sin borrar el registro hasta el reemplazo completo', async () => {
+    const old = { id:'broken', blob:{size:900}, size:901, meta:{id:'broken'} };
+    const fake = makeIDBStubV3([old]);
+    vi.stubGlobal('indexedDB', fake);
+    const {requestRepair} = await import('../downloadRepair.js');
+    requestRepair(old.id);
+    vi.resetModules();
+    const offline = await import('../offline.js');
+    expect(await offline.listIds()).toEqual([]);
+    expect(fake.__tracks.get(old.id)).toBe(old);
+    await offline.saveTrack(old.meta,{size:901,type:'audio/webm'},{cacheCover:false});
+    expect(await offline.listIds()).toEqual([old.id]);
+    expect((await offline.getBlob(old.id)).size).toEqual(901);
+  });
+
   it('getBlob devuelve null si el blob está truncado (tamaño != registrado)', async () => {
     const recs = [{ id: 'trunc', meta: { id: 'trunc' }, blob: { size: 1000 }, size: 5000, at: 1 }];
     vi.stubGlobal('indexedDB', makeIDBStubV3(recs));

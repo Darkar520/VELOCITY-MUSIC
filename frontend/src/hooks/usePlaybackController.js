@@ -11,6 +11,7 @@ import { queueListening } from '../libraryOutbox.js';
 import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../api.js';
 import * as offline from '../offline.js';
+import { requestRepair, needsRepair } from '../downloadRepair.js';
 import { slimTrack } from '../helpers.js';
 import { mergeRadioTail } from '../radioNext.js';
 import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '../catalog.js';
@@ -23,6 +24,31 @@ import { enrichCoverIfNeeded } from '../coverEnrich.js';
 import { beginPlaybackStartMeasurement, cancelPlaybackStartMeasurement, finishPlaybackStartMeasurement } from '../audio/playbackStartMetrics.js';
 
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
+
+// getAllKeys is fast but cannot prove the audio itself is readable. Check
+// only the selected/next record, retrying a missing value in a fresh transaction.
+function readPlaybackBlob(id) {
+  const expected = usePlayerStore.getState().downloaded.has(id);
+  const request = offline.getBlob(id).catch(() => null);
+  // Preserve the existing microtask order against remote preparation when
+  // IndexedDB has a fresh download that React hasn't observed yet.
+  return expected ? request.then(first => confirmPlaybackBlob(id, first)) : request;
+}
+
+async function confirmPlaybackBlob(id, first) {
+  if (first || !usePlayerStore.getState().downloaded.has(id)) return first;
+  const retry = await offline.getBlob(id).catch(() => null);
+  const current = usePlayerStore.getState();
+  if (!retry && current.downloaded.has(id) && !current.downloading.has(id)) {
+    current.setDownloaded(previous => {
+      const next = new Set(previous);
+      next.delete(id);
+      return next;
+    });
+    requestRepair(id);
+  }
+  return retry;
+}
 
 /**
  * Ejecuta trabajo NO crítico (persistencia en localStorage, telemetría) fuera
@@ -96,6 +122,7 @@ export function usePlaybackController(deps) {
   const effectCtxRef = useRef({});
   const mountedRef = useRef(true);
   const ensureStreamFnRef = useRef(async () => {});
+  const automaticTrackRef = useRef(null);
   const resolveAbortRef = useRef(null);
   const playGenRef = useRef(0);
   const prefetchedRef = useRef(new Set());
@@ -323,7 +350,7 @@ export function usePlaybackController(deps) {
         }
       }
       // IndexedDB owns availability; the React badge can lag a worker write.
-      const blobPromise = prefetchedBlob?.promise || offline.getBlob(trackId).catch(() => null);
+      const blobPromise = prefetchedBlob?.promise || readPlaybackBlob(trackId);
       // For an online, non-downloaded next track, do not serialize remote
       // preparation behind IndexedDB: mobile browsers can suspend that read
       // after the page is hidden. Queue prefetch gives local bytes a head
@@ -382,6 +409,14 @@ export function usePlaybackController(deps) {
       }
       if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
       if (isEffectivelyOffline() || backendDown || navigator.onLine === false) {
+        // A failed prefetch can race ended. Let TRACK_SET finish before
+        // dispatching another transition or pausing the empty queue.
+        await Promise.resolve();
+        const m = getMachine();
+        if (resolveController.signal.aborted || !mountedRef.current ||
+            m.trackId !== trackId || !canStartPlayback(m)) return;
+        if (automaticTrackRef.current === trackId && needsRepair(trackId) &&
+            nextTrackActionRef?.current?.({ automatic:true, offlineOnly:true })) return;
         dispatchAudio({ type: 'USER_PAUSE' });
         showToast?.('Sin conexión: no hay una copia local reproducible. La descarga pendiente se conserva para repararla al volver.');
         return;
@@ -482,7 +517,7 @@ export function usePlaybackController(deps) {
     const existing = prefetchedOfflineRef.current.get(nextId);
     if (!existing || existing.downloaded !== downloaded.has(nextId)) {
       const entry = { ready: false, blob: null, promise: null, downloaded:downloaded.has(nextId) };
-      entry.promise = offline.getBlob(nextId).then((blob) => {
+      entry.promise = readPlaybackBlob(nextId).then((blob) => {
         entry.blob = blob;
         entry.ready = true;
         return blob;
@@ -684,6 +719,7 @@ export function usePlaybackController(deps) {
     const metadataDuration = trackById(t.id)?.durationSeconds;
     usePlayerStore.getState().setDuration(Number.isFinite(metadataDuration) && metadataDuration > 0 ? metadataDuration : 0);
     setTrack({ ...t, url: api.streamUrl(sp) });
+    automaticTrackRef.current = opts.automatic ? t.id : null;
     dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play' });
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
     setTime(0);
@@ -750,7 +786,7 @@ export function usePlaybackController(deps) {
     }
     const t = trackById(id) || (id === cur.id && cur);
     if (!t) return false;
-    play(t, step.queue, { keepMix: true, temporaryDownload: step.temporary });
+    play(t, step.queue, { keepMix: true, temporaryDownload: step.temporary, automatic: options?.automatic === true });
     return true;
   }, [track, orderIds, selectNext, trackRef, queueRef, play, backendDown, audioRef, dispatchAudio]);
 

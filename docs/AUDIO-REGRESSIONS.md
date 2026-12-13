@@ -329,3 +329,24 @@ local ante error del recurso remoto. Si el navegador queda esperando sin
 datos, exigir un reloj inmóvil durante 4,5 s, sin pausa ni búsqueda activa.
 Nunca interrumpir audio que todavía avanza desde el búfer. La desconexión
 manual mantiene su política propia.
+
+## A42 · Clave local con audio ilegible
+
+Tras reiniciar Android 13, Brave mostraba ocho pistas descargadas. La lectura
+de una clave devolvía UnknownError al deserializar el registro de IndexedDB.
+En modo avión, al acabar la canción anterior, el título cambió pero el audio
+quedó detenido en el recurso anterior sin atributo src.
+
+Con tres copias locales A, B y C, hacer fallar dos lecturas consecutivas de B.
+Con A en reproducción, comprobar que se excluye B de las copias disponibles
+y se prepara C. Al terminar A en segundo plano, debe arrancar C sin editar
+la cola original. Si la segunda lectura tiene éxito, debe sonar B y no se
+debe solicitar ninguna reparación. Una pausa manual y el foco cedido
+siguen impidiendo que una lectura tardía inicie la reproducción.
+
+Reabrir sin red, verificar que B sigue pendiente, reconectar y comprobar
+que se descarga solo B. El marcador se quita después de confirmar la
+transacción de sustitución, o si la persona elimina la descarga. Conservar
+el orden de los IDs guardados del álbum al reconstruirlo desde el catálogo
+o desde el almacenamiento local. El orden de lectura no determina la pista
+inicial.
