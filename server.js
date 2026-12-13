@@ -6,7 +6,7 @@ import { createMediaContinuation } from './src/services/mediaContinuation.js';
 import { createApp } from './src/app.js';
 import { createPlaybackMetrics } from './src/services/playbackMetrics.js';
 import { StreamCache } from './src/services/streamCache.js';
-import { createTieredAudio } from './src/extractors/tieredAudio.js';
+import { createTieredAudio, verifyPublicAudio } from './src/extractors/tieredAudio.js';
 import { withCatalogIds } from './src/extractors/catalogIds.js';
 import { createCancellableInflight } from './src/lib/concurrency.js';
 import { normalizeText } from './src/lib/normalize.js';
@@ -216,12 +216,13 @@ export async function bootstrap() {
       return null;
     }
   };
+  const searchVideos = createYTMusicVideoSearch();
   const baseExtractor = createYtDlpExtractor({
     scFallback: scSearchAndResolve,
-    searchVideos: createYTMusicVideoSearch(),
+    searchVideos, verifyAlternate:verifyPublicAudio,
   });
   const audioTiers = createTieredAudio(baseExtractor, {
-    exactFallback: createYtDlpExtractor(),
+    searchVideos, exactFallback: createYtDlpExtractor({allowAlternates:false}),
     observe:process.env.VELOCITY_STAGING === '1'
       ? sample => console.log('[staging-tier]', JSON.stringify(sample)) : undefined,
   });

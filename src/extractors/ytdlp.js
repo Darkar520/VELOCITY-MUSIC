@@ -3,8 +3,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { audioFormatSelector } from '../services/audioFormat.js';
-import { normalizeText } from '../lib/normalize.js';
-import { withAbortableTimeout } from '../lib/concurrency.js';
+import { cleanTitle, findPublicAudio, selectAlternateVideoCandidates, sourceRestriction } from './publicAudio.js';
+export { selectAlternateVideoCandidates };
 import { resolveWindowsRuntime } from '../services/ytdlpWindowsRuntime.js';
 
 /**
@@ -50,90 +50,9 @@ const YT_CLIENTS = [
 const BACKOFF_BASE_MS = 500;
 const ALTERNATE_SEARCH_LIMIT = 8;
 const ALTERNATE_SEARCH_TIMEOUT_MS = 5000;
-const ALTERNATE_FAILURE_CODES = new Set([
-  'YT_PREMIUM_REQUIRED',
-  'YT_AUTH_REQUIRED',
-  'YT_VIDEO_UNAVAILABLE',
-]);
-const ARTIST_STOP_WORDS = new Set(['and', 'the', 'feat', 'featuring', 'ft', 'with']);
-
 function backoffMs(index) {
   return index === 0 ? 0 : BACKOFF_BASE_MS * Math.pow(2, index - 1);
 }
-
-function comparableText(value) {
-  return normalizeText(value).replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-function artistGroups(value) {
-  return String(value || '')
-    .split(/\s*(?:,|&|\/|\bx\b|feat\.?|ft\.?|featuring|with)\s*/i)
-    .map((part) => comparableText(part).split(' ').filter((token) => token && !ARTIST_STOP_WORDS.has(token)))
-    .filter((group) => group.length);
-}
-
-function candidateShape(raw) {
-  const id = String(raw?.id ?? raw?.videoId ?? '').trim();
-  const rawTitle = String(raw?.title ?? raw?.name ?? '').trim();
-  let title = rawTitle;
-  let artist = String(raw?.artist ?? '').trim();
-  if (!artist) artist = String(raw?.uploader ?? raw?.channel ?? '').trim();
-
-  // `--flat-playlist` often puts the real artist in the title while `uploader`
-  // is only the channel name. Split that presentation before matching.
-  const separator = rawTitle.indexOf(' - ');
-  if (separator > 0) {
-    const parsedArtist = rawTitle.slice(0, separator).trim();
-    const parsedTitle = rawTitle.slice(separator + 3).trim();
-    if (parsedArtist && parsedTitle) {
-      artist = parsedArtist;
-      title = parsedTitle;
-    }
-  }
-
-  return { id, title: cleanTitle(title, artist), artist };
-}
-
-/**
- * Filtra candidatos alternativos sin aceptar un remix, mashup o canción de
- * otro artista por el mero hecho de compartir una palabra del título.
- *
- * La comparación es deliberadamente conservadora: el título limpio debe ser
- * exacto y, si hay varios artistas, al menos dos créditos del artista buscado
- * deben aparecer completos en la metadata del resultado.
- */
-export function selectAlternateVideoCandidates({ artist, title, videoId, candidates = [] } = {}) {
-  const wantedTitle = comparableText(cleanTitle(title, artist));
-  const wantedGroups = artistGroups(artist);
-  if (!wantedTitle || !Array.isArray(candidates)) return [];
-  const minimumGroups = wantedGroups.length > 1 ? Math.min(2, wantedGroups.length) : wantedGroups.length;
-
-  return candidates
-    .map((raw, index) => ({ ...candidateShape(raw), index, raw }))
-    .filter((candidate) => {
-      if (!candidate.id || candidate.id === String(videoId || '')) return false;
-      if (comparableText(candidate.title) !== wantedTitle) return false;
-      if (!wantedGroups.length) return true;
-      const candidateText = comparableText(`${candidate.artist} ${candidate.raw?.title || ''} ${candidate.raw?.uploader || ''} ${candidate.raw?.channel || ''}`);
-      const candidateTokens = new Set(candidateText.split(' ').filter(Boolean));
-      const matchedGroups = wantedGroups.filter((group) => group.every((token) => candidateTokens.has(token))).length;
-      return matchedGroups >= minimumGroups;
-    })
-    .sort((a, b) => {
-      const score = (candidate) => {
-        const text = comparableText(`${candidate.artist} ${candidate.raw?.title || ''}`);
-        const tokens = new Set(text.split(' ').filter(Boolean));
-        return wantedGroups.filter((group) => group.every((token) => tokens.has(token))).length;
-      };
-      return score(b) - score(a) || a.index - b.index;
-    })
-    .map(({ id, title: candidateTitle, artist: candidateArtist }) => ({
-      id,
-      title: candidateTitle,
-      artist: candidateArtist,
-    }));
-}
-
 /**
  * Resuelve la ruta del binario yt-dlp:
  *  1. variable de entorno YT_DLP_BIN, si está definida;
@@ -369,13 +288,17 @@ function failure(code, message, retryable) {
 export function createYtDlpExtractor({
   scFallback,
   searchVideos,
+  allowAlternates = true,
+  verifyAlternate,
   logger = console,
   // Inyección para pruebas deterministas. En producción se usan los runners
   // acotados que matan el proceso hijo al vencer el presupuesto.
   runUrl = runForUrl,
   runLines = runForLines,
 } = {}) {
-  return async function extractorImpl({ artist, title, videoId, quality }, { timeoutMs = 12000, signal } = {}) {
+  return async function extractorImpl(args, { timeoutMs = 12000, signal, formatId } = {}) {
+    const {artist,title,videoId,quality} = args;
+    if (formatId != null && (!/^\d{1,5}$/.test(formatId) || !videoId)) return null;
     const startedAt = Date.now();
     // La extracción, búsqueda alternativa y cola comparten un solo plazo.
     // Nunca renovar el deadline al pasar de una etapa a la siguiente.
@@ -385,7 +308,7 @@ export function createYtDlpExtractor({
       ? `https://www.youtube.com/watch?v=${videoId}`
       : `ytsearch1:${artist} - ${title} (Official Audio)`;
     const baseArgs = [
-      '-f', audioFormatSelector(quality), '-g', '--no-playlist',
+      '-f', formatId != null ? formatId+'[protocol=https]' : audioFormatSelector(quality), '-g', '--no-playlist',
       '--force-ipv4', '--extractor-retries', '2', '--socket-timeout', '5',
     ];
     let lastError = null;
@@ -424,70 +347,35 @@ export function createYtDlpExtractor({
       }
     }
 
-    // Un video concreto puede estar restringido a Music Premium aunque existan
-    // otras subidas públicas de la misma canción. En ese caso se consulta un
-    // conjunto pequeño de resultados de YouTube y solo se prueban candidatos
-    // cuyo título y créditos coinciden; nunca se sustituye silenciosamente por
-    // un remix o un mashup que solo comparte una palabra.
-    if (
-      videoId && lastError && ALTERNATE_FAILURE_CODES.has(lastError.code) &&
-      !signal?.aborted && deadline - Date.now() > 0
-    ) {
-      const alternateBudget = Math.min(ALTERNATE_SEARCH_TIMEOUT_MS, deadline - Date.now());
-      const searchDeadline = Date.now() + alternateBudget;
-      let alternateCandidates = [];
-      // Una consulta de búsqueda puede devolver cero líneas aunque YouTube
-      // tenga subidas públicas válidas (fallo transitorio del endpoint de
-      // búsqueda, no ausencia de la pista). Repetimos una sola vez con el
-      // orden de términos invertido, dentro del mismo presupuesto global.
-      const alternateQueries = [
-        `${artist} ${title}`,
-        `${title} ${artist}`,
-      ];
-      for (const alternateQuery of alternateQueries) {
-        let searchRemaining = Math.min(deadline, searchDeadline) - Date.now();
-        if (alternateCandidates.length || searchRemaining <= 0) break;
-        if (typeof searchVideos === 'function') {
-          const httpBudget = Math.min(2000, searchRemaining);
-          const candidates = await withAbortableTimeout(
-            (searchSignal) => searchVideos(alternateQuery, ALTERNATE_SEARCH_LIMIT, {
-              signal: searchSignal, timeoutMs: httpBudget,
-            }),
-            httpBudget,
-            [],
-            signal,
-          );
-          alternateCandidates = selectAlternateVideoCandidates({ artist, title, videoId, candidates });
-          if (alternateCandidates.length || signal?.aborted) break;
-          searchRemaining = Math.min(deadline, searchDeadline) - Date.now();
-          if (searchRemaining <= 0) break;
+    if (allowAlternates && formatId == null && videoId && sourceRestriction(lastError?.code) && !signal?.aborted) {
+      const resolve = async (id,s) => {
+        const url = await runUrl([...JS_RUNTIME_ARGS, ...baseArgs, 'https://www.youtube.com/watch?v='+id],
+          Math.max(1,deadline-Date.now()), {signal:s,client:'alternate'});
+        return verifyAlternate ? verifyAlternate(url,args,s) : url;
+      };
+      if (searchVideos) {
+        const url = await findPublicAudio(args,{searchVideos,resolve,signal,deadline});
+        if (url) return url;
+      } else {
+        const end = Math.min(deadline,Date.now()+ALTERNATE_SEARCH_TIMEOUT_MS);
+        const base = artist+' '+title;
+        const tried = new Set();
+        for (const query of [base,title+' '+artist,base+' lyrics',base+' audio',base+' letra']) {
+          if (signal?.aborted || Date.now() >= end) break;
+          try {
+            const lines = await runLines([
+              'ytsearch'+ALTERNATE_SEARCH_LIMIT+':'+query, '--dump-json', '--flat-playlist', '--no-warnings', ...JS_RUNTIME_ARGS,
+            ],{timeoutMs:end-Date.now(),signal});
+            const candidates = selectAlternateVideoCandidates({...args,candidates:lines.map(safeParse).filter(Boolean)});
+            for (const {id} of candidates) {
+              if (signal?.aborted || Date.now() >= deadline) break;
+              if (tried.has(id)) continue;
+              tried.add(id);
+              const url = await resolve(id,signal).catch(()=>null);
+              if (url) return url;
+            }
+          } catch { /* Continue only while the original clock permits it. */ }
         }
-        try {
-          const lines = await runLines([
-            `ytsearch${ALTERNATE_SEARCH_LIMIT}:${alternateQuery}`,
-            '--dump-json', '--flat-playlist', '--no-warnings',
-            ...JS_RUNTIME_ARGS,
-          ], { timeoutMs: Math.min(alternateBudget, searchRemaining), signal });
-          alternateCandidates = selectAlternateVideoCandidates({
-            artist,
-            title,
-            videoId,
-            candidates: lines.map(safeParse).filter(Boolean),
-          });
-        } catch { /* probar la consulta invertida si aún queda presupuesto */ }
-      }
-
-      for (const candidate of alternateCandidates) {
-        const remainingMs = deadline - Date.now();
-        if (remainingMs <= 0 || signal?.aborted) break;
-        try {
-          const alternateUrl = await runUrl(
-            [...JS_RUNTIME_ARGS, ...baseArgs, `https://www.youtube.com/watch?v=${candidate.id}`],
-            remainingMs,
-            { signal, client: 'alternate' },
-          );
-          if (alternateUrl) return alternateUrl;
-        } catch { /* probar el siguiente candidato verificado */ }
       }
     }
 
@@ -495,7 +383,7 @@ export function createYtDlpExtractor({
     // nunca para eludir una restricción de acceso explícita del video.
     const remainingMs = deadline - Date.now();
     if (
-      remainingMs > 0 && lastError?.retryable && typeof scFallback === 'function' &&
+      formatId == null && remainingMs > 0 && lastError?.retryable && typeof scFallback === 'function' &&
       artist && title && !signal?.aborted
     ) {
       try {
@@ -765,18 +653,7 @@ export function createYtDlpCatalog() {
 }
 
 /** Limpia el título: quita "Artista - " inicial y sufijos promocionales. */
-function cleanTitle(title, artist) {
-  if (!title) return title;
-  let t = title;
-  if (artist && t.toLowerCase().startsWith(`${artist.toLowerCase()} - `)) {
-    t = t.slice(artist.length + 3);
-  }
-  t = t
-    .replace(/\s*[([](?:official\s*)?(?:music\s*)?(?:video|audio|lyric[s]?|visualizer|hd|4k|mv)[)\]].*$/gi, '')
-    .replace(/\s*[([]\s*(?:official|lyric[s]?|audio|video)\s*[)\]]/gi, '')
-    .trim();
-  return t || title;
-}
+
 
 /** Quita el sufijo " - Topic" que YouTube añade a canales de música. */
 function cleanArtist(artist) {

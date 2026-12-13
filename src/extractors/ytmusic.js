@@ -315,13 +315,27 @@ export async function searchYTMusicVideosWithClient(client, query, limit = 8, { 
     id: video.videoId,
     title: video.name,
     artist: typeof video.artist === 'string' ? video.artist : video.artist?.name || '',
+    ...(parseDuration(video.duration)>0 && {durationSeconds:parseDuration(video.duration)}),
   })).filter((video) => video.id && video.title);
 }
 
 export function createYTMusicVideoSearch() {
-  return (query, limit, options) => _client
+  const search = (query, limit, options) => _client
     ? searchYTMusicVideosWithClient(_client, query, limit, options)
-    : Promise.resolve([]);
+    : Promise.reject(new Error('Music catalog unavailable'));
+  search.publicVideos = async (query, limit, {signal}) => {
+    const { Innertube } = await import('youtubei.js');
+    if (signal.aborted) return [];
+    const client = await Innertube.create({
+      retrieve_player:false, retrieve_innertube_config:false, generate_session_locally:true,
+      fetch:(input,init)=>fetch(input,{...init,signal}),
+    });
+    const page = await client.search(query,{type:'video'});
+    return page.results.filter(v=>v.video_id && !v.is_live).slice(0,limit).map(v=>({
+      id:v.video_id, title:v.title?.toString(), artist:v.author?.name, durationSeconds:v.duration?.seconds,
+    }));
+  };
+  return search;
 }
 
 /** Perfil de artista: nombre, portada, canciones más escuchadas y álbumes. */
