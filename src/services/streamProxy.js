@@ -207,6 +207,16 @@ export function createStreamProxyHandler({
       };
     }
 
+    // The route already checked the HMAC and expiry. Skip the asynchronous
+    // URL resolver and its queue on an exact hit for this preparation.
+    const prepared = req.headers.range === 'bytes=0-' && req.query.sig &&
+      firstBlock?.getPrepared?.(req.query.sig);
+    if (prepared) {
+      res.writeHead(206, prepared.headers);
+      res.write(prepared.data);
+      res.end();
+      return;
+    }
     const plan = planUpstreamRange(req.headers.range);
     // Un único presupuesto de arranque cubre resolución, conexión upstream y
     // primer byte. Antes solo se acotaba el fetch, así que yt-dlp podía dejar

@@ -53,7 +53,22 @@ async function rotate(args) {
     try { await copy.writeFile(original); await copy.sync(); }
     finally { await copy.close(); }
     // Publish only a complete backup, never replace an existing one.
-    await link(temp, backup);
+    try {
+      await link(temp, backup);
+    } catch (error) {
+      // Windows reports EISDIR for hard links on exFAT. The exclusive
+      // rotation lock serializes writers. Publish the synced sibling by
+      // rename only if the destination is absent, never on EEXIST.
+      if (!['ENOTSUP','EOPNOTSUPP','ENOSYS','EISDIR'].includes(error.code)) throw error;
+      try {
+        await lstat(backup);
+        throw new Error('Backup already exists');
+      } catch (statError) {
+        if (statError.code !== 'ENOENT') throw statError;
+      }
+      await rename(temp, backup);
+      staged = false;
+    }
     if (!(await readFile(target)).equals(original)) throw Error();
     await rename(lock, target);
     published = true;

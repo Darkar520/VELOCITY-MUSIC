@@ -5,6 +5,7 @@ import { RANGE_CHUNK_BYTES, parseContentRange, buildResponseHeaders } from './st
 export function createFirstAudioBlock({ fetchImpl = fetch, maxEntries = 128, now = Date.now } = {}) {
   const cache = new Map();
   const active = new Map();
+  const prepared = new Map();
   function get(url) {
     const hit = cache.get(url);
     if (!hit) return null;
@@ -52,7 +53,14 @@ export function createFirstAudioBlock({ fetchImpl = fetch, maxEntries = 128, now
       reader?.cancel().catch(() => {});
     }
   }
-  function warm(url) {
+  function warm(url, signature) {
+    // Only the server can register a preparation. The signed route still
+    // verifies all parameters and expiry before consulting this index.
+    if (signature) {
+      prepared.delete(signature);
+      prepared.set(signature, url);
+      if (prepared.size > maxEntries) prepared.delete(prepared.keys().next().value);
+    }
     if (get(url)) return Promise.resolve();
     if (active.has(url)) return active.get(url);
     if (active.size >= 4) return Promise.resolve();
@@ -60,5 +68,5 @@ export function createFirstAudioBlock({ fetchImpl = fetch, maxEntries = 128, now
     active.set(url, promise);
     return promise;
   }
-  return {get, warm};
+  return {get, warm, getPrepared: signature => get(prepared.get(signature))};
 }

@@ -1020,6 +1020,27 @@ test('first-block LRU coalesces, expires, preserves private 206, and rejects sho
   assert.equal(firstBlock.get(base+1),null);
 });
 
+test('a prepared first block skips resolution only for the exact signed request while it is cached', async () => {
+  let now = 0;
+  const url = 'https://audio.googlevideo.com/videoplayback?itag=140';
+  const firstBlock = createFirstAudioBlock({now:()=>now,fetchImpl:async () =>
+    new Response('abc',{status:206,headers:{'content-range':'bytes 0-2/3','content-type':'audio/mp4'}})});
+  await firstBlock.warm(url,'prepared');
+  let calls = 0;
+  const handler = createStreamProxyHandler({firstBlock,resolveUrl:async () => { calls++; return {url}; }});
+  const res = makeStreamingRes();
+  await handler({query:{artist:'A',title:'B',sig:'prepared'},headers:{range:'bytes=0-'}},res);
+  assert.equal(calls,0);
+  assert.equal(res.statusCode,206);
+  assert.equal(res.headers['Cache-Control'],'private, no-store, no-transform');
+  assert.equal(Buffer.concat(res.chunks).toString(),'abc');
+  assert.equal(firstBlock.getPrepared('different'),null);
+  await handler({query:{artist:'A',title:'B',sig:'different'},headers:{range:'bytes=0-'}},makeStreamingRes());
+  assert.equal(calls,1);
+  now=300001;
+  assert.equal(firstBlock.getPrepared('prepared'),null);
+});
+
 test('playback starts ahead of blocked downloads, cancellation removes pending work', async () => {
   const schedule = createAudioPriority(), order = [];
   let finish, ready;

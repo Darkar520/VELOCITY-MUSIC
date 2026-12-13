@@ -917,7 +917,7 @@ export function createApp(deps = {}) {
             }
           }
           if (req.query.purpose !== 'download' && req.query.purpose !== 'url-only') {
-            firstBlock?.warm(result.url);
+            firstBlock?.warm(result.url, sig);
             void firstBlock?.complete?.(result.url, params, {priority, background:req.query.purpose === 'prefetch'});
           }
           return res.json(prepared);

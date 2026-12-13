@@ -256,6 +256,33 @@ test('GET /api/playback/prepare autentica, resuelve y firma antes de devolver la
   assert.deepEqual(status.load, { activeProcesses: 2, queuedRequests: 3, maxConcurrent: 4, maxQueued: 32 });
 });
 
+test('a cached first block is only looked up after the proxy has verified the signed parameters', async () => {
+  let registered;
+  let lookups = 0;
+  const app = buildTestApp({
+    firstBlock: {
+      warm(_url, sig) { registered = sig; },
+      getPrepared(sig) {
+        lookups++;
+        assert.equal(sig,registered);
+        return {headers:{'Content-Type':'audio/webm','Content-Length':'3','Content-Range':'bytes 0-2/3',
+          'Cache-Control':'private, no-store, no-transform'},data:Buffer.from('abc')};
+      },
+    },
+  });
+  const token = await loginToken(app, 'prepared-block@example.com');
+  const params = {artist:'A',title:'B',id:'v1',quality:'high'};
+  const {body} = await request(app).get('/api/playback/prepare')
+    .set('Authorization', 'Bearer ' + token).query(params).expect(200);
+  assert.ok(registered && registered === body.sig);
+  await request(app).get('/api/stream-proxy').query({...params,title:'Changed',exp:body.exp,sig:body.sig})
+    .set('Range','bytes=0-').expect(401);
+  assert.equal(lookups,0);
+  await request(app).get(body.proxyUrl).set('Range','bytes=0-').expect(206)
+    .expect('Content-Range','bytes 0-2/3').expect('Cache-Control','private, no-store, no-transform');
+  assert.equal(lookups,1);
+});
+
 test('GET /api/playback/prepare exposes a trusted direct URL only in experimental modes and retains signed proxy', async () => {
   const sourceUrl = `https://rr1.googlevideo.com/videoplayback?ip=127.0.0.1&expire=${Math.floor(Date.now() / 1000) + 900}&mime=audio%2Fwebm`;
   const app = buildTestApp({ extractorImpl: async () => sourceUrl });
