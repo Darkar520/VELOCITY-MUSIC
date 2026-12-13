@@ -5,6 +5,21 @@ import { createTieredAudio } from '../src/extractors/tieredAudio.js';
 
 const args = { videoId:'aqz-KE-bpKQ', quality:'high' };
 const url = 'https://rr1.googlevideo.com/videoplayback?expire=9999999999';
+test('metadata refresh cannot join an outstanding stale resolution', async () => {
+  const calls = [];
+  const chain = createTieredAudio(async()=>null,{
+    python:{resolve:async input=>{
+      calls.push(!!input.refreshMetadata);
+      return input.refreshMetadata ? url + '&fresh=1' : url;
+    }},
+  });
+  const options = {formatId:'140',timeoutMs:2000};
+  const fresh = {...options,refreshMetadata:true};
+  const results = await Promise.all([options,fresh,fresh].map(opts=>chain.complete(args,opts)));
+  assert.deepEqual(calls,[false,true]);
+  assert.deepEqual(results,[url,url+'&fresh=1',url+'&fresh=1']);
+});
+
 test('a continuation uses a shared persistent worker with the exact format, never the prefix extractor', async () => {
   let calls = 0;
   const chain = createTieredAudio(async()=>null, {

@@ -20,6 +20,19 @@ import { createPlaybackMetrics } from '../src/services/playbackMetrics.js';
 
 const RUNS = { numRuns: 100 };
 
+test('only the second block can wait longer for metadata renewal', async () => {
+  for (const [offset,limit] of [[0,10000],[RANGE_CHUNK_BYTES,22000],[RANGE_CHUNK_BYTES*2,10000]]) {
+    const budgets = [];
+    const handler = createStreamProxyHandler({
+      firstBlock:{complete:async url=>url},
+      resolveUrl:async (_params,options)=>{ budgets.push(options.timeoutMs); return null; },
+    });
+    await handler({query:{artist:'artist',title:'title'},headers:{range:'bytes='+offset+'-'}},makeRes());
+    assert.ok(budgets.length>0);
+    assert.ok(budgets[0]<=limit && budgets[0]>limit-2000);
+  }
+});
+
 // Mock mínimo de res de Express para capturar la respuesta.
 function makeRes() {
   return {

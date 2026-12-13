@@ -269,3 +269,9 @@ Comprobar un ID sin preparar, rangos sucesivos hasta el final, una segunda
 reproducción y una pista distinta. Medir el avance del reloj y bytes
 decodificados durante más de un minuto. Probar tanto AAC como Opus.
 La red y la disponibilidad del proveedor pueden impedir el inicio en 10 s.
+
+Cuando la primera alternativa coincide con el formato pero falla la prueba
+de rango, se renuevan los metadatos una sola vez dentro del mismo plazo.
+El segundo bloque a partir del byte 524288 dispone de hasta 22 s mientras
+suena el primero. La primera petición conserva su límite de 10 s.
+Un rechazo repetido nunca se registra como continuación válida.

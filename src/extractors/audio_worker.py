@@ -1,6 +1,7 @@
 """One JSON line in and one result out. No user config, cookies or diagnostic URLs."""
 import json
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bin" / "velocity-python"))
@@ -14,21 +15,30 @@ class Silent:
     info = warning = error = debug
 
 
-with YoutubeDL({
-    "logger": Silent(), "quiet": True, "noplaylist": True, "socket_timeout": 4,
-    "source_address": "0.0.0.0", "retries": 0, "extractor_retries": 0, "skip_download": True,
-    # The server already requires Node. Resolve only player/audio metadata,
-    # without loading the optional page details and extra client config.
-    "js_runtimes": {"node": {}},
-    "extractor_args": {"youtube": {
-        "skip": ["hls", "dash", "translated_subs"],
-        "player_skip": ["initial_data", "configs"],
-    }},
-}) as client:
+def new_client():
+    return YoutubeDL({
+        "logger": Silent(), "quiet": True, "noplaylist": True, "socket_timeout": 4,
+        "source_address": "0.0.0.0", "retries": 0, "extractor_retries": 0, "skip_download": True,
+        # Resolve only player and audio metadata.
+        "js_runtimes": {"node": {}},
+        "extractor_args": {"youtube": {
+            "skip": ["hls", "dash", "translated_subs"],
+            "player_skip": ["initial_data", "configs"],
+        }},
+    })
+
+
+with ExitStack() as stack:
+    client = stack.enter_context(new_client())
     for line in sys.stdin:
         url = None
         try:
             params = json.loads(line)
+            # A valid-looking URL may fail the media range check. Discard
+            # stale extractor state, keeping the Python process warm.
+            if params.get("refreshMetadata"):
+                stack.close()
+                client = stack.enter_context(new_client())
             # YoutubeDL caches the compiled selector at initialization.
             # Rebuild it per request so an AAC-only client never receives Opus.
             client.params["format"] = params["selector"]
