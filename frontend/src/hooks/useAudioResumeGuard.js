@@ -16,6 +16,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { ownsLoadedAudioResource } from '../audio/audioResource.js';
+import { canStartPlayback } from '../audio/audioMachine.js';
 import {
   isDocumentVisible,
   shouldResumeOnForeground,
@@ -34,6 +35,7 @@ export function useAudioResumeGuard({
   stallCallbackRef.current = onStallTimeout;
   const foregroundStallRef = useRef({ trackId: null, src: '', position: 0, since: 0, fired: false, reacquired: false });
   const backgroundSourceRef = useRef({ trackId: null, src: '' });
+  const offlineStallRef = useRef(null);
   const forceReacquire = () => {
     if (!canForceReacquire(isDocumentVisible())) return;
     if (reacquireInFlight.current) return;
@@ -110,12 +112,32 @@ export function useAudioResumeGuard({
     stuckCheckRef.current = setInterval(() => {
       const a = audioRef.current;
       if (!a || !playingRef.current || a.ended) {
+        offlineStallRef.current = null;
         lastTimeRef.current = 0;
         bgLastCtRef.current = 0;
         foregroundStallRef.current = { trackId: null, src: '', position: 0, since: 0, fired: false, reacquired: false };
         return;
       }
       const ct = a.currentTime || 0;
+
+      // Keep playing buffered audio. A network outage alone is not a reason
+      // to change songs. Require a stationary clock and exhausted native data.
+      if (navigator.onLine === false && !a.paused && !a.seeking && !a.error && ct > 0 &&
+          a.readyState < 3 && !systemPausedRef.current && !selfPauseRef.current &&
+          canStartPlayback(getMachine()) && ownsLoadedAudioResource(a, getMachine()) &&
+          !a.getAttribute('src').startsWith('blob:')) {
+        const sample = offlineStallRef.current;
+        const src = a.getAttribute('src');
+        const trackId = getMachine().trackId;
+        if (!sample || sample.src !== src || sample.trackId !== trackId || Math.abs(ct - sample.ct) > 0.05) {
+          offlineStallRef.current = {src,trackId,ct,since:Date.now(),fired:false};
+        } else if (!sample.fired && Date.now() - sample.since >= 4500) {
+          sample.fired = true;
+          stallCallbackRef.current?.({kind:'offline-stall',position:ct});
+        }
+        return;
+      }
+      offlineStallRef.current = null;
 
       if (!isDocumentVisible()) {
         foregroundStallRef.current = { trackId: null, src: '', position: 0, since: 0, fired: false, reacquired: false };

@@ -18,6 +18,8 @@
  * NO toca src/audio/*: sólo despacha eventos por el mismo camino que App.
  */
 import { api } from '../api.js';
+import { canStartPlayback } from '../audio/audioMachine.js';
+import { isManualOffline, useConnectionStore } from '../store/connectionStore.js';
 
 const MAX_PLAY_RETRIES = 2;
 const RETRY_DELAYS = [180, 450];
@@ -28,7 +30,7 @@ export function useAudioErrorRecovery({
   playErrorRef, consecutiveFailsRef,
   track, queue, quality,
   getMachine, dispatchAudio, setTrack, setLoadingAudio, setPlaying,
-  showToast, next, retrySource,
+  showToast, next, retrySource, allowOfflineAdvance = false,
 }) {
   const handleAudioError = (failure) => {
     // Ignorar errores al vaciar src o sin URL real (cambio de pista).
@@ -38,8 +40,20 @@ export function useAudioErrorRecovery({
     if (!a || !rawSrc || rawSrc === (typeof location !== 'undefined' ? location.href : '')) return;
     // Queued events from a cleared/replaced resource do not establish a
     // failure of the new song. A fresh load resets the native MediaError.
-    if (failure?.kind !== 'stall' && !a.error) return;
+    const depleted = failure?.kind === 'offline-stall';
+    if (!depleted && failure?.kind !== 'stall' && !a.error) return;
     if (a.currentSrc && a.currentSrc !== new URL(rawSrc, location.href).href) return;
+    // A broken range can deliver MediaError (already paused) before 'pause',
+    // or wait indefinitely with no data. Never treat a pause alone as EOF.
+    const machine = getMachine();
+    const lostNetwork = navigator.onLine === false || useConnectionStore.getState().netDown;
+    if (lostNetwork && !isManualOffline() && allowOfflineAdvance && !selfPauseRef.current &&
+        playingRef.current && canStartPlayback(machine) && machine.trackId === track?.id &&
+        machine.srcStatus === 'ready' && !rawSrc.startsWith('blob:') && !a.ended &&
+        ((depleted && !a.paused && !a.seeking && a.readyState < 3) || [2, 4].includes(a.error?.code))) {
+      if (next({automatic:true, offlineOnly:true})) return;
+    }
+    if (depleted) return;
     // El elemento <audio> no expone el body 401/502; se vuelve a preparar una vez.
     const directSource = api.isDirectPlaybackUrl(rawSrc);
 

@@ -16,6 +16,34 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
+it.each([
+  ['network',true,'play','own',2,false,true],
+  ['network paused',true,'pause','own',2,false,false],
+  ['focus yielded',true,'play','yielded',2,false,false],
+  ['manual abort',true,'play','own',1,false,false],
+  ['autoplay disabled',false,'play','own',2,false,false],
+  ['blocked playback',true,'play','own',2,true,false],
+  ['depleted',true,'play','own',0,false,true],
+])('offline handoff: %s', (_case,allowOfflineAdvance,intent,focus,code,pendingGestureResume,expected) => {
+  vi.useFakeTimers();
+  Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+  try {
+    const next = vi.fn(()=>true);
+    const track = {id:'song',title:'Remote',artist:'Music'};
+    const audio = {getAttribute:()=>'/audio',currentTime:32,duration:200,readyState:2,paused:!!code,error:code?{code}:null};
+    const {result} = renderHook(()=>useAudioErrorRecovery({
+      audioRef:{current:audio}, effectCtxRef:{current:{}}, selfPauseRef:{current:false},
+      playingRef:{current:true}, trackRef:{current:track}, playErrorRef:{current:{id:null,n:0}},
+      consecutiveFailsRef:{current:0}, track, queue:[track.id], quality:'high', allowOfflineAdvance,
+      getMachine:()=>({trackId:track.id,intent,focus,pendingGestureResume,srcStatus:'ready'}),
+      dispatchAudio:vi.fn(), setTrack:vi.fn(), setLoadingAudio:vi.fn(), setPlaying:vi.fn(), showToast:vi.fn(),next,
+    }));
+    result.current.handleAudioError(code ? undefined : {kind:'offline-stall'});
+    expect(next).toHaveBeenCalledTimes(expected ? 1 : 0);
+    if (expected) expect(next).toHaveBeenCalledWith({automatic:true,offlineOnly:true});
+  } finally { delete navigator.onLine; vi.clearAllTimers(); }
+});
+
 it('replaces a failed direct URL with the signed proxy once and preserves position', async () => {
   vi.useFakeTimers();
   const directUrl = 'https://rr1.googlevideo.com/videoplayback?expire=1900000000';
