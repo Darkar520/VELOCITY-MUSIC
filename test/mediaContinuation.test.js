@@ -10,6 +10,35 @@ const opts = {priority:createAudioPriority(),background:true};
 const ok = () => new Response('x',{status:206,headers:{'content-range':'bytes 749999-749999/750000'}});
 const reject = () => new Response(null,{status:403});
 
+test('a transient empty result can be renewed with only the time left after the queue and probe', async () => {
+  let time = 1000;
+  const calls = [];
+  const complete = createMediaContinuation({
+    now:()=>time,
+    fetchImpl:async url=>url===initial ? reject() : ok(),
+    extract:async (_args,{timeoutMs,refreshMetadata})=>{
+      calls.push([refreshMetadata,timeoutMs]);
+      time+=3000;
+      return refreshMetadata ? alternate : null;
+    },
+  });
+  const priority = (_kind,_background,_signal,run)=>{time+=1000;return run();};
+  assert.equal(await complete(initial,params,{...opts,priority}),alternate);
+  assert.deepEqual(calls,[[false,19800],[true,15800]]);
+});
+
+test('late admission cannot start another extractor or extend the range deadline', async () => {
+  let time = 0;
+  let started = 0;
+  const complete = createMediaContinuation({
+    now:()=>time,fetchImpl:async()=>reject(),
+    extract:async()=>{started++;return alternate;},
+  });
+  const priority = (_kind,_background,_signal,run)=>{time+=21000;return run();};
+  assert.equal(await complete(initial,params,{...opts,priority}),null);
+  assert.equal(started,0);
+});
+
 test('a stale matching URL refreshes the extractor once and only promotes verified audio', async () => {
   for (const succeeds of [true,false]) {
     const fresh = alternate + '&version=2';

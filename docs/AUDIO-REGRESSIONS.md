@@ -275,3 +275,10 @@ de rango, se renuevan los metadatos una sola vez dentro del mismo plazo.
 El segundo bloque a partir del byte 524288 dispone de hasta 22 s mientras
 suena el primero. La primera petición conserva su límite de 10 s.
 Un rechazo repetido nunca se registra como continuación válida.
+
+En 3.39.1 el extractor de la continuación dispone del tiempo restante del
+segundo bloque descontando la cola y la comprobación final. El sublímite
+previo de 12,5 s podía cancelar trabajo que aún cabía en ese plazo. Si la
+respuesta está vacía se admite una única renovación dentro del mismo plazo.
+Un formato distinto, una versión incompatible o una URL vencida se rechazan.
+El inicio interactivo conserva sus límites de 9 y 10 s.
