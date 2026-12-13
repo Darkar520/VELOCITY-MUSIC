@@ -1,6 +1,8 @@
 import { createCancellableInflight, withAbortableTimeout } from '../lib/concurrency.js';
 import { playableUrl } from '../extractors/nativeAudio.js';
 
+export const CONTINUATION_TIMEOUT_MS = 22000;
+
 // Some Music responses serve the first range without serving the entire
 // track. Never join fragments of two encodings, even for the same ID.
 function representation(url) {
@@ -48,11 +50,18 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
         const candidate = await withAbortableTimeout(async budget => {
           const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 1200, false, budget);
           if (await probe(url)) return url;
-          const alternate = await priority('resolve', background, budget,
-            () => extract({videoId,quality}, {signal:budget,timeoutMs:17000,formatId:ref.formatId}));
-          if (representation(alternate)?.key !== ref.key || !(await probe(alternate))) return null;
-          return alternate;
-        }, 22000, null, shared);
+          // The worker can return an exact match with stale media metadata.
+          // Refresh once only on a failed range, within the shared deadline.
+          for (const refreshMetadata of [false, true]) {
+            if (budget.aborted) return null;
+            const alternate = await priority('resolve', background, budget,
+              () => extract({videoId,quality}, {signal:budget,timeoutMs:17000,formatId:ref.formatId,refreshMetadata}));
+            const info = representation(alternate);
+            if (info?.key !== ref.key || !(info.expires > now() + 15000)) return null;
+            if (await probe(alternate)) return alternate;
+          }
+          return null;
+        }, CONTINUATION_TIMEOUT_MS, null, shared);
         if (candidate) {
           const expires = representation(candidate).expires - 15000;
           const until = Math.min(expires, now() + 5 * 60000);

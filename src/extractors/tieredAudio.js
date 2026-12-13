@@ -32,7 +32,7 @@ export function pythonPool(size = 2) {
     });
     return worker;
   }
-  function resolve({videoId, quality, formatId}, signal) {
+  function resolve({videoId, quality, formatId, refreshMetadata}, signal) {
     if (signal.aborted || !/^[\w-]{11}$/.test(videoId)) return null;
     const worker = [...workers].find(w => !w.finish) || start();
     if (!worker) return null;
@@ -49,7 +49,7 @@ export function pythonPool(size = 2) {
       };
       signal.addEventListener('abort',abort,{once:true});
       const selector = /^\d{1,5}$/.test(formatId) ? formatId + '[protocol=https]' : audioFormatSelector(quality);
-      worker.child.stdin.write(JSON.stringify({videoId, selector}) + '\n');
+      worker.child.stdin.write(JSON.stringify({videoId, selector, refreshMetadata}) + '\n');
     });
   }
   return {resolve, warm:start, stop:() => { for (const w of workers) w.child.kill(); }};
@@ -59,12 +59,14 @@ export function createTieredAudio(fallback, { native = createNativeAudio(), pyth
   // A prefix can play while the worker resolves a seekable source. A retry
   // must not start another executable for the same representation.
   const share = createCancellableInflight();
-  const complete = (args, {signal, timeoutMs = 9000, formatId} = {}) => {
-    const key = JSON.stringify([args.videoId, args.quality, formatId]);
+  const complete = (args, {signal, timeoutMs = 9000, formatId, refreshMetadata} = {}) => {
+    const key = JSON.stringify([args.videoId, args.quality, formatId, !!refreshMetadata]);
     return share(key, async shared => {
       const end = Date.now() + timeoutMs;
       const started = performance.now();
-      const url = await withAbortableTimeout(s => python.resolve({...args, formatId}, s),
+      const request = {...args, formatId};
+      if (refreshMetadata) request.refreshMetadata = true;
+      const url = await withAbortableTimeout(s => python.resolve(request, s),
         Math.min(12500, timeoutMs), null, shared);
       observe?.({tier:'continuation',ms:performance.now()-started,success:!!url});
       if (shared.aborted) return null;
