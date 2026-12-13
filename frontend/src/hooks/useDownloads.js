@@ -10,7 +10,7 @@ import { usePlayerStore } from '../store/playerStore.js';
 import { reportTransfer, forgetTransfer } from '../downloadProgress.js';
 import { needsRepair, pendingRepairs } from '../downloadRepair.js';
 import { scheduleLibraryOfflineSync } from '../offlineLibrary.js';
-import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground } from '../downloads.js';
+import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground, manualOnly, downloadReason } from '../downloads.js';
 
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
 const quotaError = (error) => /quota/i.test(error?.name || '');
@@ -26,7 +26,13 @@ async function fetchAudio(url, job, onHeaders, onBytes) {
   arm(30000);
   try {
     const response = await networkRequest(url, { signal: controller.signal, cache: 'no-store' });
-    if (!response.ok) throw Object.assign(new Error(`http_${response.status}`), { retryable: ![400, 401, 403, 404].includes(response.status) });
+    if (!response.ok) {
+      const data = await response.json?.().catch(() => null);
+      throw Object.assign(new Error(`http_${response.status}`), {
+        code:data?.code, retryable:typeof data?.retryable === 'boolean'
+          ? data.retryable : ![400,401,403,404].includes(response.status),
+      });
+    }
     if (response.status === 206) throw new Error('incomplete_audio');
     onHeaders();
     let blob;
@@ -107,7 +113,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         jobs.forEach((job) => { if (job.meta) cacheTrack(job.meta); });
         const current = options.current;
         for (const id of current.pendingRef?.current || []) {
-          if (saved.has(id) || jobs.some((job) => job.id === id && job.status === 'paused')) current.pendingRef.current.delete(id);
+          if (saved.has(id) || jobs.some(job => job.id === id && manualOnly(job))) current.pendingRef.current.delete(id);
         }
         current.savePending?.();
         if (!running.length) backfillExtras(newlySaved);
@@ -152,6 +158,15 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
 
   const downloadMany = useCallback(async (input, { resume = false, foreground = false } = {}) => {
     const generation = downloadSession.generation;
+    if (resume) {
+      // Also gate worker messages, orphan recovery and stale pending indexes.
+      const jobs = await downloadJobs.list().catch(() => []);
+      if (generation !== downloadSession.generation) return;
+      const blocked = new Set(jobs.filter(manualOnly).map(job => job.id));
+      blocked.forEach(id => pendingRef?.current?.delete(id));
+      if (blocked.size) savePending?.();
+      input = input.filter(id => !blocked.has(id));
+    }
     const state = usePlayerStore.getState();
     const ids = [...new Set(input)].filter((id) => trackById(id) && !state.downloaded.has(id) && !state.downloading.has(id));
     if (!ids.length) { if (!resume) showToast?.('Ya está todo descargado o en la cola'); return; }
@@ -244,7 +259,10 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           await waitForPlayback();
           if (controller.signal.aborted || quotaHit || isManualOffline() || navigator.onLine === false) return null;
           return api.ensureStreamUrl(params, {purpose:'download', signal:controller.signal});
-        }).catch(() => null).finally(() => { job.controller = null; });
+        }).catch(error => {
+          if (error?.retryable === false) job.terminal = error;
+          return null;
+        }).finally(() => { job.controller = null; });
       };
       const promise = transferSlot(async () => {
         job.started = true;
@@ -259,6 +277,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
               await waitForPlayback();
               if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
               const prepared = attempt === 0 && await job.prepared;
+              if (job.terminal) throw job.terminal;
               if (job.cancelled || quotaHit || isManualOffline() || navigator.onLine === false) return;
               const url = prepared || await prepareSlot(() => attempt === 0
                 ? api.signDownloadUrl(params)
@@ -292,8 +311,15 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         } catch (error) {
           if (quotaError(error)) quotaHit = true;
           else if (!job.cancelled && generation === downloadSession.generation) {
-            await downloadJobs.put({id, meta:track, quality:qualityFor(id), attempts, status:'failed',
-              error: /^http_\d+$|^incomplete_audio$|^invalid_audio$/.test(error.message) ? error.message : 'transfer_failed'}).catch(() => {});
+            const blocked = error.retryable === false;
+            const reason = /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code) ? error.code :
+              /^http_\d+$|^incomplete_audio$|^invalid_audio$/.test(error.message) ? error.message : 'transfer_failed';
+            await downloadJobs.put({id, meta:track, quality:qualityFor(id), attempts, status:blocked?'blocked':'failed',
+              retryable:!blocked, error:reason, ...(blocked && {message:downloadReason(reason)})}).catch(() => {});
+            if (blocked) {
+              pendingRef?.current?.delete(id);
+              savePending?.();
+            }
           }
         }
       }, batch).finally(() => {
@@ -315,7 +341,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     backfillExtras(succeeded);
     if (quotaHit) {
       const jobs = await downloadJobs.list().catch(() => []);
-      await downloadJobs.putMany(jobs.filter((job) => todo.includes(job.id)).map((job) => ({ ...job, status: 'paused', error: 'storage_full' }))).catch(() => {});
+      await downloadJobs.putMany(jobs.filter(job => todo.includes(job.id) && !manualOnly(job)).map(job => ({ ...job, status:'paused', error:'storage_full' }))).catch(() => {});
       showToast?.('Almacenamiento lleno. Libera espacio para seguir descargando.');
     }
     else if (succeeded.length === todo.length) showToast?.(`${succeeded.length}/${todo.length} descargadas · disponibles sin conexión`);
@@ -359,7 +385,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         jobs.forEach((job) => {
           if (completed.has(job.id)) return;
           if (job.meta) cacheTrack(job.meta);
-          if (job.status === 'paused') current.pendingRef?.current?.delete(job.id);
+          if (manualOnly(job)) current.pendingRef?.current?.delete(job.id);
           else {
             current.pendingRef?.current?.add(job.id);
             if (job.status !== 'background' && !activeDownloads.has(job.id) && !downloadSession.preparing.has(job.id)) {
@@ -433,7 +459,12 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     showToast?.('Descarga eliminada');
   }, [pendingRef, savePending, showToast]);
 
-  const getDownloads = useCallback(() => offline.downloadsInfo(), []);
+  const getDownloads = useCallback(async () => {
+    const [info,jobs] = await Promise.all([offline.downloadsInfo(), downloadJobs.list().catch(() => [])]);
+    const blocked = jobs.filter(job => manualOnly(job) && job.meta && !info.items.some(it => it.id === job.id))
+      .map(job => ({meta:job.meta, reason:downloadReason(job.error)}));
+    return {...info, blocked};
+  }, []);
   return { download, downloadMany, removeDownload, clearDownloads, getDownloads };
 }
 

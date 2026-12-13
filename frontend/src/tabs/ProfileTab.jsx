@@ -19,7 +19,7 @@ export function ProfileTab({
   installApp, canInstall, isIOS, isStandalone, goWrapped,
   customPalettes, activeCustomId, setActiveCustomId, activePalette, addPalette, updatePalette, deletePalette,
   displayName, saveProfileName, deleteAccount, avatar, saveAvatar,
-  removeDownload, clearDownloads, getDownloads
+  removeDownload, clearDownloads, getDownloads, retryDownload
 }) {
   // Library store (solo favs para conteo)
   const favs = useLibraryStore((s) => s.favs);
@@ -30,6 +30,7 @@ export function ProfileTab({
   // ── Administrador de descargas ──
   const [dlOpen, setDlOpen] = useState(false);
   const [dlInfo, setDlInfo] = useState(null);
+  const downloading = usePlayerStore(s => s.downloading);
   const fmtBytes = (b) => b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : b >= 1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1, Math.round(b/1024))+' KB';
   const refreshDownloads = () => getDownloads().then(setDlInfo).catch(() => setDlInfo({ count:0, bytes:0, items:[] }));
   const openDownloads = () => { setDlInfo(null); setDlOpen(true); refreshDownloads(); };
@@ -166,6 +167,19 @@ export function ProfileTab({
               <div style={{ fontSize:16, fontWeight:900, color:'var(--txt-0)' }}>Descargas</div>
               <button aria-label="Cerrar" onClick={() => setDlOpen(false)} className="press" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.X c="var(--txt-1)" sz={20} /></button>
             </div>
+            {dlInfo?.blocked?.map(({meta,reason}) => (
+              <div key={meta.id} style={{display:'flex',gap:12,alignItems:'center',padding:'12px 0',borderBottom:'1px solid var(--line)'}}>
+                <div style={{flex:1,minWidth:0,overflowWrap:'anywhere',fontSize:13}}>
+                  <strong>{meta.title}</strong> · {meta.artist}
+                  <div style={{color:'var(--txt-2)',fontSize:12,marginTop:4}}>{reason}</div>
+                </div>
+                <button className="press" disabled={downloading.has(meta.id)}
+                  onClick={async () => { await retryDownload(meta); await refreshDownloads(); }}
+                  style={{background:'var(--surf-1)',border:'1px solid var(--line)',borderRadius:12,padding:'12px',color:T.accent,fontWeight:800}}>
+                  {downloading.has(meta.id) ? 'Descargando…' : 'Reintentar'}
+                </button>
+              </div>
+            ))}
             {!dlInfo ? (
               <div style={{ display:'flex', justifyContent:'center', padding:'30px 0' }}><Spinner c={T.accent} sz={22} /></div>
             ) : dlInfo.count === 0 ? (

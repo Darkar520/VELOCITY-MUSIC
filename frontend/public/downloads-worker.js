@@ -42,7 +42,13 @@
         } catch (error) {
           if (/quota/i.test(error.name)) quotaHit = true;
           const current = await store.get(job.id);
-          if (!current || current.batchId !== registration.id) return;
+          if (!current || current.batchId !== registration.id || current.status !== 'background') return;
+          const detail = response && !response.ok ? await response.json?.().catch(() => null) : null;
+          if (detail?.retryable === false) {
+            await store.put({...current, url:null, batchId:null, status:'blocked', retryable:false,
+              error:/^[A-Z][A-Z0-9_]{1,63}$/.test(detail.code) ? detail.code : 'transfer_failed'});
+            return;
+          }
           await store.put({ ...current, batchId: null,
             status: quotaHit ? 'paused' : 'failed',
             error: quotaHit ? 'storage_full' : response && !response.ok ? `http_${response.status}` : error.message,
@@ -54,7 +60,7 @@
       }
       await Promise.all([lane(), lane()]);
       if (quotaHit) {
-        await store.putMany((await store.list()).filter((job) => job.batchId === registration.id || jobs.some((item) => item.id === job.id))
+        await store.putMany((await store.list()).filter(job => job.retryable !== false && (job.batchId === registration.id || jobs.some(item => item.id === job.id)))
           .map((job) => ({ ...job, status: 'paused', error: 'storage_full' })));
       }
       await notify({ saved, failed: jobs.length - saved, quotaHit });

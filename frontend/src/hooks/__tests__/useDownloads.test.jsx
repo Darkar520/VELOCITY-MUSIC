@@ -8,7 +8,7 @@
  *  - Parar el lote cuando se agota la cuota, en vez de fallar pista a pista.
  *  - Marcar como descargada solo cuando el blob está realmente guardado.
  */
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const apiMock = vi.hoisted(() => ({
@@ -392,7 +392,55 @@ describe('useDownloads', () => {
     await act(async () => { await result.current.download(t); });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(apiMock._streamSignCache.clear).not.toHaveBeenCalled();
-    expect(pendingRef.current.has(t.id)).toBe(true);
+    expect(pendingRef.current.has(t.id)).toBe(false);
+  });
+
+  it.each(['prepare','proxy','temporal'])('mantiene el motivo y solo reanuda lo elegible (%s)', async path => {
+    const track = makeTrack({id:'blockedDownload'});
+    const pendingRef = {current:new Set([track.id])};
+    const rows = new Map([[track.id,{id:track.id,meta:track,status:'failed',error:'transfer_failed'}]]);
+    for (const job of [{status:'paused'},{status:'blocked'},{status:'failed',retryable:false}]) {
+      const meta = makeTrack({id:'old-'+rows.size});
+      rows.set(meta.id,{id:meta.id,meta,...job});
+      pendingRef.current.add(meta.id);
+    }
+    vi.spyOn(downloadJobs,'list').mockImplementation(async()=>[...rows.values()]);
+    vi.spyOn(downloadJobs,'put').mockImplementation(async j=>{rows.set(j.id,j);});
+    vi.spyOn(downloadJobs,'putMany').mockImplementation(async jobs=>jobs.forEach(j=>rows.set(j.id,j)));
+    vi.spyOn(downloadJobs,'remove').mockImplementation(async id=>{rows.delete(id);});
+    const permanent = path !== 'temporal';
+    const detail = {status:503,code:permanent?'YT_PREMIUM_REQUIRED':'YT_EXTRACTOR_TIMEOUT',retryable:!permanent};
+    fetch.mockResolvedValueOnce(Response.json(path==='proxy'?detail:{},{status:503}));
+    apiMock.ensureStreamUrl.mockRejectedValue(Object.assign(new Error('no audio'),detail));
+    const mount = () => renderHook(()=>useDownloads({quality:'high',authed:true,pendingRef}));
+    const drain = async () => act(async()=>{await new Promise(r=>setTimeout(r,20));});
+    const first = mount();
+    await waitFor(()=>expect(rows.get(track.id)).toMatchObject({
+      status:permanent?'blocked':'failed',error:detail.code,retryable:!permanent,
+    }),{timeout:3500});
+    expect([...pendingRef.current]).toEqual(permanent?[]:[track.id]);
+    expect(apiMock.ensureStreamUrl).toHaveBeenCalledTimes(path==='proxy'?0:permanent?1:2);
+    if (permanent) expect((await first.result.current.getDownloads()).blocked[0].reason).toMatch(/Premium/);
+    first.unmount();
+    pendingRef.current.add(track.id);
+    apiMock.ensureStreamUrl.mockResolvedValue('/api/stream-proxy');
+    vi.clearAllMocks();
+    const second = mount();
+    await drain();
+    if (!permanent) await waitFor(()=>expect(rows.has(track.id)).toBe(false));
+    for (const name of ['visibilitychange','online','velocity:reconnect']) {
+      (name==='visibilitychange'?document:window).dispatchEvent(new Event(name));
+      await drain();
+    }
+    expect(apiMock.signDownloadUrl).toHaveBeenCalledTimes(permanent?0:1);
+    expect(apiMock.ensureStreamUrl).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(permanent?0:1);
+    if (permanent) await act(async()=>{await second.result.current.download(track);});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(offlineMock.saveTrack).toHaveBeenCalledTimes(1);
+    expect(offlineMock.deleteTrack).not.toHaveBeenCalled();
+    expect(rows.has(track.id)).toBe(false);
+    second.unmount();
   });
 
   it('rechaza cuerpos truncados aunque el servidor responda 200', async () => {

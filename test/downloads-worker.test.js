@@ -33,6 +33,17 @@ function fixture(count = 1) {
   return { jobs, audio, store, manager, active, worker, event };
 }
 
+test('a typed terminal response survives background completion without recording signed URLs', async () => {
+  const f = fixture();
+  await f.worker().finish(f.event(()=>Response.json({code:'YT_PREMIUM_REQUIRED',retryable:false},{status:503})));
+  const job = f.jobs.get('song-0');
+  assert.equal(job.status,'blocked');
+  assert.equal(job.retryable,false);
+  assert.equal(job.error,'YT_PREMIUM_REQUIRED');
+  assert.equal(job.url,null);
+  assert.equal(f.audio.size,0);
+});
+
 test('350 browser-owned songs are committed by a new worker without a page or re-encoding', async () => {
   const f = fixture(350);
   await f.worker().finish(f.event());

@@ -219,6 +219,17 @@ describe('ProfileTab', () => {
     expect(goWrapped).toHaveBeenCalled();
   });
 
+  it('muestra el motivo de la descarga bloqueada y reintenta solo a petición del usuario', async () => {
+    const meta = {id:'track',title:'HOLD ON',artist:'Skrillex'};
+    const retryDownload = vi.fn();
+    setup({retryDownload,getDownloads:async()=>({count:0,items:[],blocked:[{meta,reason:'Requiere YouTube Music Premium'}]})});
+    fireEvent.click(screen.getByText(/Administrar descargas/i));
+    expect(await screen.findByText('Requiere YouTube Music Premium')).toBeTruthy();
+    expect(retryDownload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Reintentar'));
+    await waitFor(()=>expect(retryDownload).toHaveBeenCalledWith(meta));
+  });
+
   it('abrir el administrador de descargas consulta el listado', async () => {
     const { getDownloads } = setup();
     fireEvent.click(screen.getByText(/Administrar descargas/i));

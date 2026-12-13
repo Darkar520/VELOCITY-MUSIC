@@ -4,6 +4,19 @@ import { usePlayerStore } from './store/playerStore.js';
 import { api } from './api.js';
 
 export const downloadJobs = globalThis.VelocityDownloadDB.createStore();
+export const manualOnly = job => job?.retryable === false || ['blocked', 'paused'].includes(job?.status);
+const failureReasons = {
+  YT_PREMIUM_REQUIRED: 'Requiere YouTube Music Premium',
+  YT_AUTH_REQUIRED: 'YouTube requiere iniciar sesión para esta fuente',
+  YT_VIDEO_UNAVAILABLE: 'El vídeo ya no está disponible',
+  YT_GEO_RESTRICTED: 'Esta fuente no está disponible en tu región',
+  YT_FORMAT_UNAVAILABLE: 'No hay un formato de audio compatible',
+  storage_full: 'Libera espacio antes de reintentar',
+  cancelled: 'Descarga pausada',
+  http_401: 'Vuelve a iniciar sesión antes de reintentar',
+};
+export const downloadReason = code => Object.hasOwn(failureReasons, code)
+  ? failureReasons[code] : 'No se pudo descargar esta fuente. Reintenta manualmente.';
 
 export function limitConcurrency(limit, select = () => 0) {
   let active = 0;
@@ -108,11 +121,11 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
     const sign = limitConcurrency(4);
     // Persist every track's metadata before any network work. A page closed
     // during signing can restore the whole playlist, even before catalog sync.
-    const pending = tracks.filter((track) => !completed.has(track.id));
+    const pending = tracks.filter(track => !completed.has(track.id) && !(resume && manualOnly(previous.get(track.id))));
     await downloadJobs.putMany(pending.filter((track) => !previous.has(track.id)).map((meta) => ({ id: meta.id, meta, quality, status: 'queued', attempts: 0 })));
     await Promise.all(pending.map((meta) => sign(async () => {
       const old = previous.get(meta.id);
-      if ((old?.status === 'background' && activeBatches.has(old.batchId)) || (resume && old?.status === 'paused')) return;
+      if (old?.status === 'background' && activeBatches.has(old.batchId)) return;
       const jobQuality = resume && old?.quality ? old.quality : quality;
       try {
         await waitForPlayback();
