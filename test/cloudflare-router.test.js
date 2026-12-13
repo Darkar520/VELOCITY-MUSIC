@@ -86,6 +86,47 @@ test('Cloudflare: un stream firmado nunca se reintenta aunque el origen devuelva
   assert.equal(calls, 1);
 });
 
+for (const path of ['/api/playback/prepare', '/api/status', '/api/resolve', '/api/search/ytm']) {
+  test(`Cloudflare: ${path} conserva el 503 JSON del origen en una sola llamada`, async t => {
+    const body = '{"code":"YT_PREMIUM_REQUIRED","retryable":false}';
+    const origin = t.mock.method(globalThis,'fetch',async () => new Response(body, {
+      status:503, headers:{'Content-Type':'application/json; charset=utf-8','Retry-After':'12'},
+    }));
+    const response = await router.fetch(new Request('https://velocitymusic.uk' + path));
+    assert.equal(origin.mock.callCount(), 1);
+    assert.equal(response.status,503);
+    assert.equal(response.headers.get('retry-after'),'12');
+    assert.equal(await response.text(),body);
+  });
+}
+
+test('Cloudflare: JSON estructurado y operaciones costosas tampoco se duplican', async t => {
+  const origin = t.mock.method(globalThis,'fetch',async req => {
+    const path = new URL(req.url).pathname;
+    if (path === '/api/resolve') throw new TypeError('network');
+    return new Response('error', {status:502,headers:{'content-type':
+      path === '/api/status' ? 'Application/Problem+JSON; charset=UTF-8' : 'text/html'}});
+  });
+  for (const path of ['/api/status','/api/playback/prepare','/api/private','/api/search']) {
+    await router.fetch(new Request('https://velocitymusic.uk'+path, {method:path === '/api/search'?'POST':'GET'}));
+  }
+  await assert.rejects(router.fetch(new Request('https://velocitymusic.uk/api/resolve')),/network/);
+  assert.equal(origin.mock.callCount(),5);
+});
+
+test('Cloudflare: /api/status sí reintenta transporte y página de túnel', async t => {
+  let calls = 0;
+  t.mock.method(globalThis,'fetch',async () => {
+    calls++;
+    if (calls === 1) throw new TypeError('network');
+    if (calls === 2) return new Response('<html/>',{status:503,headers:{'content-type':'text/html'}});
+    return Response.json({status:'operational'});
+  });
+  const response = await router.fetch(new Request('https://velocitymusic.uk/api/status'));
+  assert.equal(calls,3);
+  assert.deepEqual(await response.json(),{status:'operational'});
+});
+
 test('Cloudflare: los assets estáticos siguen en Pages', async (t) => {
   let forwarded;
   t.mock.method(globalThis, 'fetch', async (request) => {

@@ -23,6 +23,15 @@ const BACKEND_PREFIXES = ['/api/', '/img/'];
 // el prefijo `/img/` y las portadas caían al index.html de Pages (bug carátula).
 const BACKEND_EXACT = ['/img'];
 
+// Default to one origin call. In particular /api/playback/prepare,
+// /api/resolve and signed streams must never amplify extractor work.
+const CHEAP_READS = new Set(['/img', '/api/status', '/api/health', '/api/search',
+  '/api/search/ytm', '/api/search/all', '/api/search/more', '/api/artist', '/api/album', '/api/tracks']);
+const isTunnelStatus = status => status === 502 || status === 503 || status === 504 ||
+  (status >= 520 && status <= 529);
+const isJson = response => /^application\/(?:[\w.-]+\+)?json(?:\s*;|$)/i
+  .test((response.headers.get('content-type') || '').trim());
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -56,9 +65,7 @@ export default {
       // Reintentar solo lecturas idempotentes: los 503 del túnel suelen traer
       // una página de error HTML que el cliente espera como JSON. Nunca repetir
       // el stream firmado: un Range/audio es una transferencia costosa.
-      const retryableReadGet = request.method === 'GET'
-        && (path === '/img' || (path.startsWith('/api/') && path !== '/api/stream-proxy'));
-      const transientStatuses = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
+      const retryableReadGet = request.method === 'GET' && CHEAP_READS.has(path);
       let response;
       for (let attempt = 0; ; attempt++) {
         try {
@@ -68,7 +75,7 @@ export default {
           await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
           continue;
         }
-        if (!retryableReadGet || !transientStatuses.has(response.status) || attempt >= 2) break;
+        if (!retryableReadGet || !isTunnelStatus(response.status) || isJson(response) || attempt >= 2) break;
         await response.body?.cancel().catch(() => {});
         await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
       }
