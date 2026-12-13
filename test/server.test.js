@@ -320,6 +320,18 @@ test('GET /api/playback/prepare exposes a trusted direct URL only in experimenta
   assert.equal(verifyStreamParams(proxyParams, JWT_SECRET), true);
 });
 
+test('a download retry goes directly to the complete extractor without warming a playback prefix', async () => {
+  const calls = [];
+  const app = buildTestApp({extractorImpl:async (args,opts) => {
+    calls.push([args.videoId,opts.preferComplete === true]);
+    return 'https://cdn.example.com/full';
+  }});
+  const token = await loginToken(app,'downloadretry@example.com');
+  await request(app).get('/api/playback/prepare').set('Authorization','Bearer ' + token)
+    .query({artist:'A',title:'B',id:'abcdefghijk',purpose:'download',refresh:'1'}).expect(200);
+  assert.deepEqual(calls,[['abcdefghijk',true]]);
+});
+
 test('recovery bypasses the prefix cache and requests a complete source for the same track', async () => {
   const calls = [];
   const app = buildTestApp({extractorImpl:async (args,opts) => {

@@ -19,7 +19,7 @@ export function limitConcurrency(limit) {
 }
 
 // Shared across single songs, overlapping lists and hook re-renders.
-export const transferSlot = limitConcurrency(3);
+export const transferSlot = limitConcurrency(2);
 
 export async function waitForPlayback(timeoutMs = 8000) {
   if (!usePlayerStore.getState().loadingAudio || isManualOffline()) return;

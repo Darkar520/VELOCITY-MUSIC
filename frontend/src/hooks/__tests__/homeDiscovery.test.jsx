@@ -42,6 +42,22 @@ it('shows a filled heart for a liked recommendation',()=>{
  expect(heart.getAttribute('aria-pressed')).toBe('true');
  expect(heart.querySelector('svg').getAttribute('fill')).toBe('currentColor');
 });
+it('shows bounded artwork from the first results before the full selection is ready',()=>{
+ const tracks=fullTracks().map(t=>({...t,cover:'https://lh3.googleusercontent.com/'+t.id+'=w80-h80'}));
+ const rows=[{section:'Discover',mixes:[{label:'Preview',pending:true,tracks}]}];
+ const {container,rerender}=render(<HomeDiscovery rows={rows} loading/>);
+ const first=container.querySelector('.discovery-cycle');
+ expect(first.querySelectorAll('.discovery-skeleton img')).toHaveLength(4);
+ expect(first.querySelector('.discovery-skeleton img').loading || first.querySelector('.discovery-skeleton img').getAttribute('loading')).toBe('eager');
+ expect(first.querySelector('.discovery-play')).toBeNull();
+ rerender(<HomeDiscovery rows={[{section:'Discover',mixes:[{label:'Ready',featured:true,tracks}]}]}/>);
+ expect(first.querySelector('.discovery-skeleton')).toBeNull();
+ expect(first.querySelector('.discovery-mosaic img').getAttribute('src')).toContain('w384-h384');
+ const songs=first.querySelectorAll('.discovery-song-main img');
+ expect(songs[0].getAttribute('src')).toContain('w192-h192');
+ expect(songs[0].getAttribute('loading')).toBe('eager');
+ expect(songs[7].getAttribute('loading')).toBe('lazy');
+});
 it('does not expose an incomplete generated selection as a playable mix',()=>{
  const rows=[{section:'Discover',mixes:[{label:'Incomplete',pending:true,tracks:[{id:'one',title:'One',artist:'Artist'}]}]}];
  const {container}=render(<HomeDiscovery rows={rows} loading play={vi.fn()} goMix={vi.fn()}/>);

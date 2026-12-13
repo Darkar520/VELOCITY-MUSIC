@@ -3,8 +3,10 @@
 // a response that is already flowing to a client.
 export function createAudioPriority(observe) {
   let playing = 0;
-  const running = { resolve: 0, block: 0 };
-  const limits = { resolve: 1, block: 3 };
+  // Two full files may resolve together. A speculative prefetch cannot
+  // consume their slots, and playback always starts ahead of waiting jobs.
+  const running = { resolve: 0, download: 0, block: 0 };
+  const limits = { resolve: 1, download: 2, block: 3 };
   const queue = [];
   function drain() {
     while (!playing) {

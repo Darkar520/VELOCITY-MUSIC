@@ -219,11 +219,13 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
               attempts++;
               await waitForPlayback();
               if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
-              const url = await prepareSlot(() => api.ensureStreamUrl({
-                artist: track.artist, title: track.title, id,
-                quality: qualityFor(id),
-              }, { purpose:'download', forceRefresh: attempt > 0 }));
-              await waitForPlayback();
+              const params = {artist:track.artist, title:track.title, id, quality:qualityFor(id)};
+              if (track.source === 'soundcloud' && track.stream) params.stream = track.stream;
+              // Signing is cheap. The proxy resolves once, with playback
+              // priority. Only a failed transfer needs a forced refresh.
+              const url = await prepareSlot(() => attempt === 0
+                ? api.signDownloadUrl(params)
+                : api.ensureStreamUrl(params, {purpose:'download', forceRefresh:true}));
               if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
               blob = await fetchAudio(url, job);
               break;

@@ -392,7 +392,7 @@ export function createApp(deps = {}) {
     const deadline = Date.now() + (opts.timeoutMs ?? resolveTimeoutMs);
     const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
     const combined = opts.signal ? AbortSignal.any([signal, opts.signal]) : signal;
-    return priority('resolve', !!opts.background, combined, () => resolveAudio(params, {
+    return priority(opts.download ? 'download' : 'resolve', !!opts.background, combined, () => resolveAudio(params, {
       cache,
       mode: getActiveMode(),
       extractorImpl: opts.preferComplete && extractorImpl
@@ -884,7 +884,7 @@ export function createApp(deps = {}) {
       res.once('close', onResponseClose);
       try {
         const result = await doResolve(params, {
-          background, preferComplete: recovery,
+          background, download:req.query.purpose === 'download', preferComplete: recovery || req.query.purpose === 'download',
           timeoutMs,
           forceRefresh: recovery || req.query.refresh === '1',
           signal: abortController.signal,
