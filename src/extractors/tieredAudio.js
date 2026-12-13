@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { audioFormatSelector } from '../services/audioFormat.js';
 import { createCancellableInflight, withAbortableTimeout } from '../lib/concurrency.js';
 import { createNativeAudio, playableUrl } from './nativeAudio.js';
+import { extractionTimeout, withinDeadline } from './deadline.js';
 
 // Start one worker eagerly. Grow on demand for two concurrent downloads,
 // a queued-track prefetch and an interactive continuation.
@@ -71,13 +72,14 @@ export function createTieredAudio(fallback, { native = createNativeAudio(), pyth
       // This is the complete-source path. An exact continuation already
       // has a bounded budget from the range validator. Killing a working
       // process at 12.5 s can leave too little time to start a new one.
-      const url = await withAbortableTimeout(s => python.resolve(request, s), timeoutMs, null, shared);
+      const url = await withinDeadline(s => python.resolve(request, s), timeoutMs, shared);
       observe?.({tier:'continuation',ms:performance.now()-started,success:!!url});
       if (shared.aborted) return null;
       if (playableUrl(url)) return url;
       const remaining = end - Date.now();
+      if (remaining <= 0) throw extractionTimeout();
       if (remaining < 500) return null;
-      return exactFallback(args, {signal:shared, timeoutMs:remaining});
+      return withinDeadline(s => exactFallback(args, {signal:s, timeoutMs:remaining, formatId}), remaining, shared);
     }, signal);
   };
   async function extract(args, { signal, timeoutMs = 18000 } = {}) {
@@ -89,17 +91,19 @@ export function createTieredAudio(fallback, { native = createNativeAudio(), pyth
         if (remaining < 3000) break;
         const start = performance.now();
         const budget = tier === 0 ? remaining * 0.4 : remaining;
-        const url = await withAbortableTimeout(s => engine.resolve(args,s),
-          Math.min(limit, Math.floor(budget)), null, signal);
+        const ms = Math.min(limit, Math.floor(budget));
+        const run = s => engine.resolve(args,s);
+        const url = ms === remaining ? await withinDeadline(run, ms, signal)
+          : await withAbortableTimeout(run, ms, null, signal);
         observe?.({tier, ms:performance.now()-start, success:!!url});
         if (url && playableUrl(url)) return url;
       }
     }
-    if (signal?.aborted || end <= Date.now()) return null;
+    if (signal?.aborted) return null;
     const start = performance.now();
     let url;
     try {
-      url = await fallback(args,{signal,timeoutMs:end-Date.now()});
+      url = await withinDeadline(s => fallback(args,{signal:s,timeoutMs:Math.max(1,end-Date.now())}), end-Date.now(), signal);
       return url;
     } finally { observe?.({tier:2,ms:performance.now()-start,success:!!url}); }
   }

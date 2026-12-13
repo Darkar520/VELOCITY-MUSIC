@@ -398,20 +398,32 @@ export function createApp(deps = {}) {
   const priority = createAudioPriority(playbackMetrics ? sample => console.log('[staging-queue]', JSON.stringify(sample)) : null);
   const doResolve = (params, opts = {}) => {
     const deadline = Date.now() + (opts.timeoutMs ?? resolveTimeoutMs);
-    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    // The resolver owns the deadline. A later watchdog only releases stuck work.
+    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now() + 1500));
     const combined = opts.signal ? AbortSignal.any([signal, opts.signal]) : signal;
-    return priority(opts.download ? 'download' : 'resolve', !!opts.background, combined, () => resolveAudio(params, {
-      cache,
-      mode: getActiveMode(),
-      extractorImpl: opts.preferComplete && extractorImpl
-        ? (args, options) => extractorImpl(args, {...options, preferComplete:true, refreshMetadata:!!opts.forceRefresh})
-        : extractorImpl,
-      deezerExtractorImpl: activeDeezerExtractor,
-      catalogImpl,
-      timeoutMs: Math.max(1, deadline - Date.now()),
-      forceRefresh: !!opts.forceRefresh,
-      signal: combined,
-    }));
+    const expired = () => new ResolveError(503, 'Se agotó el tiempo de resolución.', {
+      code:'YT_EXTRACTOR_TIMEOUT', retryable:true,
+    });
+    const run = () => {
+      if (Date.now() >= deadline) throw expired();
+      return resolveAudio(params, {
+        cache,
+        mode: getActiveMode(),
+        extractorImpl: opts.preferComplete && extractorImpl
+          ? (args, options) => extractorImpl(args, {...options, preferComplete:true, refreshMetadata:!!opts.forceRefresh})
+          : extractorImpl,
+        deezerExtractorImpl: activeDeezerExtractor,
+        catalogImpl,
+        timeoutMs: Math.max(1, deadline - Date.now()),
+        forceRefresh: !!opts.forceRefresh,
+        signal: combined,
+      });
+    };
+    return priority(opts.download ? 'download' : 'resolve', !!opts.background, combined, run)
+      .catch(err => {
+        if (combined.reason?.name === 'TimeoutError') throw expired();
+        throw err;
+      });
   };
 
   // Caché de búsqueda en memoria (resultados, no audio). TTL 5 minutos, máx 200 entradas.

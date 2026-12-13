@@ -61,7 +61,9 @@ test('search cancellation and short timeouts cannot initiate late extraction', a
       },
       complete:unexpected,
     });
-    assert.equal(await extract(track,{timeoutMs:30,signal:controller.signal}),null);
+    const result = extract(track,{timeoutMs:30,signal:controller.signal});
+    if (mode === 'cancel') assert.equal(await result,null);
+    else await assert.rejects(result,{code:'YT_EXTRACTOR_TIMEOUT'});
     assert.equal(signal.aborted,true);
   }
 });

@@ -5,6 +5,13 @@ import { createTieredAudio } from '../src/extractors/tieredAudio.js';
 
 const args = { videoId:'aqz-KE-bpKQ', quality:'high' };
 const url = 'https://rr1.googlevideo.com/videoplayback?expire=9999999999';
+test('a stalled complete or final tier times out even without an outer resolver', async () => {
+  const hang = () => new Promise(()=>{});
+  const chain = createTieredAudio(hang,{python:{resolve:hang}});
+  for (const work of [chain.complete,chain.extract]) {
+    await assert.rejects(work(args,{timeoutMs:40}),{code:'YT_EXTRACTOR_TIMEOUT',retryable:true});
+  }
+});
 test('exact continuations can use the supplied budget without killing a healthy worker at 12.5 s', async t => {
   const timer = globalThis.setTimeout;
   const delays = [];
