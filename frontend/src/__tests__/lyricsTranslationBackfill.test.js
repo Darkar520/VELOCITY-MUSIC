@@ -7,8 +7,44 @@ vi.mock('../offline.js', () => ({
   saveLyrics: vi.fn(async (id, value) => { state.records.set(id, { ...state.records.get(id), ...value }); return true; }),
 }));
 import { api } from '../api.js';
+import { usePlayerStore } from '../store/playerStore.js';
 import { scheduleLibraryOfflineSync, ensureLyricsOffline } from '../offlineLibrary.js';
 beforeEach(() => { localStorage.clear(); state.records.clear(); vi.resetAllMocks(); });
+
+it('defers automatic lyrics until both audio batches finish, then resumes once', async () => {
+  const player = usePlayerStore.getState();
+  player.setDownloading(new Set(['a','b']));
+  api.lyrics.mockResolvedValue({ synced:'[00:01.00]First line\n[00:02.00]Second line' });
+  api.translateLyrics.mockResolvedValue({status:'ready',engineVersion:'argos-context-v8',sourceLanguage:'en',targetLanguage:'es',lines:['Uno','Dos']});
+  const work = scheduleLibraryOfflineSync(['a'], {scope:'album'});
+  try {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    player.removeDownloading('a');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(api.lyrics).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem('velocity.lyricsBackfill.v4.album')).pending).toEqual(['a']);
+  } finally { player.removeDownloading('b'); }
+  await work;
+  expect(api.lyrics).toHaveBeenCalledOnce();
+  expect(api.translateLyrics).toHaveBeenCalledOnce();
+});
+
+it('a download started during the lyric request defers the translation', async () => {
+  const player = usePlayerStore.getState();
+  api.lyrics.mockImplementationOnce(async () => {
+    player.addDownloading('new');
+    return { synced:'[00:01.00]First line\n[00:02.00]Second line' };
+  });
+  api.translateLyrics.mockResolvedValue(null);
+  const pending = ensureLyricsOffline({id:'mid-request'});
+  try {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(api.lyrics).toHaveBeenCalledOnce();
+    expect(api.translateLyrics).not.toHaveBeenCalled();
+  } finally { player.removeDownloading('new'); }
+  await pending;
+  expect(api.translateLyrics).toHaveBeenCalledOnce();
+});
 
 it('a failed lyric request is not marked complete merely because its result is an object', async () => {
   api.lyrics.mockResolvedValue(null);

@@ -1,4 +1,5 @@
 import { isManualOffline } from './store/connectionStore.js';
+import { usePlayerStore } from './store/playerStore.js';
 import { encodeLocal } from './storage.js';
 /**
  * Offline de biblioteca: solo letra al guardar (Me gusta / playlist / mezcla).
@@ -19,12 +20,26 @@ export function isTrackInLibrary(trackId, { favs = [], playlists = [], savedPlay
   return false;
 }
 
+// Saving an album also schedules its lyrics. Don't start another background
+// request while the user is waiting for audio. Keep the pending IDs on disk.
+function waitForDownloads() {
+  if (!usePlayerStore.getState().downloading.size) return;
+  return new Promise(resolve => {
+    const unsubscribe = usePlayerStore.subscribe(state => {
+      if (state.downloading.size) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 export async function ensureLyricsOffline(track) {
   if (!track?.id) return { status: 'failed', error: 'missing_track' };
   try {
     const existing = await offline.getLyrics(track.id);
     if (existing?.synced && matchingTranslation(existing)?.engineVersion === TRANSLATION_ENGINE_VERSION) return { status: 'synced', record: existing };
 
+    await waitForDownloads();
     if (isManualOffline()) return { status:'pending' };
     const base = {
       artist: track.artist,
@@ -35,7 +50,11 @@ export async function ensureLyricsOffline(track) {
     };
 
     let d = existing?.synced ? existing : await api.lyrics({ ...base, sync: true }).catch(() => null);
-    if (!d?.synced) d = await api.lyrics(base).catch(() => null);
+    if (!d?.synced) {
+      await waitForDownloads();
+      if (isManualOffline()) return { status:'pending' };
+      d = await api.lyrics(base).catch(() => null);
+    }
     if (!d || (!d.synced && !d.plain)) {
       if (existing?.plain) d = existing;
       else return { status: 'failed', error: 'lyrics_not_found' };
@@ -46,6 +65,8 @@ export async function ensureLyricsOffline(track) {
       plain: d.plain || existing?.plain || null,
       source: d.source || existing?.source || null,
     };
+    await waitForDownloads();
+    if (isManualOffline()) return { status:'pending' };
     const translationResult = await translateRecord({ ...lyrics, translation: existing?.translation }, api).catch(() => existing?.translation || null);
     const translation = translationResult?.upgradePending ? existing?.translation : translationResult;
     const saved = await offline.saveLyrics(track.id, { ...lyrics, translation });
@@ -123,6 +144,7 @@ export function scheduleLibraryOfflineSync(trackIds, { scope } = {}) {
       const id = queue.shift();
       const tk = trackById(id);
       const ok = !!tk && await ensureLyricsOffline(tk);
+      if (ok?.status === 'pending') break;
       state.pending.delete(id);
       if (ok && ['synced', 'plain'].includes(ok.status) && !ok.translationPending) {
         state.completed.add(id);

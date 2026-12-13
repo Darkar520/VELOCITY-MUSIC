@@ -1,4 +1,5 @@
 import { useConnectionStore } from './store/connectionStore.js';
+import { progressLabel, subscribeProgress } from './downloadProgress.js';
 // ═══════════════════════════════════════════════════════════════
 // Componentes presentacionales reutilizables.
 // ═══════════════════════════════════════════════════════════════
@@ -63,12 +64,18 @@ export function DownloadAllButton({ ids, downloaded, downloading, onClick, T, la
   const total = ids.length;
   const done = ids.filter(id => downloaded.has(id)).length;
   const active = ids.some(id => downloading.has(id));
+  const detail = React.useSyncExternalStore(subscribeProgress,
+    () => active ? progressLabel(ids, downloaded) : '', () => '');
   const allDone = total > 0 && done === total;
   const pct = total ? (done / total) * 100 : 0;
   return (
     <button onClick={onClick} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:8, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:99, padding:'9px 16px', cursor:'pointer', color: allDone ? T.accent : 'var(--txt-1)', fontSize:12, fontWeight:700 }}>
       <ProgressRing pct={pct} active={active} done={allDone} T={T} size={20} />
-      {allDone ? 'Descargado' : active ? `Descargando ${done}/${total}` : label}
+      {allDone ? 'Descargado' : active ? (
+        <span>Descargando {done}/{total}
+          {detail && <span style={{display:'block',fontSize:11,marginTop:2}}>{detail}</span>}
+        </span>
+      ) : label}
     </button>
   );
 }

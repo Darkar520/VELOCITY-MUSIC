@@ -7,13 +7,14 @@ import * as offline from '../offline.js';
 import { cacheTrack, saveMeta, trackById, bestCoverFor, hasCover } from '../catalog.js';
 import { slimTrack } from '../helpers.js';
 import { usePlayerStore } from '../store/playerStore.js';
+import { reportTransfer, forgetTransfer } from '../downloadProgress.js';
 import { scheduleLibraryOfflineSync } from '../offlineLibrary.js';
 import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground } from '../downloads.js';
 
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
 const quotaError = (error) => /quota/i.test(error?.name || '');
 
-async function fetchAudio(url, job, onHeaders) {
+async function fetchAudio(url, job, onHeaders, onBytes) {
   const controller = new AbortController();
   job.controller = controller;
   let timeout;
@@ -32,12 +33,18 @@ async function fetchAudio(url, job, onHeaders) {
     if (reader) {
       // Reset the deadline on bytes, not elapsed time for the whole song.
       const parts = [];
+      let received = 0;
       try {
         arm(15000);
         while (true) {
           const {value, done} = await reader.read();
           if (done) break;
-          if (value?.byteLength) { parts.push(value); arm(15000); }
+          if (value?.byteLength) {
+            parts.push(value);
+            received += value.byteLength;
+            onBytes(received);
+            arm(15000);
+          }
         }
         blob = new Blob(parts, {type:response.headers.get('content-type') || ''});
       } finally { reader.releaseLock(); }
@@ -256,11 +263,12 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
               if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
               blob = await fetchAudio(url, job, () => {
                 if (!advanced) { advanced = true; prepareNext(); }
-              });
+              }, bytes => reportTransfer(id, bytes, attempt));
               break;
             } catch (error) {
               if (job.cancelled) return;
               if (attempt === 2 || error.retryable === false) throw error;
+              reportTransfer(id, 0, attempt + 1);
               await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
             }
           }
@@ -286,6 +294,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           }
         }
       }, batch).finally(() => {
+        forgetTransfer(id);
         activeDownloads.delete(id);
         state.removeDownloading(id);
         finished++;

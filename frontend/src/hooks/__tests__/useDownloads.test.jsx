@@ -41,6 +41,7 @@ vi.mock('../../offline.js', () => offlineMock);
 vi.mock('../../offlineLibrary.js', () => ({ scheduleLibraryOfflineSync: vi.fn() }));
 
 import { useDownloads } from '../useDownloads.js';
+import { progressLabel } from '../../downloadProgress.js';
 import { usePlayerStore } from '../../store/playerStore.js';
 import { cacheTrack, trackById } from '../../catalog.js';
 import { makeTrack } from '../../__tests__/uiFixtures.js';
@@ -137,6 +138,28 @@ describe('useDownloads', () => {
     }
   });
 
+  it('muestra los bytes en curso sin declarar disponible una pista incompleta', async () => {
+    const id = 'in-flight';
+    const {result} = setup();
+    let stream;
+    const body = new ReadableStream({ start(controller) { stream = controller; } });
+    fetch.mockResolvedValueOnce(new Response(body, { headers:{'content-type':'audio/mp4','content-length':'4000'} }));
+    const work = result.current.download(makeTrack({id}));
+    stream.enqueue(new Uint8Array(2000));
+    try {
+      await vi.waitFor(() => expect(progressLabel([id], new Set())).toBe('2 kB en curso'));
+      expect(progressLabel(['other'], new Set())).toBe('');
+      expect(progressLabel([id], new Set([id]))).toBe('');
+      expect(offlineMock.saveTrack).not.toHaveBeenCalled();
+    } finally {
+      stream.enqueue(new Uint8Array(2000));
+      stream.close();
+      await act(async () => { await work; });
+    }
+    expect(progressLabel([id], new Set())).toBe('');
+    expect(offlineMock.saveTrack).toHaveBeenCalledOnce();
+  });
+
   it('reintenta un cuerpo truncado y guarda únicamente el archivo completo', async () => {
     vi.useFakeTimers();
     try {
@@ -145,11 +168,14 @@ describe('useDownloads', () => {
       fetch.mockResolvedValueOnce(response('ab')).mockResolvedValueOnce(response('abcde'));
       await act(async () => {
         const pending = result.current.download(makeTrack({id:'retry-incomplete'}));
-        await vi.advanceTimersByTimeAsync(700);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(progressLabel(['retry-incomplete'], new Set())).toBe('Reintentando');
+        await vi.advanceTimersByTimeAsync(500);
         await pending;
       });
       expect(offlineMock.saveTrack).toHaveBeenCalledOnce();
       expect(offlineMock.saveTrack.mock.calls[0][1].size).toBe(5);
+      expect(progressLabel(['retry-incomplete'], new Set())).toBe('');
       expect(apiMock.ensureStreamUrl.mock.calls.at(-1)[1].forceRefresh).toBe(true);
     } finally { vi.useRealTimers(); }
   });
