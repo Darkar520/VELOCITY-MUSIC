@@ -1,3 +1,5 @@
+import { flushEdits, pendingEdits, mergeEdits, mergeHistory, revision } from '../libraryOutbox.js';
+import { saveLocal } from '../storage.js';
 /**
  * useLibrarySync — sincronización de biblioteca entre store y backend.
  *
@@ -154,14 +156,14 @@ function writeLibCache(favIds, pls, albums, savedPls, recentIds, email, { confir
     const nothingToStore = !outFavs.length && !outPls.length && !outAlbums.length
       && !outSavedPls.length && !outRecent.length && !tracks.length;
     if (!prev && nothingToStore) return;
-    localStorage.setItem(key, JSON.stringify({
+    saveLocal(key, {
       favs: outFavs,
       playlists: outPls,
       savedAlbums: outAlbums,
       savedPlaylists: outSavedPls,
       recent: outRecent,
       tracks,
-    }));
+    });
   } catch { /* quota excedido */ }
 }
 
@@ -218,18 +220,19 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
     if (didInitRef.current === cacheKey) return;
     didInitRef.current = cacheKey;
     store.reset();
-    const c = readLibCache(email);
-    if (!c) return;
+    const c = readLibCache(email) || {};
     const scope = cacheIdentity(email, getToken());
     const legacyScopes = legacyCacheIdentities(email, getToken());
     const pending = loadPendingFavs(globalThis.localStorage, scope, legacyScopes);
     const localIntents = loadFavoriteIntents(scope);
+    const edits = pendingEdits(scope);
+    edits.flatMap(e => e.tracks || []).forEach(cacheTrack);
     if (Array.isArray(c.tracks))        c.tracks.forEach(cacheTrack);
     if (Array.isArray(c.favs))          store.setFavs(mergeFavoriteIds(mergeFavoriteIds(c.favs, pending), localIntents));
-    if (Array.isArray(c.playlists))     store.setPlaylists(c.playlists);
-    if (Array.isArray(c.savedAlbums))   store.setSavedAlbums(c.savedAlbums);
-    if (Array.isArray(c.savedPlaylists)) store.setSavedPlaylists(c.savedPlaylists);
-    if (Array.isArray(c.recent))        store.setRecent(c.recent);
+    store.setPlaylists(mergeEdits('playlists', c.playlists || [], edits));
+    store.setSavedAlbums(mergeEdits('savedAlbums', c.savedAlbums || [], edits));
+    store.setSavedPlaylists(mergeEdits('savedPlaylists', c.savedPlaylists || [], edits));
+    store.setRecent(mergeHistory([], c.recent || [], edits));
   }, [authed, cacheKey, email]);
 
   // ─── 2. Fetch inicial cuando authed ───────────────────────────────
@@ -280,6 +283,11 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
           }
           return;
         }
+        if (pendingEdits(requestScope).length) await flushEdits(requestScope);
+        if (!isCurrent()) return;
+        const before = revision(requestScope);
+        const fresh = () => isCurrent() && before === revision(requestScope);
+        const edits = pendingEdits(requestScope);
         const [fav, pls, hist, albums, savedPls] = await Promise.all([
           api.favorites().catch(() => null),
           api.playlists().catch(() => null),
@@ -301,8 +309,8 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
           store.setFavs(mergeFavoriteIds(mergeFavoriteIds(store.favs, pending), recentIntents));
         }
         pruneAcknowledgedFavoriteIntents(requestScope, requestIntentVersion);
-        if (hist !== null)     store.setRecent(hist.map(h => h.trackId));
-        if (savedPls !== null) store.setSavedPlaylists(savedPls);
+        if (hist !== null && fresh()) store.setRecent(mergeHistory(hist, store.recent, edits));
+        if (savedPls !== null && fresh()) store.setSavedPlaylists(mergeEdits('savedPlaylists', savedPls, edits));
         if (pls !== null) {
           // `null` = fallo de red en ESA playlist; `[]` = playlist realmente
           // vacía. Antes ambos casos colapsaban a `[]`, así que un timeout
@@ -313,12 +321,12 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
           // los trackIds locales: resolver los trackIds frescos requiere una
           // petición por playlist y no debe retrasar el render (mismo patrón
           // que álbumes guardados más abajo).
-          if (isCurrent()) {
-            store.setPlaylists(pls.map((p) => ({
+          if (fresh()) {
+            store.setPlaylists(mergeEdits('playlists', pls.map((p) => ({
               id: p.id,
               name: p.name,
               trackIds: (cachedPls.find((c) => c.id === p.id)?.trackIds) || [],
-            })));
+            })), edits));
           }
           const withTracks = await Promise.all(pls.map(async p => {
             const ids = await api.playlistTracks(p.id).catch(() => null);
@@ -328,7 +336,7 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
             }
             return { id: p.id, name: p.name, trackIds: ids };
           }));
-          if (isCurrent()) store.setPlaylists(withTracks);
+          if (fresh()) store.setPlaylists(mergeEdits('playlists', withTracks, edits));
         }
 
         // Los álbumes antiguos solo guardan metadata en backend. Expandirlos a
@@ -345,9 +353,9 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
           // de la caché local): la expansión a trackIds dispara una petición
           // por álbum (2 workers en paralelo) y no debe retrasar —ni impedir—
           // que la sección sea visible.
-          if (isCurrent()) store.setSavedAlbums(mergedAlbums);
+          if (fresh()) store.setSavedAlbums(mergeEdits('savedAlbums', mergedAlbums, edits));
           hydratedAlbums = await hydrateSavedAlbums(mergedAlbums);
-          if (isCurrent()) store.setSavedAlbums(hydratedAlbums);
+          if (fresh()) store.setSavedAlbums(mergeEdits('savedAlbums', hydratedAlbums, edits));
         }
         if (!isCurrent()) return;
 
@@ -367,7 +375,7 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
         if (fav !== null || pls !== null || albums !== null || savedPls !== null || downloadedIds.length) {
           const libraryState = useLibraryStore.getState();
           const finalFavs = libraryState.favs || [];
-          const recentIds = hist !== null ? hist.map(h => h.trackId) : (libraryState.recent || []);
+          const recentIds = libraryState.recent || [];
           const currentPls = libraryState.playlists;
           const currentAlbums = libraryState.savedAlbums;
           const finalSavedPlaylists = libraryState.savedPlaylists;
@@ -387,7 +395,8 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
             // Cada colección solo puede vaciarse en caché si SU respuesta fue
             // íntegra (no null). Un fallo de red en cualquiera conserva los
             // últimos datos conocidos de esa colección (ver writeLibCache).
-            writeLibCache(finalFavs, finalPlaylists, finalAlbums, finalSavedPlaylists, recentIds, email, {
+            const current = useLibraryStore.getState();
+            writeLibCache(current.favs, finalPlaylists, finalAlbums, current.savedPlaylists, current.recent, email, {
               confirmed: {
                 favs: fav !== null,
                 playlists: pls !== null,

@@ -581,10 +581,10 @@ export const api = {
     const d = await jsonOrThrow(await fetch('/api/history', { headers: authHeaders() }));
     return d.history || [];
   },
-  async recordHistory(trackId) {
+  async recordHistory(trackId, playedAt) {
     return jsonOrThrow(await fetch('/api/history', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ trackId }),
+      body: JSON.stringify({ trackId, playedAt }),
     }));
   },
 
@@ -679,13 +679,14 @@ export const api = {
   },
 
   // ── Now Playing: telemetría compatible con otros dispositivos ──
-  async updateNowPlaying(state) {
+  async updateNowPlaying(state, { throwOnError = false } = {}) {
     try {
-      await fetch('/api/now-playing', {
+      const response = await fetch('/api/now-playing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(state),
       });
-    } catch {}
+      if (throwOnError && !response.ok) return jsonOrThrow(response);
+    } catch (error) { if (throwOnError) throw error; }
   },
 };

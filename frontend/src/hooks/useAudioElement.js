@@ -1,3 +1,5 @@
+import { persistClock } from '../playerSnapshot.js';
+import { usePlayerStore } from '../store/playerStore.js';
 /**
  * useAudioElement — handlers del elemento <audio> físico.
  *
@@ -55,6 +57,7 @@ export function useAudioElement({
     // Solo congelar reloj si la interrupción por vídeo está CONFIRMADA y sigue pausado.
     if ((systemPausedRef.current || mediaInterrupted) && a.paused) return;
     const ct = a.currentTime || 0; setTime(ct);
+    persistClock(usePlayerStore, a);
     if (ct > 0 && loadingAudio) setLoadingAudio(false);
 
     // ── RE-FIRMA PROACTIVA: si la URL firmada expira en < 3 min, obtener

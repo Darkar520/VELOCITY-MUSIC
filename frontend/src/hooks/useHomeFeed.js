@@ -38,7 +38,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
     return()=>clearTimeout(timer);
   },[baseProfile,mixCycle]);
   const signature=useMemo(()=>JSON.stringify({
-    account,preferences:preferenceKey(onboardPrefs),favs:hasExplicitTaste?null:lib.favs,recent:hasExplicitTaste?null:lib.recent,
+    account,preferences:preferenceKey(onboardPrefs),favs:hasExplicitTaste&&!offline?null:lib.favs,recent:hasExplicitTaste&&!offline?null:lib.recent,
     playlists:lib.playlists.map(p=>[p.id,p.trackIds]),saved:lib.savedPlaylists.map(p=>[p.playlistId,p.trackIds]),
     downloads:offline?[...downloads]:[],nonce:lib.feedNonce,offline,mixCycle,
   }),[account,onboardPrefs,hasExplicitTaste,lib.favs,lib.recent,lib.playlists,lib.savedPlaylists,downloads,recentSearches,lib.feedNonce,offline,mixCycle]);
@@ -63,7 +63,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       if(!visible.length)return;
       store.setHomeRows(visible);
       if(visible.some(row=>row.mixes.some(m=>!m.pending)))store.setHomeLoading(false);
-      if(!firstSaved){saveFeedCache(visible,profile);firstSaved=true;}
+      if(!localOnly&&!firstSaved){saveFeedCache(visible,profile);firstSaved=true;}
     };
     const add=(section,mix)=>{
       if(!alive()||!mix?.tracks?.length)return;
@@ -169,7 +169,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
         }
       }finally{
         clearTimeout(safety);
-        if(alive()){store.setHomeLoading(false);if(rows.length)saveFeedCache(rows,profile);}
+        if(alive()){store.setHomeLoading(false);if(!localOnly&&rows.length)saveFeedCache(rows,profile);}
       }
     })();
     return ()=>{cancelled=true;clearTimeout(safety);controllers.forEach(c=>c.abort());};

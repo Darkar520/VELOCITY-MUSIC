@@ -1,3 +1,4 @@
+import { enqueueEdit } from '../libraryOutbox.js';
 /**
  * useLibraryActions — acciones asíncronas de biblioteca (fav, playlist, search).
  *
@@ -175,39 +176,35 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
 
   const createPlaylist = useCallback(async (name) => {
     const store = useLibraryStore.getState();
-    try {
-      const id = await api.createPlaylist(name);
-      store.createPlaylistLocal(id, name);
-      return id;
-    } catch {
-      showToast?.('No se pudo crear la playlist');
-      return null;
-    }
-  }, [showToast]);
+    const id = 'local-' + crypto.randomUUID();
+    store.createPlaylistLocal(id, name);
+    enqueueEdit(pendingScope, 'createPlaylist', [name, id]).catch(() => showToast?.('Playlist pendiente de sincronización'));
+    return id;
+  }, [pendingScope, showToast]);
 
   const addToPlaylist = useCallback(async (pid, tid) => {
     const store = useLibraryStore.getState();
     store.addToPlaylist(pid, tid);
     const tk = trackById(tid);
-    if (tk) api.saveTracks([slimTrack(tk)]).catch(() => {});
+
     offlinePack([tid]);
-    try { await api.addToPlaylist(pid, tid); }
-    catch { showToast?.('No se pudo añadir'); }
-  }, [showToast, offlinePack]);
+    try { await enqueueEdit(pendingScope, 'addToPlaylist', [pid, tid], tk ? [slimTrack(tk)] : []); }
+    catch { showToast?.('Cambio local pendiente de sincronización'); }
+  }, [pendingScope, showToast, offlinePack]);
 
   const removeFromPlaylist = useCallback(async (pid, tid) => {
     const store = useLibraryStore.getState();
     store.removeFromPlaylist(pid, tid);
-    try { await api.removeFromPlaylist(pid, tid); }
-    catch { showToast?.('No se pudo quitar'); }
-  }, [showToast]);
+    try { await enqueueEdit(pendingScope, 'removeFromPlaylist', [pid, tid]); }
+    catch { showToast?.('Cambio local pendiente de sincronización'); }
+  }, [pendingScope, showToast]);
 
   const deletePlaylist = useCallback(async (pid) => {
     const store = useLibraryStore.getState();
     store.deletePlaylist(pid);
-    try { await api.deletePlaylist(pid); }
-    catch { showToast?.('No se pudo eliminar'); }
-  }, [showToast]);
+    try { await enqueueEdit(pendingScope, 'deletePlaylist', [pid]); }
+    catch { showToast?.('Cambio local pendiente de sincronización'); }
+  }, [pendingScope, showToast]);
 
   // ─── Álbumes guardados ──────────────────────────────────────────
   const isAlbumSaved = useCallback((albumId) => {
@@ -228,22 +225,21 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
     };
     store.saveAlbum(entry);
     if (trackIds?.length) offlinePack(trackIds);
-    try { await api.saveAlbum(album); showToast?.('Álbum guardado en tu biblioteca'); }
+    try { await enqueueEdit(pendingScope, 'saveAlbum', [album]); showToast?.('Álbum guardado en tu biblioteca'); }
     catch {
       // No revertir el guardado local: un timeout/429/5xx hacía desaparecer
       // el álbum recién guardado ("a veces los álbumes no aparecen").
       // Mismo criterio que savePlaylist: se conserva local y se reintenta.
-      setTimeout(() => api.saveAlbum(album).catch(() => {}), 2000);
       showToast?.('Guardado localmente · se sincronizará después');
     }
-  }, [showToast, offlinePack]);
+  }, [pendingScope, showToast, offlinePack]);
 
   const unsaveAlbum = useCallback(async (albumId) => {
     const store = useLibraryStore.getState();
     store.unsaveAlbum(albumId);
-    try { await api.unsaveAlbum(albumId); showToast?.('Álbum quitado'); }
+    try { await enqueueEdit(pendingScope, 'unsaveAlbum', [albumId]); showToast?.('Álbum quitado'); }
     catch {}
-  }, [showToast]);
+  }, [pendingScope, showToast]);
 
   // ─── Mixes/Playlists guardados ──────────────────────────────────
   const isPlaylistSaved = useCallback((pid) => {
@@ -262,22 +258,20 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
     const cover = (typeof rawCover === 'string' && (rawCover.startsWith('data:') || rawCover.startsWith('blob:'))) ? '' : rawCover;
     const entry = { playlistId: pid, name: mix.label || 'Mix', cover, trackIds: (mix.tracks || []).map(t => t.id).filter(Boolean) };
     store.savePlaylist(entry);
-    if (mix.tracks?.length) api.saveTracks(mix.tracks.map(slimTrack).filter(Boolean)).catch(() => {});
     // Mezcla guardada → offline de todas sus pistas (letra + audio)
     if (entry.trackIds?.length) offlinePack(entry.trackIds);
-    try { await api.savePlaylist(entry); showToast?.('Mix guardado en tu biblioteca'); }
+    try { await enqueueEdit(pendingScope, 'savePlaylist', [entry], (mix.tracks || []).map(slimTrack).filter(Boolean)); showToast?.('Mix guardado en tu biblioteca'); }
     catch {
-      setTimeout(() => api.savePlaylist(entry).catch(() => {}), 2000);
       showToast?.('Guardado localmente · se sincronizará después');
     }
-  }, [showToast, offlinePack]);
+  }, [pendingScope, showToast, offlinePack]);
 
   const unsavePlaylist = useCallback(async (playlistId) => {
     const store = useLibraryStore.getState();
     store.unsavePlaylist(playlistId);
-    try { await api.unsavePlaylist(playlistId); showToast?.('Mix quitado de biblioteca'); }
+    try { await enqueueEdit(pendingScope, 'unsavePlaylist', [playlistId]); showToast?.('Mix quitado de biblioteca'); }
     catch {}
-  }, [showToast]);
+  }, [pendingScope, showToast]);
 
   return {
     toggleFav,

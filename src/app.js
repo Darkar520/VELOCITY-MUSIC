@@ -1291,7 +1291,9 @@ export function createApp(deps = {}) {
       if (statsRepo) statsRepo.incr('plays').catch(() => {});
       if (userRepo && typeof userRepo.recordPlay === 'function') userRepo.recordPlay(req.userId).catch(() => {});
       const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
-      res.status(201).json(await historyService.record(req.userId, (req.body || {}).trackId, undefined, userAgent));
+      const { trackId, playedAt } = req.body || {};
+      const at = Number.isSafeInteger(playedAt) && playedAt > 0 && playedAt <= Date.now() ? playedAt : undefined;
+      res.status(201).json(await historyService.record(req.userId, trackId, at, userAgent));
     }, HistoryError));
   }
 

@@ -1,3 +1,4 @@
+import { encodeLocal } from '../storage.js';
 /**
  * useCatalogNavigation — navegación del catálogo (artista, álbum, mezcla,
  * wrapped), hidratación de metadatos, AI DJ y compartir.
@@ -131,7 +132,7 @@ export function useCatalogNavigation({
     } catch {} finally { clearTimeout(timer); }
     if (pool.length!==50) { showToast('No se pudo reunir una estación de 50 canciones relacionadas. Revisa tus gustos e inténtalo de nuevo.'); return; }
     pool = orderDjStation(pool, { recent, favorites: favs, previous, prefs: onboardPrefs });
-    try { if (stationKey) localStorage.setItem(stationKey, JSON.stringify(pool.map(track => track.id))); } catch { /* optional */ }
+    try { if (stationKey) localStorage.setItem(stationKey, encodeLocal(pool.map(track => track.id))); } catch { /* optional */ }
     pool.forEach(cacheTrack);
     play(pool[0], pool.map(t => t.id), { radio: true });
     showToast('AI DJ sonando tu estacion personalizada');

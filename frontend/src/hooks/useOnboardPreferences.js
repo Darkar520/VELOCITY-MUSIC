@@ -1,3 +1,4 @@
+import { encodeLocal } from '../storage.js';
 import {useEffect,useState} from 'react';
 import {cacheIdentity} from '../favoriteOutbox.js';
 import {getToken} from '../api.js';
@@ -13,7 +14,7 @@ export function useOnboardPreferences(email,authed) {
   const setValue=next=>{
     if(!scope)return;
     const result=typeof next==='function'?next(value):next;
-    try{localStorage.setItem('velocity.onboard.'+scope,JSON.stringify(result));}catch{ /* preferences remain in memory */ }
+    try{localStorage.setItem('velocity.onboard.'+scope,encodeLocal(result));}catch{ /* preferences remain in memory */ }
     setSaved({scope,value:result});
   };
   return [value,setValue];

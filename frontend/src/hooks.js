@@ -1,3 +1,4 @@
+import { encodeLocal } from './storage.js';
 // ═══════════════════════════════════════════════════════════════
 // Hooks reutilizables.
 // ═══════════════════════════════════════════════════════════════
@@ -63,7 +64,7 @@ export function usePersisted(key, def) {
   const [v, setV] = useState(() => {
     try { const s = localStorage.getItem(key); return s != null ? JSON.parse(s) : def; } catch { return def; }
   });
-  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} }, [key, v]);
+  useEffect(() => { try { localStorage.setItem(key, encodeLocal(v)); } catch {} }, [key, v]);
   return [v, setV];
 }
 

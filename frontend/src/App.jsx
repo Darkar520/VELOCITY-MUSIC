@@ -1,3 +1,5 @@
+import { watchPlayer } from './playerSnapshot.js';
+import { saveLocal, capStats, stripLocalImageUrl } from './storage.js';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api, isAuthed, setOnUnauthorized, getToken } from './api.js';
 import {cacheIdentity} from './favoriteOutbox.js';
@@ -66,12 +68,12 @@ class AppErrorBoundary extends React.Component {
     console.error('[Velocity] Stack:', e?.stack);
     console.error('[Velocity] Component stack:', info?.componentStack);
     try {
-      localStorage.setItem('velocity.lastError', JSON.stringify({
+      saveLocal('velocity.lastError', {
         msg: e?.message || String(e),
         stack: e?.stack,
         componentStack: info?.componentStack,
         ts: Date.now(),
-      }));
+      });
     } catch {}
   }
   render() {
@@ -140,7 +142,7 @@ export default function App() {
   }, [authed]);
 
   // Sincronizar el perfil (nombre + avatar) desde el backend al abrir sesión.
-  useEffect(() => { if (!authed) return; api.me().then(p => { if (p) { const guest = p.guest === true; setIsGuest(guest); localStorage.setItem('velocity.guest', String(guest)); setDisplayName(p.displayName || ''); localStorage.setItem('velocity.name', p.displayName || ''); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', p.avatar || ''); if (guest) { setEmail(''); localStorage.removeItem('velocity.email'); } else if (p.email) { setEmail(p.email); localStorage.setItem('velocity.email', p.email); } } }).catch(() => {}); }, [authed]);
+  useEffect(() => { if (!authed) return; api.me().then(p => { if (p) { const guest = p.guest === true; setIsGuest(guest); localStorage.setItem('velocity.guest', String(guest)); setDisplayName(p.displayName || ''); localStorage.setItem('velocity.name', p.displayName || ''); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', stripLocalImageUrl(p.avatar || '')); if (guest) { setEmail(''); localStorage.removeItem('velocity.email'); } else if (p.email) { setEmail(p.email); localStorage.setItem('velocity.email', p.email); } } }).catch(() => {}); }, [authed]);
   const saveProfileName = async (newName) => {
     const p = await api.updateProfile({ displayName: newName });
     setDisplayName(p.displayName || '');
@@ -148,8 +150,8 @@ export default function App() {
     return p;
   };
   const saveAvatar = async (id) => {
-    setAvatar(id); localStorage.setItem('velocity.avatar', id); // optimista
-    try { const p = await api.updateProfile({ avatar: id }); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', p.avatar || ''); } catch {}
+    setAvatar(id); localStorage.setItem('velocity.avatar', stripLocalImageUrl(id)); // optimista
+    try { const p = await api.updateProfile({ avatar: id }); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', stripLocalImageUrl(p.avatar || '')); } catch {}
   };
 
   // reproducción — fuente de verdad: playerStore (sin useState mirror)
@@ -179,7 +181,6 @@ export default function App() {
   // Sesión de mezcla: al terminar una mezcla, saltar a otra mezcla relacionada.
   const mixSessionRef = useRef({ label: null, used: new Set() });
   const homeRowsRef = useRef([]);         // acceso al feed sin cierre obsoleto
-  const persistRef = useRef({});
   const pendingRef = useRef(null);
   if (!pendingRef.current) { pendingRef.current = new Set(); try { JSON.parse(localStorage.getItem('velocity.pendingDl') || '[]').forEach(x => pendingRef.current.add(x)); } catch {} }
   // ¿Ya se leyó IndexedDB para saber qué está descargado? El auto-reanudado de
@@ -187,8 +188,8 @@ export default function App() {
   const downloadsHydratedRef = useRef(false);
   const playStatsRef = useRef(null);
   if (!playStatsRef.current) { try { playStatsRef.current = JSON.parse(localStorage.getItem('velocity.playStats') || '{}') || {}; } catch { playStatsRef.current = {}; } }
-  const recordPlayStat = (t) => { if (!t || !t.id) return; try { const s = playStatsRef.current; const e = s[t.id] || {}; s[t.id] = { count: (e.count || 0) + 1, last: Date.now(), title: t.title || e.title || '', artist: t.artist || e.artist || '', cover: t.cover || e.cover || '', durationSeconds: t.durationSeconds || t.duration || e.durationSeconds || 0 }; localStorage.setItem('velocity.playStats', JSON.stringify(s)); } catch {} };
-  const savePending = () => { try { localStorage.setItem('velocity.pendingDl', JSON.stringify([...pendingRef.current])); } catch {} };
+  const recordPlayStat = (t) => { if (!t || !t.id) return; try { const s = playStatsRef.current; const e = s[t.id] || {}; s[t.id] = { count: (e.count || 0) + 1, last: Date.now(), title: t.title || e.title || '', artist: t.artist || e.artist || '', cover: stripLocalImageUrl(t.cover) || e.cover || '', durationSeconds: t.durationSeconds || t.duration || e.durationSeconds || 0 }; playStatsRef.current = capStats(s); saveLocal('velocity.playStats', playStatsRef.current); } catch {} };
+  const savePending = () => { try { saveLocal('velocity.pendingDl', [...pendingRef.current]); } catch {} };
 
   // preferencias persistentes
   const [themeKey, setThemeKey] = usePersisted('velocity.theme', 'emerald');
@@ -225,6 +226,16 @@ export default function App() {
 
   // UI transitoria
   const [openPlaylist, setOpenPlaylist] = useState(null);
+  useEffect(() => {
+    const remap = ({detail}) => setOpenPlaylist(id => id === detail.localId ? detail.remoteId : id);
+    const warn = () => showToast('Almacenamiento lleno. Algunos cambios siguen solo en memoria.');
+    window.addEventListener('velocity:playlist-id', remap);
+    window.addEventListener('velocity:storage-error', warn);
+    return () => {
+      window.removeEventListener('velocity:playlist-id', remap);
+      window.removeEventListener('velocity:storage-error', warn);
+    };
+  }, []);
   // Origen de la pista que se está reproduciendo, para el botón "Ir a la playlist"
   // del menú de 3 puntitos. Formatos:
   //   { kind:'liked' }                                    → Me gusta
@@ -263,6 +274,7 @@ export default function App() {
   } = useAppUpdate({ playing });
 
   const audioRef = useRef(null);
+  useEffect(() => watchPlayer(usePlayerStore, audioRef), []);
   // Slots de audio ocultos que usa el modo de precarga elegido por el usuario.
   const preloadAudioRef = useRef(null);
   const preloadAudio2Ref = useRef(null);
@@ -321,6 +333,7 @@ export default function App() {
     fadeInAudio, effectCtxRef, nextCover, prevCover,
     addToQueue, reorderQueue, removeFromQueue, removeFromQueueToast, prefetchNext,
   } = usePlaybackController({
+    account: authed ? cacheIdentity(email || '', getToken()) : '',
     audioRef, selfPauseRef, playingRef, fadeRafRef, fadeSafetyRef, pendingFadeRef,
     objUrlRef, queueRef, trackRef, radioRef, radioSeedRef, mixSessionRef,
     nextTrackActionRef, prevTrackActionRef, sessionResumeRef,
@@ -453,16 +466,6 @@ export default function App() {
       } catch {}
       finally { downloadsHydratedRef.current = true; }
     })();
-    // Guardado del estado del reproductor (posición incluida). La posición se
-    // lee del store en el momento de guardar: suscribirla reactivamente aquí
-    // re-renderizaría App ~4 veces/seg con cada timeupdate.
-    const save = () => { try { const cur = persistRef.current; if (cur.track) localStorage.setItem('velocity.player', JSON.stringify({ ...cur, t: usePlayerStore.getState().time })); } catch {} };
-    const iv = setInterval(save, 3000);
-    const onHide = () => save();
-    window.addEventListener('pagehide', onHide);
-    window.addEventListener('beforeunload', onHide);
-    document.addEventListener('visibilitychange', onHide);
-    return () => { clearInterval(iv); window.removeEventListener('pagehide', onHide); window.removeEventListener('beforeunload', onHide); document.removeEventListener('visibilitychange', onHide); save(); };
   }, []);
 
   // ── Carga inicial tras autenticación ──
@@ -751,7 +754,7 @@ export default function App() {
 
   // El % de progreso lo calculan los componentes que lo pintan (PlayerBar,
   // MiniPlayerBar, ExpandedPlayer) suscritos al store por selector; App no.
-  persistRef.current = { track: track || null, queue };
+
 
   // Estado de UI actual para el manejador global del botón "retroceder".
   const uiStateRef = useRef({});

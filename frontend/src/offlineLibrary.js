@@ -1,3 +1,4 @@
+import { encodeLocal } from './storage.js';
 /**
  * Offline de biblioteca: solo letra al guardar (Me gusta / playlist / mezcla).
  *
@@ -87,7 +88,7 @@ function readState(scope) {
 
 function writeState(scope, state) {
   try {
-    localStorage.setItem(stateKey(scope), JSON.stringify({
+    localStorage.setItem(stateKey(scope), encodeLocal({
       completed: [...state.completed],
       pending: [...state.pending],
       failed: state.failed,

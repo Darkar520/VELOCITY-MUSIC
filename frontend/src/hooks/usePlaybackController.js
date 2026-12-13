@@ -1,3 +1,5 @@
+import { persistAudioEvent } from '../playerSnapshot.js';
+import { queueListening } from '../libraryOutbox.js';
 /**
  * usePlaybackController — orquestación de play / toggle / next / prev / seek.
  *
@@ -43,7 +45,7 @@ function runWhenIdle(fn) {
  */
 export function usePlaybackController(deps) {
   const {
-    audioRef,
+    account, audioRef,
     selfPauseRef,
     playingRef,
     fadeRafRef,
@@ -121,6 +123,7 @@ export function usePlaybackController(deps) {
   const dispatchAudio = useCallback((event) => {
     const { state } = usePlayerStore.getState().dispatchPolicy(event);
     syncMirrorsFromMachine(state);
+    persistAudioEvent(usePlayerStore, audioRef.current, event);
     return state;
   }, [syncMirrorsFromMachine]);
 
@@ -490,22 +493,13 @@ export function usePlaybackController(deps) {
     }
   }, [radioSeedRef, radioRequestRef, setQueue]);
 
-  const afterPlaySideEffects = useCallback((t, trackWithQuality, initialQueue, qParam, opts) => {
+  const afterPlaySideEffects = useCallback((t, initialQueue, qParam, opts) => {
     setRecent((r) => [t.id, ...r.filter((x) => x !== t.id)].slice(0, 30));
     recordPlayStat?.(t);
-    api.recordHistory(t.id).catch(() => {});
-    api.updateNowPlaying({
+    queueListening(account, t, slimTrack(t), {
       trackId: t.id, title: t.title, artist: t.artist, cover: t.cover, position: 0,
       duration: t.durationSeconds || 0, playing: true,
       deviceName: navigator.userAgent.includes('Mobile') ? 'Móvil' : 'Web', quality: qParam,
-    });
-    // Persistencia pesada (serializa catálogo + estado) fuera del camino
-    // crítico: no debe bloquear el arranque del audio ni el spinner.
-    runWhenIdle(() => {
-      api.saveTracks([slimTrack(t)]);
-      try {
-        localStorage.setItem('velocity.player', JSON.stringify({ track: trackWithQuality, queue: initialQueue, t: 0 }));
-      } catch { /* ignore */ }
     });
     prefetchNext(t.id, initialQueue, qParam);
     if (opts.radio) {
@@ -527,7 +521,7 @@ export function usePlaybackController(deps) {
     }
     if (opts.mixLabel) mixSessionRef.current = { label: opts.mixLabel, used: new Set([opts.mixLabel]) };
     else if (!opts.keepMix) mixSessionRef.current = { label: null, used: new Set() };
-  }, [setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull]);
+  }, [account, setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull]);
 
   const play = useCallback((t, list, opts = {}) => {
     if (!t) return;
@@ -617,13 +611,12 @@ export function usePlaybackController(deps) {
     // schedulePlay con el epoch del clearSrc.
     const metadataDuration = trackById(t.id)?.durationSeconds;
     usePlayerStore.getState().setDuration(Number.isFinite(metadataDuration) && metadataDuration > 0 ? metadataDuration : 0);
+    setTrack({ ...t, url: api.streamUrl(sp) });
     dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play' });
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
     setTime(0);
 
-    const trackWithQuality = { ...t, url: api.streamUrl(sp) };
-    setTrack(trackWithQuality);
-    afterPlaySideEffects(t, trackWithQuality, initialQueue, qParam, opts);
+    afterPlaySideEffects(t, initialQueue, qParam, opts);
 
     // A single path owns peek/sign/blob and STREAM_READY: TRACK_SET -> ensureStream.
   }, [
@@ -640,7 +633,7 @@ export function usePlaybackController(deps) {
       resolveAbortRef.current?.abort();
       resolveAbortRef.current = null;
       dispatchAudio({ type: 'USER_PAUSE' });
-      api.updateNowPlaying({
+      queueListening(account, track, null, {
         trackId: track.id, title: track.title, artist: track.artist, cover: track.cover,
         // Posición leída del store en el momento (no por prop reactiva: el
         // reloj a 4 Hz re-renderizaba App y re-creaba este callback 4 veces/seg).
@@ -661,7 +654,7 @@ export function usePlaybackController(deps) {
       position: pos, duration: track.durationSeconds || 0,
       playing: true, deviceName: navigator.userAgent.includes('Mobile') ? 'Móvil' : 'Web', quality: '',
     });
-  }, [track, getMachine, playingRef, playing, dispatchAudio, audioRef]);
+  }, [account, track, getMachine, playingRef, playing, dispatchAudio, audioRef]);
 
   const orderIds = queue.length ? queue : (track ? [track.id] : []);
 

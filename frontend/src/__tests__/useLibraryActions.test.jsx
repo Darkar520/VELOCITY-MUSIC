@@ -27,6 +27,7 @@ beforeEach(() => {
 });
 
 describe('useLibraryActions saved albums durability', () => {
+  beforeEach(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); });
   const album = { albumId: 'al-1', name: 'Álbum', artist: 'Artista', cover: '' };
 
   it('conserva el álbum guardado cuando la API falla (no revierte)', async () => {

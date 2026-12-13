@@ -1,3 +1,4 @@
+import { encodeLocal } from '../storage.js';
 import {api} from '../api.js';
 import {artistIdentity} from './tasteProfile.js';
 const KEY='velocity.artistPortraits.v1',TTL=7*86400000;
@@ -12,7 +13,7 @@ function drain(){
 }
 function remember(key,value){
   cache.set(key,{...value,at:Date.now()});
-  try{localStorage.setItem(KEY,JSON.stringify([...cache].slice(-160)));}catch{/* optional public metadata cache */}
+  try{localStorage.setItem(KEY,encodeLocal([...cache].slice(-160)));}catch{/* optional public metadata cache */}
 }
 export function getCachedPortrait(name){
   if(!cache.size){try{for(const [key,value] of JSON.parse(localStorage.getItem(KEY)||'[]'))cache.set(key,value);}catch{/* invalid optional cache */}}
