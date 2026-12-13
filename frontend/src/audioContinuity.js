@@ -194,7 +194,7 @@ export function isStreamUrlFresh(url, nowSec = Math.floor(Date.now() / 1000), mi
   if (url.startsWith('blob:') || url.startsWith('data:')) return true;
   try {
     const u = new URL(url, 'https://local.invalid');
-    const exp = Number(u.searchParams.get('exp'));
+    const exp = Number(u.searchParams.get('exp') ?? u.searchParams.get('expire'));
     if (!Number.isFinite(exp) || exp <= 0) return false;
     return exp - nowSec >= minRemainingSec;
   } catch {

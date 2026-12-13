@@ -8,7 +8,7 @@ import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
 export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget, onMenu, onToggleFav, downloadMany, goAlbum, goMix, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue, setShowImport, hydrateTracks, createPlaylist, removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist }) {
-  // Library store
+  useLibraryStore(s => s.catVer);
   const favs = useLibraryStore((s) => s.favs);
   const playlists = useLibraryStore((s) => s.playlists);
   const savedAlbums = useLibraryStore((s) => s.savedAlbums);
@@ -53,7 +53,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
     if (isSaved && !savedPl) { setOpenPlaylist(null); return null; }
     const pl = isLiked ? { name:'Me gusta', trackIds:favs } : isSaved ? { name: savedPl.name, trackIds: savedPl.trackIds || [] } : playlists.find(p => p.id === openPlaylist);
     if (!pl) { setOpenPlaylist(null); return null; }
-    const list = pl.trackIds.map(trackById).filter(Boolean);
+    const list = pl.trackIds.map(id => trackById(id) || { id, title: 'Metadatos pendientes', artist: id, cover: '' });
     // ── Búsqueda dentro de la playlist ──
     const showSearch = list.length >= 8;
     const norm = (s) => String(s || '').toLowerCase();

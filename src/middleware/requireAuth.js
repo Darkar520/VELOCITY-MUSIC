@@ -23,7 +23,7 @@ export function createRequireAuth(authService, userRepo, revocationService = nul
 
     const result = token ? authService.verifyToken(token) : null;
     if (!result) {
-      return res.status(401).json({ error: 'Se requiere autenticación.' });
+      return res.status(401).json({ code:'SESSION_INVALID', error: 'Se requiere autenticación.' });
     }
 
     // Verificar que la cuenta siga existiendo en el repositorio.
@@ -34,7 +34,7 @@ export function createRequireAuth(authService, userRepo, revocationService = nul
       try {
         const user = await userRepo.findById(result.userId);
         if (!user) {
-          return res.status(401).json({ error: 'Sesión expirada. Por favor inicia sesión de nuevo.' });
+          return res.status(401).json({ code:'SESSION_INVALID', error: 'Sesión expirada. Por favor inicia sesión de nuevo.' });
         }
       } catch {
         // Si la verificación de existencia falla (error inesperado del repo),
@@ -52,7 +52,7 @@ export function createRequireAuth(authService, userRepo, revocationService = nul
           iat: result.iat,
         });
         if (revoked) {
-          return res.status(401).json({ error: 'La sesión ha sido cerrada. Por favor inicia sesión de nuevo.' });
+          return res.status(401).json({ code:'SESSION_INVALID', error: 'La sesión ha sido cerrada. Por favor inicia sesión de nuevo.' });
         }
       } catch {
         // Fail-closed: si el servicio de revocación falla, no sabemos si el

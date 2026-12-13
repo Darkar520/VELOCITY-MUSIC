@@ -181,15 +181,25 @@ function Start-Tunnel {
     Log ('WARN: cloudflared missing')
     return
   }
-  if (Test-Tunnel) { return }
-  Log 'Starting Cloudflare tunnel...'
+  $tunnelMutex = New-Object System.Threading.Mutex($false, 'Global\VelocityMusicTunnelControl')
+  $tunnelMutexAcquired = $false
   try {
+    try { $tunnelMutexAcquired = $tunnelMutex.WaitOne(0) }
+    catch [System.Threading.AbandonedMutexException] { $tunnelMutexAcquired = $true }
+    if (-not $tunnelMutexAcquired) { return }
+    if (Test-Tunnel) { return }
+    Log 'Starting Cloudflare tunnel...'
     Start-Process -FilePath $CfExe `
       -ArgumentList @('tunnel', '--config', $CfConfig, 'run') `
       -WindowStyle Hidden | Out-Null
     Log 'Tunnel started'
   } catch {
     Log ('ERROR tunnel: ' + $_.Exception.Message)
+  } finally {
+    if ($tunnelMutexAcquired) {
+      try { $tunnelMutex.ReleaseMutex() } catch {}
+    }
+    $tunnelMutex.Dispose()
   }
 }
 

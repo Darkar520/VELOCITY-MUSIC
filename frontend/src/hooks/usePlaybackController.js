@@ -1,3 +1,6 @@
+import { isManualOffline, useConnectionStore } from '../store/connectionStore.js';
+import { persistAudioEvent } from '../playerSnapshot.js';
+import { queueListening } from '../libraryOutbox.js';
 /**
  * usePlaybackController — orquestación de play / toggle / next / prev / seek.
  *
@@ -10,7 +13,7 @@ import * as offline from '../offline.js';
 import { slimTrack } from '../helpers.js';
 import { mergeRadioTail } from '../radioNext.js';
 import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '../catalog.js';
-import { isDocumentVisible, shouldFadeIn } from '../audioContinuity.js';
+import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioContinuity.js';
 import { runAudioEffects, bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
@@ -43,7 +46,7 @@ function runWhenIdle(fn) {
  */
 export function usePlaybackController(deps) {
   const {
-    audioRef,
+    account, audioRef,
     selfPauseRef,
     playingRef,
     fadeRafRef,
@@ -86,7 +89,7 @@ export function usePlaybackController(deps) {
     // llegan al límite anti-cascada y detienen la reproducción (bug stuck-0:00).
     playErrorRef: playErrorRefDep,
     consecutiveFailsRef: consecutiveFailsRefDep,
-    playbackMode = 'auto',
+    playbackMode = 'auto', prebufferMode = 'current',
   } = deps;
 
   const effectCtxRef = useRef({});
@@ -118,9 +121,22 @@ export function usePlaybackController(deps) {
         : null;
   }, [playingRef, systemPausedRef, interruptPositionRef, interruptTrackIdRef, sessionResumeRef]);
 
+  const gestureRef = useRef(null);
   const dispatchAudio = useCallback((event) => {
+    const store = usePlayerStore.getState();
+    const machine = getMachine();
+    if (event.type === 'DOC_VISIBLE' && (!isDocumentVisible() || machine.pendingGestureResume)) return machine;
+    if (['TRACK_SET','USER_PAUSE','USER_PLAY','ENDED'].includes(event.type)) gestureRef.current?.abort();
+    if ((event.type === 'DOC_VISIBLE' || event.type === 'USER_PLAY') && machine.srcStatus === 'ready') {
+      const src = audioRef.current?.getAttribute?.('src');
+      if (src && /[?&](?:expire|exp)=/.test(src) && !isStreamUrlFresh(src)) {
+        store.dispatchPolicy({type:'STREAM_STALE', position:event.currentTime ?? store.time});
+      }
+    }
+    if (isManualOffline() && event.type === 'STREAM_READY' && !/^(blob:|data:)/.test(event.url)) return getMachine();
     const { state } = usePlayerStore.getState().dispatchPolicy(event);
     syncMirrorsFromMachine(state);
+    persistAudioEvent(usePlayerStore, audioRef.current, event);
     return state;
   }, [syncMirrorsFromMachine]);
 
@@ -158,8 +174,17 @@ export function usePlaybackController(deps) {
     },
     onPlayFail: (err) => {
       if (err?.name === 'NotAllowedError') {
-        dispatchAudio({ type: 'USER_PAUSE' });
-        showToast?.('Toca de nuevo para reproducir');
+        const m = getMachine();
+        dispatchAudio({ type:'GESTURE_REQUIRED', position:audioRef.current?.currentTime || m.livePosition });
+        gestureRef.current?.abort();
+        const gesture = new AbortController();
+        gestureRef.current = gesture;
+        document.addEventListener('pointerdown', () => {
+          if (isDocumentVisible() && getMachine().trackId === m.trackId && getMachine().pendingGestureResume) {
+            dispatchAudio({type:'USER_PLAY'});
+          }
+        }, {once:true, capture:true, signal:gesture.signal});
+        showToast?.('Toca para continuar');
         return;
       }
       dispatchAudio({ type: 'PLAY_FAILED', reason: err?.name || 'play' });
@@ -171,6 +196,7 @@ export function usePlaybackController(deps) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      gestureRef.current?.abort();
       bumpAudioEpoch(effectCtxRef.current);
       resolveAbortRef.current?.abort();
       const prefetchRequest = prefetchRequestRef.current;
@@ -182,6 +208,16 @@ export function usePlaybackController(deps) {
       usePlayerStore.getState().setPolicyEffectCtx(null);
     };
   }, []);
+
+  useEffect(() => useConnectionStore.subscribe((s, prev) => {
+    if (!s.manualOffline || prev.manualOffline) return;
+    prefetchRequestRef.current?.controller.abort();
+    resolveAbortRef.current?.abort();
+    const a = audioRef.current;
+    if (!/^(blob:|data:)/.test(a?.getAttribute?.('src') || '')) {
+      dispatchAudio({type:'MANUAL_OFFLINE', position:a?.currentTime || usePlayerStore.getState().time});
+    }
+  }), [audioRef, dispatchAudio]);
 
   const clearYieldedFocus = useCallback(() => {
     const m = getMachine();
@@ -262,7 +298,7 @@ export function usePlaybackController(deps) {
     const resolveController = new AbortController();
     resolveAbortRef.current = resolveController;
     try {
-      const online = !backendDown && navigator.onLine !== false;
+      const online = !isManualOffline() && !backendDown && navigator.onLine !== false;
       const qParam = QUALITY_MAP[quality] || 'high';
       const sp = t?.title && t?.artist ? streamParamsFor(t, qParam) : null;
       const prefetchedBlob = prefetchedOfflineRef.current.get(trackId);
@@ -293,8 +329,15 @@ export function usePlaybackController(deps) {
       const localResultPromise = prefetchedBlob?.ready
         ? null
         : blobPromise.then((blob) => ({ blob }));
-      const remotePromise = prefetchedBlob && !downloaded.has(trackId) && online && sp && !readyLocalBlob
-        ? api.ensureStreamUrl(sp, { signal: resolveController.signal, playbackMode })
+      let localReady = false;
+      blobPromise.then(blob => { localReady = !!blob && canUseOfflineAudio(blob); });
+      const startRemote = () => localReady ? null
+        : api.ensureStreamUrl(sp, { signal: resolveController.signal, playbackMode });
+      // A queue transition must start inside the native ended task (A36).
+      // On a new choice allow an already resolved local hit to skip signing,
+      // without waiting for a storage event or an event-loop turn.
+      const remotePromise = !downloaded.has(trackId) && online && sp && !readyLocalBlob
+        ? (prefetchedBlob ? startRemote() : Promise.resolve().then(() => {}).then(startRemote))
           .then((url) => ({ url }), (error) => ({ error }))
         : null;
       let b;
@@ -311,13 +354,21 @@ export function usePlaybackController(deps) {
           dispatchAudio({ type: 'STREAM_READY', trackId, url: first.url });
           return;
         }
-        if (first.error) throw first.error;
-        b = first.blob;
+        if (first.error) {
+          let timer;
+          try {
+            b = await Promise.race([blobPromise, new Promise(done => {
+              timer = setTimeout(() => done(null), 300);
+            })]);
+          } finally { clearTimeout(timer); }
+          if (!b) throw first.error;
+        } else b = first.blob;
       } else {
         b = await blobPromise;
       }
       if (resolveController.signal.aborted || !mountedRef.current) return;
       if (b && canUseOfflineAudio(b) && getMachine().trackId === trackId && getMachine().intent === 'play') {
+        if (remotePromise) resolveController.abort();
         const previousUrl = objUrlRef.current;
         const u = URL.createObjectURL(b);
         objUrlRef.current = u;
@@ -327,7 +378,7 @@ export function usePlaybackController(deps) {
         return;
       }
       if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
-      if (backendDown || navigator.onLine === false) {
+      if (isManualOffline() || backendDown || navigator.onLine === false) {
         dispatchAudio({ type: 'USER_PAUSE' });
         showToast?.('Sin conexión: no hay una copia local reproducible. La descarga pendiente se conserva para repararla al volver.');
         return;
@@ -425,7 +476,11 @@ export function usePlaybackController(deps) {
       });
       prefetchedOfflineRef.current.set(nextId, entry);
     }
-    if (downloaded.has(nextId)) return Promise.resolve(null);
+    if (isManualOffline() || backendDown || navigator.onLine === false || downloaded.has(nextId)) {
+      prefetchRequestRef.current?.controller.abort();
+      prefetchRequestRef.current = null;
+      return Promise.resolve(null);
+    }
     const nt = trackById(nextId);
     if (!nt) return Promise.resolve(null);
     if (prefetchRequestRef.current?.key === key) return prefetchRequestRef.current.promise;
@@ -440,6 +495,7 @@ export function usePlaybackController(deps) {
     prefetchRequestRef.current = request;
     request.promise = Promise.resolve(api.warmStreamUrl(sp, {
       signal: request.controller.signal,
+      purpose: prebufferMode === 'url-only' ? 'url-only' : 'prefetch',
       playbackMode,
     }))
       .then((url) => {
@@ -456,16 +512,16 @@ export function usePlaybackController(deps) {
       prefetchedRef.current = new Set([...prefetchedRef.current].slice(-20));
     }
     return request.promise;
-  }, [downloaded, playbackMode, streamParamsFor]);
+  }, [downloaded, playbackMode, prebufferMode, backendDown, streamParamsFor]);
 
-  const ensureRadioFull = useCallback(async (seed, existingIds = []) => {
-    if (!seed?.id) return;
+  const ensureRadioFull = useCallback(async (seed, existingIds = [], quick = false) => {
+    if (isManualOffline() || !seed?.id) return;
     radioSeedRef.current = seed.id;
     if (radioRequestRef.current === seed.id) return;
     radioRequestRef.current = seed.id;
     const existing = new Set(existingIds);
     try {
-      const raw = await api.radio(seed.id, 40);
+      const raw = quick ? await api.upNext(seed.id) : await api.radio(seed.id, 40);
       if (radioSeedRef.current !== seed.id) return;
       const rawTracks = raw.map(normalizeTrack).filter((t) => t.id && t.id !== seed.id);
       // Fusión con calidad contra la cola COMPLETA: dedup por id/título, versión de
@@ -490,27 +546,18 @@ export function usePlaybackController(deps) {
     }
   }, [radioSeedRef, radioRequestRef, setQueue]);
 
-  const afterPlaySideEffects = useCallback((t, trackWithQuality, initialQueue, qParam, opts) => {
+  const afterPlaySideEffects = useCallback((t, initialQueue, qParam, opts) => {
     setRecent((r) => [t.id, ...r.filter((x) => x !== t.id)].slice(0, 30));
     recordPlayStat?.(t);
-    api.recordHistory(t.id).catch(() => {});
-    api.updateNowPlaying({
+    queueListening(account, t, slimTrack(t), {
       trackId: t.id, title: t.title, artist: t.artist, cover: t.cover, position: 0,
       duration: t.durationSeconds || 0, playing: true,
       deviceName: navigator.userAgent.includes('Mobile') ? 'Móvil' : 'Web', quality: qParam,
     });
-    // Persistencia pesada (serializa catálogo + estado) fuera del camino
-    // crítico: no debe bloquear el arranque del audio ni el spinner.
-    runWhenIdle(() => {
-      api.saveTracks([slimTrack(t)]);
-      try {
-        localStorage.setItem('velocity.player', JSON.stringify({ track: trackWithQuality, queue: initialQueue, t: 0 }));
-      } catch { /* ignore */ }
-    });
     prefetchNext(t.id, initialQueue, qParam);
     if (opts.radio) {
       radioRef.current = true;
-      ensureRadioFull(t, initialQueue);
+      ensureRadioFull(t, initialQueue, opts.lightRadio);
     } else if (!opts.keepMix) {
       radioRef.current = false;
       radioSeedRef.current = null;
@@ -527,7 +574,7 @@ export function usePlaybackController(deps) {
     }
     if (opts.mixLabel) mixSessionRef.current = { label: opts.mixLabel, used: new Set([opts.mixLabel]) };
     else if (!opts.keepMix) mixSessionRef.current = { label: null, used: new Set() };
-  }, [setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull]);
+  }, [account, setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull]);
 
   const play = useCallback((t, list, opts = {}) => {
     if (!t) return;
@@ -617,13 +664,12 @@ export function usePlaybackController(deps) {
     // schedulePlay con el epoch del clearSrc.
     const metadataDuration = trackById(t.id)?.durationSeconds;
     usePlayerStore.getState().setDuration(Number.isFinite(metadataDuration) && metadataDuration > 0 ? metadataDuration : 0);
+    setTrack({ ...t, url: api.streamUrl(sp) });
     dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play' });
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
     setTime(0);
 
-    const trackWithQuality = { ...t, url: api.streamUrl(sp) };
-    setTrack(trackWithQuality);
-    afterPlaySideEffects(t, trackWithQuality, initialQueue, qParam, opts);
+    afterPlaySideEffects(t, initialQueue, qParam, opts);
 
     // A single path owns peek/sign/blob and STREAM_READY: TRACK_SET -> ensureStream.
   }, [
@@ -640,7 +686,7 @@ export function usePlaybackController(deps) {
       resolveAbortRef.current?.abort();
       resolveAbortRef.current = null;
       dispatchAudio({ type: 'USER_PAUSE' });
-      api.updateNowPlaying({
+      queueListening(account, track, null, {
         trackId: track.id, title: track.title, artist: track.artist, cover: track.cover,
         // Posición leída del store en el momento (no por prop reactiva: el
         // reloj a 4 Hz re-renderizaba App y re-creaba este callback 4 veces/seg).
@@ -661,7 +707,7 @@ export function usePlaybackController(deps) {
       position: pos, duration: track.durationSeconds || 0,
       playing: true, deviceName: navigator.userAgent.includes('Mobile') ? 'Móvil' : 'Web', quality: '',
     });
-  }, [track, getMachine, playingRef, playing, dispatchAudio, audioRef]);
+  }, [account, track, getMachine, playingRef, playing, dispatchAudio, audioRef]);
 
   const orderIds = queue.length ? queue : (track ? [track.id] : []);
 

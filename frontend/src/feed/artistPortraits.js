@@ -1,3 +1,5 @@
+import { isManualOffline } from '../store/connectionStore.js';
+import { encodeLocal } from '../storage.js';
 import {api} from '../api.js';
 import {artistIdentity} from './tasteProfile.js';
 const KEY='velocity.artistPortraits.v1',TTL=7*86400000;
@@ -12,7 +14,7 @@ function drain(){
 }
 function remember(key,value){
   cache.set(key,{...value,at:Date.now()});
-  try{localStorage.setItem(KEY,JSON.stringify([...cache].slice(-160)));}catch{/* optional public metadata cache */}
+  try{localStorage.setItem(KEY,encodeLocal([...cache].slice(-160)));}catch{/* optional public metadata cache */}
 }
 export function getCachedPortrait(name){
   if(!cache.size){try{for(const [key,value] of JSON.parse(localStorage.getItem(KEY)||'[]'))cache.set(key,value);}catch{/* invalid optional cache */}}
@@ -21,7 +23,7 @@ export function getCachedPortrait(name){
 }
 export function requestArtistPortrait(artist,signal){
   const key=artistIdentity(artist.name),cached=getCachedPortrait(artist.name);
-  if(cached)return Promise.resolve(cached);
+  if(cached||isManualOffline())return Promise.resolve(cached);
   return new Promise(resolve=>{queue.push({resolve,run:async()=>{
     if(signal?.aborted)return null;
     const existing=getCachedPortrait(artist.name);if(existing)return existing;

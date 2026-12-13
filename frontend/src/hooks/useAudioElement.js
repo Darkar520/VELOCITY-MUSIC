@@ -1,3 +1,5 @@
+import { persistClock } from '../playerSnapshot.js';
+import { usePlayerStore } from '../store/playerStore.js';
 /**
  * useAudioElement — handlers del elemento <audio> físico.
  *
@@ -32,7 +34,7 @@ const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', St
 export function useAudioElement({
   audioRef, effectCtxRef,
   systemPausedRef, selfPauseRef, playingRef, pendingFadeRef, trackRef,
-  consecutiveFailsRef, sustainedPlayRef, bgLastProgressRef,
+  playErrorRef, consecutiveFailsRef, sustainedPlayRef, bgLastProgressRef,
   mediaInterrupted, loadingAudio, playing, vol, quality,
   setTime, setDur, setTrack, setLoadingAudio, setPlaying,
   getMachine, dispatchAudio, applySessionResume, restoreInterruptPosition,
@@ -41,6 +43,7 @@ export function useAudioElement({
 }) {
   const pauseTimerRef = useRef(null);
   const sustainedTimerRef = useRef(null);
+  const sustainedStart = useRef(null);
   useEffect(() => () => {
     clearTimeout(pauseTimerRef.current);
     clearTimeout(sustainedTimerRef.current);
@@ -55,6 +58,12 @@ export function useAudioElement({
     // Solo congelar reloj si la interrupción por vídeo está CONFIRMADA y sigue pausado.
     if ((systemPausedRef.current || mediaInterrupted) && a.paused) return;
     const ct = a.currentTime || 0; setTime(ct);
+    persistClock(usePlayerStore, a);
+    const start = sustainedStart.current;
+    if (start && !a.paused && start.id === getMachine().trackId && Date.now() - start.at > 10000 && ct - start.time > 9) {
+      if (playErrorRef) playErrorRef.current = { id:start.id, n:0 };
+      sustainedStart.current = null;
+    }
     if (ct > 0 && loadingAudio) setLoadingAudio(false);
 
     // ── RE-FIRMA PROACTIVA: si la URL firmada expira en < 3 min, obtener
@@ -62,10 +71,10 @@ export function useAudioElement({
     // Solo actuar si la pista está sonando y hay más de 30s reproducidos
     // (evitar race con el arranque inicial).
     const currentSrc = a.currentSrc || a.getAttribute('src') || '';
-    if (currentSrc && currentSrc.includes('exp=') && a.currentTime > 30 && playingRef.current) {
+    if (currentSrc && /[?&](exp|expire)=/.test(currentSrc) && a.currentTime > 30 && playingRef.current) {
       try {
         const urlObj = new URL(currentSrc, location.href);
-        const expSec = Number(urlObj.searchParams.get('exp'));
+        const expSec = Number(urlObj.searchParams.get('exp') ?? urlObj.searchParams.get('expire'));
         const nowSec = Math.floor(Date.now() / 1000);
         // Si quedan menos de 3 minutos (180s), re-firmar en background.
         if (Number.isFinite(expSec) && expSec - nowSec < 180 && expSec > nowSec) {
@@ -78,6 +87,7 @@ export function useAudioElement({
               stream: (tk?.source === 'soundcloud' && tk?.stream) ? tk.stream : undefined,
             }).then(freshUrl => {
               // Solo actualizar si la pista no cambió durante la re-firma.
+              if (!canStartPlayback(getMachine()) || a.paused || (a.currentSrc || a.getAttribute('src')) !== currentSrc) return;
               if (!a || trackRef.current?.id !== tk?.id || !playingRef.current) return;
               if (freshUrl && freshUrl !== currentSrc) {
                 const resumeAt = Number(a.currentTime);
@@ -116,6 +126,7 @@ export function useAudioElement({
     clearTimeout(pauseTimerRef.current);
     selfPauseRef.current = false;
     const el = audioRef.current;
+    if (getMachine().focus === 'yielded' && getMachine().intent === 'play') return;
     if (!canStartPlayback(getMachine())) {
       selfPauseRef.current = true;
       try { el?.pause(); } catch {}
@@ -138,7 +149,9 @@ export function useAudioElement({
     selfPauseRef.current = false;
     bgLastProgressRef.current = Date.now();
     const el = audioRef.current;
-    if (!canStartPlayback(getMachine())) {
+    if (el.paused) return;
+    const m = getMachine();
+    if (!canStartPlayback(m) && !(m.focus === 'yielded' && m.intent === 'play' && m.srcStatus === 'ready')) {
       selfPauseRef.current = true;
       try { el?.pause(); } catch {}
       selfPauseRef.current = false;
@@ -149,12 +162,13 @@ export function useAudioElement({
     applySessionResume(el);
     if (el && el.volume < vol * 0.5) el.volume = vol;
     dispatchAudio({
-      type: 'PLAYING',
+      type: 'PLAYING', source: 'native',
       position: el?.currentTime || 0,
       trackId: getMachine().trackId || trackRef.current?.id || undefined,
     });
     // onPlaying puede volver a dispararse tras una fuente fresca que falla unos
     // segundos después. Conservar el presupuesto de un reintento por pista.
+    sustainedStart.current = { id:getMachine().trackId, time:el.currentTime, at:Date.now() };
     sustainedPlayRef.current = false;
     const trackId = getMachine().trackId;
     clearTimeout(sustainedTimerRef.current);
@@ -171,10 +185,10 @@ export function useAudioElement({
     }
   };
 
-  const onStalled = () => { if (playingRef.current) setLoadingAudio(true); };
-  const onWaiting = () => { if (playingRef.current) setLoadingAudio(true); };
+  const onStalled = () => { sustainedStart.current = null; if (playingRef.current) setLoadingAudio(true); };
+  const onWaiting = () => { sustainedStart.current = null; if (playingRef.current) setLoadingAudio(true); };
 
-  const onPause = () => {
+  const onPause = () => { sustainedStart.current = null;
     clearTimeout(pauseTimerRef.current);
     const a = audioRef.current;
     if (!a) return;

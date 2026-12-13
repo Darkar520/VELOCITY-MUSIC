@@ -44,7 +44,7 @@ export function hydratePlayerStoreOnce() {
     track,
     playing: false,
     time: s.t || 0,
-    duration: 0,
+    duration: s.duration || track.durationSeconds || 0,
     queue,
     playSrc: null,
     loadingAudio: false,

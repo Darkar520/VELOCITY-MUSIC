@@ -1,3 +1,4 @@
+import { request as networkRequest, isManualOffline } from './store/connectionStore.js';
 // Cliente del backend de Velocity Music.
 // En desarrollo, Vite hace proxy de /api -> http://localhost:3000 (ver vite.config.js).
 // En producción, el backend sirve este frontend como estático, así que /api es el mismo origen.
@@ -105,7 +106,11 @@ async function jsonOrThrow(res, signal) {
     }
   }
   if (!res.ok) {
-    if (res.status === 401) { setToken(null); if (_onUnauthorized) _onUnauthorized(); }
+    if (res.status === 401 && getToken() && /^application\/json\b/i.test(res.headers?.get?.('content-type') || '')
+      && data?.code === 'SESSION_INVALID') {
+      setToken(null);
+      _onUnauthorized?.();
+    }
     throw Object.assign(new Error((data && data.error) || res.statusText), {
       status: res.status,
       data,
@@ -158,7 +163,7 @@ async function withPlaybackPrepareDeadline(work, externalSignal) {
 export const api = {
   // ── Estado / catálogo ──
   async status() {
-    return jsonOrThrow(await fetch('/api/status'));
+    return jsonOrThrow(await networkRequest('/api/status'));
   },
   // Ping ligero para detectar si el backend está caído.
   // Un ÚNICO intento con timeout de 5 s daba falsos negativos en redes
@@ -172,10 +177,11 @@ export const api = {
   // añade espera perceptible.
   async pingBackend({ attempts = 2, timeoutMs = 7000 } = {}) {
     for (let i = 0; i < attempts; i += 1) {
+      if (isManualOffline()) return false;
       try {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), timeoutMs);
-        const res = await fetch('/api/status', { signal: ctrl.signal });
+        const res = await networkRequest('/api/status', { signal: ctrl.signal });
         clearTimeout(t);
         if (res.ok) return true;
       } catch { /* reintentar: timeout corto o fallo transitorio del túnel */ }
@@ -187,14 +193,14 @@ export const api = {
   // para no congelar la UI). Devuelve la respuesta final (ok o no).
   async _fetchWithRetry(url, { signal, retries = 2 } = {}) {
     const transient = new Set([429, 502, 503]);
-    let res = await fetch(url, { signal, headers: authHeaders() });
+    let res = await networkRequest(url, { signal, headers: authHeaders() });
     for (let i = 0; i < retries && transient.has(res.status); i++) {
       if (signal && signal.aborted) break;
       const ra = Number(res.headers.get('retry-after'));
       const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 3000) : (700 + i * 800);
       await new Promise((r) => setTimeout(r, wait));
       if (signal && signal.aborted) break;
-      res = await fetch(url, { signal, headers: authHeaders() });
+      res = await networkRequest(url, { signal, headers: authHeaders() });
     }
     return res;
   },
@@ -202,6 +208,23 @@ export const api = {
     const res = await this._fetchWithRetry(`/api/search?q=${encodeURIComponent(q)}`, { signal });
     const data = await jsonOrThrow(res);
     return data.results || [];
+  },
+  async searchSuggestions(q,signal) {
+    const response = await networkRequest('/api/search/suggestions?' + new URLSearchParams({q}), {signal});
+    return (await jsonOrThrow(response)).items;
+  },
+  async searchYtm(q,params,signal) {
+    return jsonOrThrow(await networkRequest('/api/search/ytm?' + new URLSearchParams({q,params}), {signal}));
+  },
+  async moreYtm(continuation,signal) {
+    return jsonOrThrow(await networkRequest('/api/search/ytm/more?' + new URLSearchParams({continuation}), {signal}));
+  },
+  async ytmPlaylist(id,signal) {
+    return jsonOrThrow(await networkRequest('/api/playlist?' + new URLSearchParams({id}), {signal}));
+  },
+  async upNext(id, signal) {
+    const data = await jsonOrThrow(await networkRequest('/api/search/up-next?' + new URLSearchParams({id}), {signal}));
+    return data.tracks || [];
   },
   // Búsqueda combinada: { songs, albums, artists }
   async searchAll(q, signal) {
@@ -290,6 +313,7 @@ export const api = {
   // Requiere JWT (Bearer) y cachea por separado la expiración de ambas rutas.
   async ensureStreamUrl({ artist, title, id, quality, stream }, {
     forceRefresh = false,
+    purpose = 'playback',
     signal,
     playbackMode = 'proxy',
   } = {}) {
@@ -327,12 +351,13 @@ export const api = {
       if (quality) q.set('quality', quality);
       if (stream) q.set('stream', stream);
       if (playbackMode !== 'proxy') q.set('playbackMode', playbackMode);
+      if (purpose !== 'playback') q.set('purpose', purpose);
       if (forceRefresh) q.set('refresh', '1');
       let data;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         let response;
         try {
-          response = await fetch(`/api/playback/prepare?${q.toString()}`, {
+          response = await networkRequest(`/api/playback/prepare?${q.toString()}`, {
             headers: { ...authHeaders(), Accept: 'application/json' },
             cache: 'no-store',
             signal: prepareSignal,
@@ -418,7 +443,7 @@ export const api = {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const data = await jsonOrThrow(await fetch(`/api/stream-sign?${query}`, { headers: authHeaders(), signal: controller.signal }));
+      const data = await jsonOrThrow(await networkRequest(`/api/stream-sign?${query}`, { headers: authHeaders(), signal: controller.signal }));
       return this.buildSignedStreamUrl({ ...params, exp: data.exp, sig: data.sig });
     } finally { clearTimeout(timeout); }
   },
@@ -435,13 +460,13 @@ export const api = {
     // redirect:'manual' → no seguimos el 302 (no descargamos el audio),
     // solo disparamos la resolución que llena el StreamCache del backend.
     // Requiere JWT (resolve está protegido).
-    return fetch(`/api/resolve?${params.toString()}`, {
+    return networkRequest(`/api/resolve?${params.toString()}`, {
       redirect: 'manual',
       headers: authHeaders(),
     }).catch(() => {});
   },
   async translateLyrics(lines, signal) {
-    const res = await fetch('/api/lyrics/translate', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ lines }), signal });
+    const res = await networkRequest('/api/lyrics/translate', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ lines }), signal });
     return jsonOrThrow(res);
   },
   async lyrics({ artist, title, album, duration, id, sync }, signal) {
@@ -450,35 +475,35 @@ export const api = {
     if (duration) params.set('duration', String(duration));
     if (id) params.set('id', id);
     if (sync) params.set('sync', '1');
-    const res = await fetch(`/api/lyrics?${params.toString()}`, { signal });
+    const res = await networkRequest(`/api/lyrics?${params.toString()}`, { signal });
     if (res.status === 404) return null;
     return jsonOrThrow(res);
   },
   // Perfil de artista (top canciones + álbumes reales).
   async artist(id, signal) {
-    return jsonOrThrow(await fetch(`/api/artist?id=${encodeURIComponent(id)}`, { signal }));
+    return jsonOrThrow(await networkRequest(`/api/artist?id=${encodeURIComponent(id)}`, { signal }));
   },
   // Álbum completo (metadatos + pistas).
   async album(id, signal) {
-    return jsonOrThrow(await fetch(`/api/album?id=${encodeURIComponent(id)}`, { signal }));
+    return jsonOrThrow(await networkRequest(`/api/album?id=${encodeURIComponent(id)}`, { signal }));
   },
   // Radio / relacionadas a una canción (reproducción tipo Spotify).
   async radio(id, limit, signal) {
     const params = new URLSearchParams({ id: String(id) });
     if (limit && typeof limit === 'number') params.set('limit', String(Math.min(100, limit)));
-    const d = await jsonOrThrow(await fetch(`/api/radio?${params.toString()}`, { signal }));
+    const d = await jsonOrThrow(await networkRequest(`/api/radio?${params.toString()}`, { signal }));
     return d.tracks || [];
   },
 
   // ── Autenticación ──
   async register(email, password, displayName) {
-    return jsonOrThrow(await fetch('/api/auth/register', {
+    return jsonOrThrow(await networkRequest('/api/auth/register', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password, displayName }),
     }));
   },
   async login(email, password) {
-    const data = await jsonOrThrow(await fetch('/api/auth/login', {
+    const data = await jsonOrThrow(await networkRequest('/api/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     }));
@@ -486,22 +511,22 @@ export const api = {
     return data;
   },
   async guestLogin() {
-    const data = await jsonOrThrow(await fetch('/api/auth/guest', { method: 'POST' }));
+    const data = await jsonOrThrow(await networkRequest('/api/auth/guest', { method: 'POST' }));
     if (data.token) setToken(data.token);
     return data;
   },
   async me() {
-    return jsonOrThrow(await fetch('/api/me', { headers: authHeaders() }));
+    return jsonOrThrow(await networkRequest('/api/me', { headers: authHeaders() }));
   },
   async updateProfile(patch) {
     const body = typeof patch === 'string' ? { displayName: patch } : (patch || {});
-    return jsonOrThrow(await fetch('/api/me', {
+    return jsonOrThrow(await networkRequest('/api/me', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(body),
     }));
   },
   async deleteAccount() {
-    const data = await jsonOrThrow(await fetch('/api/me', { method: 'DELETE', headers: authHeaders() }));
+    const data = await jsonOrThrow(await networkRequest('/api/me', { method: 'DELETE', headers: authHeaders() }));
     setToken(null);
     return data;
   },
@@ -509,10 +534,10 @@ export const api = {
 
   // ── Inicio de sesión con Google ──
   async authConfig() {
-    try { return await jsonOrThrow(await fetch('/api/auth/config')); } catch { return {}; }
+    try { return await jsonOrThrow(await networkRequest('/api/auth/config')); } catch { return {}; }
   },
   async googleLogin(credential) {
-    const data = await jsonOrThrow(await fetch('/api/auth/google', {
+    const data = await jsonOrThrow(await networkRequest('/api/auth/google', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ credential }),
     }));
@@ -522,116 +547,116 @@ export const api = {
 
   // ── Favoritos ──
   async favorites() {
-    const d = await jsonOrThrow(await fetch('/api/favorites', { headers: authHeaders() }));
+    const d = await jsonOrThrow(await networkRequest('/api/favorites', { headers: authHeaders() }));
     return d.favorites || [];
   },
   async addFavorite(trackId) {
-    return jsonOrThrow(await fetch('/api/favorites', {
+    return jsonOrThrow(await networkRequest('/api/favorites', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ trackId }),
     }));
   },
   async removeFavorite(trackId) {
-    return jsonOrThrow(await fetch(`/api/favorites/${encodeURIComponent(trackId)}`, {
+    return jsonOrThrow(await networkRequest(`/api/favorites/${encodeURIComponent(trackId)}`, {
       method: 'DELETE', headers: authHeaders(),
     }));
   },
 
   // ── Playlists ──
   async playlists() {
-    const d = await jsonOrThrow(await fetch('/api/playlists', { headers: authHeaders() }));
+    const d = await jsonOrThrow(await networkRequest('/api/playlists', { headers: authHeaders() }));
     return d.playlists || [];
   },
   async createPlaylist(name) {
-    const d = await jsonOrThrow(await fetch('/api/playlists', {
+    const d = await jsonOrThrow(await networkRequest('/api/playlists', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ name }),
     }));
     return d.id;
   },
   async importPlaylist(url) {
-    return jsonOrThrow(await fetch('/api/playlists/import', {
+    return jsonOrThrow(await networkRequest('/api/playlists/import', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ url }),
     }));
   },
   async playlistTracks(id) {
-    const d = await jsonOrThrow(await fetch(`/api/playlists/${encodeURIComponent(id)}`, { headers: authHeaders() }));
+    const d = await jsonOrThrow(await networkRequest(`/api/playlists/${encodeURIComponent(id)}`, { headers: authHeaders() }));
     return d.tracks || [];
   },
   async addToPlaylist(id, trackId) {
-    return jsonOrThrow(await fetch(`/api/playlists/${encodeURIComponent(id)}/tracks`, {
+    return jsonOrThrow(await networkRequest(`/api/playlists/${encodeURIComponent(id)}/tracks`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ trackId }),
     }));
   },
   async removeFromPlaylist(id, trackId) {
-    return jsonOrThrow(await fetch(`/api/playlists/${encodeURIComponent(id)}/tracks/${encodeURIComponent(trackId)}`, {
+    return jsonOrThrow(await networkRequest(`/api/playlists/${encodeURIComponent(id)}/tracks/${encodeURIComponent(trackId)}`, {
       method: 'DELETE', headers: authHeaders(),
     }));
   },
   async deletePlaylist(id) {
-    return jsonOrThrow(await fetch(`/api/playlists/${encodeURIComponent(id)}`, {
+    return jsonOrThrow(await networkRequest(`/api/playlists/${encodeURIComponent(id)}`, {
       method: 'DELETE', headers: authHeaders(),
     }));
   },
 
   // ── Historial ──
   async history() {
-    const d = await jsonOrThrow(await fetch('/api/history', { headers: authHeaders() }));
+    const d = await jsonOrThrow(await networkRequest('/api/history', { headers: authHeaders() }));
     return d.history || [];
   },
-  async recordHistory(trackId) {
-    return jsonOrThrow(await fetch('/api/history', {
+  async recordHistory(trackId, playedAt) {
+    return jsonOrThrow(await networkRequest('/api/history', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ trackId }),
+      body: JSON.stringify({ trackId, playedAt }),
     }));
   },
 
   // ── Álbumes guardados ──
   async savedAlbums() {
-    const d = await jsonOrThrow(await fetch('/api/albums/saved', { headers: authHeaders() }));
+    const d = await jsonOrThrow(await networkRequest('/api/albums/saved', { headers: authHeaders() }));
     return d.albums || [];
   },
   async saveAlbum(album) {
-    return jsonOrThrow(await fetch('/api/albums/saved', {
+    return jsonOrThrow(await networkRequest('/api/albums/saved', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ album }),
     }));
   },
   async unsaveAlbum(albumId) {
-    return jsonOrThrow(await fetch(`/api/albums/saved/${encodeURIComponent(albumId)}`, {
+    return jsonOrThrow(await networkRequest(`/api/albums/saved/${encodeURIComponent(albumId)}`, {
       method: 'DELETE', headers: authHeaders(),
     }));
   },
 
   // ── Playlists/Mixes guardados en biblioteca ──
   async savedPlaylists() {
-    const d = await jsonOrThrow(await fetch('/api/playlists/saved', { headers: authHeaders() }));
+    const d = await jsonOrThrow(await networkRequest('/api/playlists/saved', { headers: authHeaders() }));
     return d.playlists || [];
   },
   async savePlaylist(playlist) {
-    return jsonOrThrow(await fetch('/api/playlists/saved', {
+    return jsonOrThrow(await networkRequest('/api/playlists/saved', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ playlist }),
     }));
   },
   async unsavePlaylist(playlistId) {
-    return jsonOrThrow(await fetch(`/api/playlists/saved/${encodeURIComponent(playlistId)}`, {
+    return jsonOrThrow(await networkRequest(`/api/playlists/saved/${encodeURIComponent(playlistId)}`, {
       method: 'DELETE', headers: authHeaders(),
     }));
   },
 
   // ── Trazabilidad — eventos de sesión y errores de reproducción ──
   async sessionStart() {
-    try { await fetch('/api/events/session-start', { method: 'POST', headers: authHeaders() }); } catch {}
+    try { await networkRequest('/api/events/session-start', { method: 'POST', headers: authHeaders() }); } catch {}
   },
   async sessionEnd() {
-    try { await fetch('/api/events/session-end', { method: 'POST', headers: authHeaders() }); } catch {}
+    try { await networkRequest('/api/events/session-end', { method: 'POST', headers: authHeaders() }); } catch {}
   },
   async reportPlaybackError({ trackId, errorCode, errorMessage }) {
     try {
-      await fetch('/api/events/playback-error', {
+      await networkRequest('/api/events/playback-error', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ trackId, errorCode, errorMessage: errorMessage || '' }),
       });
@@ -641,13 +666,13 @@ export const api = {
   // ── Sincronización completa de biblioteca entre dispositivos ──
   async getLibrary() {
     try {
-      return await jsonOrThrow(await fetch('/api/sync/library', { headers: authHeaders() }));
+      return await jsonOrThrow(await networkRequest('/api/sync/library', { headers: authHeaders() }));
     } catch { return null; }
   },
   async pushLibrary(state) {
     if (!state) return;
     try {
-      await fetch('/api/sync/library', {
+      await networkRequest('/api/sync/library', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(state),
       });
@@ -660,7 +685,7 @@ export const api = {
   async saveTracks(tracks, { throwOnError = false } = {}) {
     if (!tracks || !tracks.length) return;
     try {
-      const res = await fetch('/api/tracks', {
+      const res = await networkRequest('/api/tracks', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ tracks }),
       });
@@ -673,19 +698,20 @@ export const api = {
   async getTracks(ids) {
     if (!ids || !ids.length) return [];
     try {
-      const d = await jsonOrThrow(await fetch(`/api/tracks?ids=${encodeURIComponent(ids.join(','))}`, { headers: authHeaders() }));
+      const d = await jsonOrThrow(await networkRequest(`/api/tracks?ids=${encodeURIComponent(ids.join(','))}`, { headers: authHeaders() }));
       return d.tracks || [];
     } catch { return []; }
   },
 
   // ── Now Playing: telemetría compatible con otros dispositivos ──
-  async updateNowPlaying(state) {
+  async updateNowPlaying(state, { throwOnError = false } = {}) {
     try {
-      await fetch('/api/now-playing', {
+      const response = await networkRequest('/api/now-playing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(state),
       });
-    } catch {}
+      if (throwOnError && !response.ok) return jsonOrThrow(response);
+    } catch (error) { if (throwOnError) throw error; }
   },
 };

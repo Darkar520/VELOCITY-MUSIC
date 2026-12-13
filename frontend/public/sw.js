@@ -11,13 +11,20 @@
 
 self.importScripts('/offline-artwork.js', '/downloads-db.js', '/downloads-worker.js');
 
-const CACHE = 'velocity-v108';
+const CACHE = 'velocity-v109';
+const modeCache = 'velocity-connection';
+let mode = caches.open(modeCache).then(c => c.match('/manual-offline')).then(Boolean, () => false);
+self.velocityManualOffline = () => mode;
+async function onlineFetch(request, options) {
+  if (await mode) throw new Error('Modo offline');
+  return fetch(request, options);
+}
 const ARTWORK_CACHE = self.VelocityOfflineArtwork.CACHE;
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(APP_SHELL)).catch(() => {})
+    mode.then(manual => manual ? undefined : caches.open(CACHE).then(c => c.addAll(APP_SHELL))).catch(() => {})
   );
   // Activar inmediatamente sin esperar que los tabs viejos se cierren.
   self.skipWaiting();
@@ -54,13 +61,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
-  // Solo gestionamos peticiones del mismo origen.
-  if (url.origin !== self.location.origin) return;
-  // Nunca interceptamos la API (streaming, auth, catálogo, letras).
-  if (url.pathname.startsWith('/api/')) return;
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+    // Never cache authenticated requests or signed ranges.
+    event.respondWith(onlineFetch(request).catch(() => Response.error()));
+    return;
+  }
   if (url.pathname.startsWith('/offline-artwork/')) {
     event.respondWith(
       Promise.resolve().then(() => self.VelocityOfflineArtwork.respond(decodeURIComponent(url.pathname.slice('/offline-artwork/'.length)), self.VelocityDownloadDB.createStore()))
@@ -83,7 +89,7 @@ self.addEventListener('fetch', (event) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch(request, { signal: controller.signal });
+        const response = await onlineFetch(request, { signal: controller.signal });
         if (response.ok) return response;
         return await fallbackImage() || response;
       } catch (error) {
@@ -112,7 +118,7 @@ self.addEventListener('fetch', (event) => {
   // Navegación (cargar la app): network-first, con fallback al shell cacheado.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      onlineFetch(request)
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('/', copy)).catch(() => {});
@@ -127,7 +133,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
-      return fetch(request).then((res) => {
+      return onlineFetch(request).then((res) => {
         // Cachear solo respuestas OK del mismo origen.
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
@@ -141,5 +147,12 @@ self.addEventListener('fetch', (event) => {
 
 // Permite que la app fuerce la activación de una nueva versión.
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'vm-offline') {
+    const manual = !!event.data.manual;
+    mode = Promise.resolve(manual);
+    event.waitUntil(caches.open(modeCache).then(cache => manual
+      ? cache.put('/manual-offline', new Response('1'))
+      : cache.delete('/manual-offline')));
+  }
   if (event.data === 'SKIP_WAITING') self.skipWaiting();
 });

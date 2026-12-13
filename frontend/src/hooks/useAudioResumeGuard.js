@@ -13,8 +13,6 @@
  *    (A7). Un zombie confirmado se resuelve pausando y anclando la posición
  *    (PIPELINE_DEAD con hidden:true), diciendo la verdad al OS (A14).
  *  - forceReacquire no escribe ancla de yield (A10: no clavar posición).
- *  - Al cambiar de visibilidad se invalida la época de precarga, de modo que
- *    una precarga a medias no se dé por completada al volver (preloadEpoch).
  */
 import { useEffect, useRef } from 'react';
 import { ownsLoadedAudioResource } from '../audio/audioResource.js';
@@ -22,16 +20,14 @@ import {
   isDocumentVisible,
   shouldResumeOnForeground,
   canForceReacquire,
-  shouldSuspendPreloads,
   isAudioPipelineDead,
 } from '../audioContinuity.js';
 
 export function useAudioResumeGuard({
-  audioRef, preloadAudioRef, preloadAudio2Ref,
+  audioRef,
   playingRef, selfPauseRef, systemPausedRef,
   reacquireInFlight, lastTimeRef, stuckCheckRef,
   bgLastCtRef, bgLastProgressRef,
-  preloadEpochRef, setPreloadEpoch,
   vol, getMachine, dispatchAudio, onStallTimeout,
 }) {
   const stallCallbackRef = useRef(onStallTimeout);
@@ -58,6 +54,7 @@ export function useAudioResumeGuard({
       timers.add(timer);
     };
     const tryResume = () => {
+      if (!isDocumentVisible() || getMachine().pendingGestureResume) return;
       const a = audioRef.current;
       if (!a) return;
       // One nearly identical sample on focus is not evidence of a stopped
@@ -85,26 +82,15 @@ export function useAudioResumeGuard({
 
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        preloadEpochRef.current += 1;
-        setPreloadEpoch((value) => value + 1);
         scheduleResume(40);
         scheduleResume(350);
         scheduleResume(1000);
       } else {
-        preloadEpochRef.current += 1;
-        setPreloadEpoch((value) => value + 1);
         const a = audioRef.current;
         dispatchAudio({
           type: 'DOC_HIDDEN',
           position: ownsLoadedAudioResource(a, getMachine()) && Number.isFinite(a.currentTime) ? a.currentTime : undefined,
         });
-        if (shouldSuspendPreloads(false)) {
-          for (const r of [preloadAudioRef, preloadAudio2Ref]) {
-            const el = r.current;
-            if (!el) continue;
-            try { el.removeAttribute('src'); el.load(); } catch {}
-          }
-        }
       }
     };
     const onFocus = () => {

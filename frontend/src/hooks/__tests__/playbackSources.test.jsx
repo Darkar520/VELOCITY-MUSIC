@@ -265,3 +265,11 @@ it.each([0, 201])('a new selection replaces the previous duration with its own m
   await act(async () => { result.current.play({ ...track, id: 'new-duration-' + durationSeconds, durationSeconds }); });
   expect(usePlayerStore.getState().duration).toBe(durationSeconds);
 });
+
+it('does not wait for a stalled IDB read on a first online selection', async () => {
+  mocks.blob.mockImplementation(() => new Promise(() => {}));
+  const {result, track, audio} = setup();
+  await act(async () => { result.current.play(track); });
+  expect(mocks.ensure).toHaveBeenCalledOnce();
+  expect(audio.getAttribute('src')).toBe('/api/stream-proxy?signed');
+});

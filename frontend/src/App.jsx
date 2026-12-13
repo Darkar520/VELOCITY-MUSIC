@@ -1,3 +1,7 @@
+import { useConnection } from './hooks/useConnection.js';
+import { OfflineBanner } from './components/Connection.jsx';
+import { watchPlayer, flushPlayer } from './playerSnapshot.js';
+import { saveLocal, capStats, stripLocalImageUrl } from './storage.js';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api, isAuthed, setOnUnauthorized, getToken } from './api.js';
 import {cacheIdentity} from './favoriteOutbox.js';
@@ -66,12 +70,12 @@ class AppErrorBoundary extends React.Component {
     console.error('[Velocity] Stack:', e?.stack);
     console.error('[Velocity] Component stack:', info?.componentStack);
     try {
-      localStorage.setItem('velocity.lastError', JSON.stringify({
+      saveLocal('velocity.lastError', {
         msg: e?.message || String(e),
         stack: e?.stack,
         componentStack: info?.componentStack,
         ts: Date.now(),
-      }));
+      });
     } catch {}
   }
   render() {
@@ -115,32 +119,10 @@ export default function App() {
   const [isGuest, setIsGuest] = useState(() => localStorage.getItem('velocity.guest') === 'true');
   const [displayName, setDisplayName] = useState(() => localStorage.getItem('velocity.name') || '');
   const [avatar, setAvatar] = useState(() => localStorage.getItem('velocity.avatar') || '');
-  const [backendDown, setBackendDown] = useState(false);
-  // ── Detectar si el backend está caído (ping al montar + cuando vuelve online) ──
-  useEffect(() => {
-    if (!authed) return;
-    let cancel = false;
-    let iv = null;
-    const check = async () => {
-      const ok = await api.pingBackend();
-      if (cancel) return;
-      setBackendDown(!ok);
-      // Mientras el backend no responda, sondear en segundo plano: al volver,
-      // la app sale de modo offline y useLibrarySync re-sincroniza sola (el
-      // flag `offline` es dependencia de su efecto de fetch). Antes había que
-      // pulsar Reintentar o recargar para salir del estado degradado.
-      if (ok && iv) { clearInterval(iv); iv = null; }
-      if (!ok && !iv) iv = setInterval(check, 15000);
-    };
-    check();
-    // Re-checkear cuando vuelve la conexión.
-    const onOnline = () => check();
-    window.addEventListener('online', onOnline);
-    return () => { cancel = true; if (iv) clearInterval(iv); window.removeEventListener('online', onOnline); };
-  }, [authed]);
+  const backendDown = useConnection(authed);
 
   // Sincronizar el perfil (nombre + avatar) desde el backend al abrir sesión.
-  useEffect(() => { if (!authed) return; api.me().then(p => { if (p) { const guest = p.guest === true; setIsGuest(guest); localStorage.setItem('velocity.guest', String(guest)); setDisplayName(p.displayName || ''); localStorage.setItem('velocity.name', p.displayName || ''); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', p.avatar || ''); if (guest) { setEmail(''); localStorage.removeItem('velocity.email'); } else if (p.email) { setEmail(p.email); localStorage.setItem('velocity.email', p.email); } } }).catch(() => {}); }, [authed]);
+  useEffect(() => { if (!authed) return; api.me().then(p => { if (p) { const guest = p.guest === true; setIsGuest(guest); localStorage.setItem('velocity.guest', String(guest)); setDisplayName(p.displayName || ''); localStorage.setItem('velocity.name', p.displayName || ''); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', stripLocalImageUrl(p.avatar || '')); if (guest) { setEmail(''); localStorage.removeItem('velocity.email'); } else if (p.email) { setEmail(p.email); localStorage.setItem('velocity.email', p.email); } } }).catch(() => {}); }, [authed]);
   const saveProfileName = async (newName) => {
     const p = await api.updateProfile({ displayName: newName });
     setDisplayName(p.displayName || '');
@@ -148,8 +130,8 @@ export default function App() {
     return p;
   };
   const saveAvatar = async (id) => {
-    setAvatar(id); localStorage.setItem('velocity.avatar', id); // optimista
-    try { const p = await api.updateProfile({ avatar: id }); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', p.avatar || ''); } catch {}
+    setAvatar(id); localStorage.setItem('velocity.avatar', stripLocalImageUrl(id)); // optimista
+    try { const p = await api.updateProfile({ avatar: id }); setAvatar(p.avatar || ''); localStorage.setItem('velocity.avatar', stripLocalImageUrl(p.avatar || '')); } catch {}
   };
 
   // reproducción — fuente de verdad: playerStore (sin useState mirror)
@@ -179,7 +161,6 @@ export default function App() {
   // Sesión de mezcla: al terminar una mezcla, saltar a otra mezcla relacionada.
   const mixSessionRef = useRef({ label: null, used: new Set() });
   const homeRowsRef = useRef([]);         // acceso al feed sin cierre obsoleto
-  const persistRef = useRef({});
   const pendingRef = useRef(null);
   if (!pendingRef.current) { pendingRef.current = new Set(); try { JSON.parse(localStorage.getItem('velocity.pendingDl') || '[]').forEach(x => pendingRef.current.add(x)); } catch {} }
   // ¿Ya se leyó IndexedDB para saber qué está descargado? El auto-reanudado de
@@ -187,8 +168,8 @@ export default function App() {
   const downloadsHydratedRef = useRef(false);
   const playStatsRef = useRef(null);
   if (!playStatsRef.current) { try { playStatsRef.current = JSON.parse(localStorage.getItem('velocity.playStats') || '{}') || {}; } catch { playStatsRef.current = {}; } }
-  const recordPlayStat = (t) => { if (!t || !t.id) return; try { const s = playStatsRef.current; const e = s[t.id] || {}; s[t.id] = { count: (e.count || 0) + 1, last: Date.now(), title: t.title || e.title || '', artist: t.artist || e.artist || '', cover: t.cover || e.cover || '', durationSeconds: t.durationSeconds || t.duration || e.durationSeconds || 0 }; localStorage.setItem('velocity.playStats', JSON.stringify(s)); } catch {} };
-  const savePending = () => { try { localStorage.setItem('velocity.pendingDl', JSON.stringify([...pendingRef.current])); } catch {} };
+  const recordPlayStat = (t) => { if (!t || !t.id) return; try { const s = playStatsRef.current; const e = s[t.id] || {}; s[t.id] = { count: (e.count || 0) + 1, last: Date.now(), title: t.title || e.title || '', artist: t.artist || e.artist || '', cover: stripLocalImageUrl(t.cover) || e.cover || '', durationSeconds: t.durationSeconds || t.duration || e.durationSeconds || 0 }; playStatsRef.current = capStats(s); saveLocal('velocity.playStats', playStatsRef.current); } catch {} };
+  const savePending = () => { try { saveLocal('velocity.pendingDl', [...pendingRef.current]); } catch {} };
 
   // preferencias persistentes
   const [themeKey, setThemeKey] = usePersisted('velocity.theme', 'emerald');
@@ -225,6 +206,16 @@ export default function App() {
 
   // UI transitoria
   const [openPlaylist, setOpenPlaylist] = useState(null);
+  useEffect(() => {
+    const remap = ({detail}) => setOpenPlaylist(id => id === detail.localId ? detail.remoteId : id);
+    const warn = () => showToast('Almacenamiento lleno. Algunos cambios siguen solo en memoria.');
+    window.addEventListener('velocity:playlist-id', remap);
+    window.addEventListener('velocity:storage-error', warn);
+    return () => {
+      window.removeEventListener('velocity:playlist-id', remap);
+      window.removeEventListener('velocity:storage-error', warn);
+    };
+  }, []);
   // Origen de la pista que se está reproduciendo, para el botón "Ir a la playlist"
   // del menú de 3 puntitos. Formatos:
   //   { kind:'liked' }                                    → Me gusta
@@ -260,14 +251,11 @@ export default function App() {
   const {
     updateReady, setUpdateReady, applyUpdate,
     installEvt, installApp, isIOS, isStandalone,
-  } = useAppUpdate({ playing });
+  } = useAppUpdate({ beforeUpdate: () => flushPlayer(usePlayerStore, audioRef.current) });
 
   const audioRef = useRef(null);
+  useEffect(() => watchPlayer(usePlayerStore, audioRef), []);
   // Slots de audio ocultos que usa el modo de precarga elegido por el usuario.
-  const preloadAudioRef = useRef(null);
-  const preloadAudio2Ref = useRef(null);
-  const preloadEpochRef = useRef(0);
-  const [preloadEpoch, setPreloadEpoch] = useState(0);
   // Reintento por pista ante error de reproducción (URL de audio expirada, etc.).
   const playErrorRef = useRef({ id: null, n: 0 });
   const stallRecoveryRef = useRef(null);
@@ -321,11 +309,12 @@ export default function App() {
     fadeInAudio, effectCtxRef, nextCover, prevCover,
     addToQueue, reorderQueue, removeFromQueue, removeFromQueueToast, prefetchNext,
   } = usePlaybackController({
+    account: authed ? cacheIdentity(email || '', getToken()) : '',
     audioRef, selfPauseRef, playingRef, fadeRafRef, fadeSafetyRef, pendingFadeRef,
     objUrlRef, queueRef, trackRef, radioRef, radioSeedRef, mixSessionRef,
     nextTrackActionRef, prevTrackActionRef, sessionResumeRef,
     systemPausedRef, interruptPositionRef, interruptTrackIdRef,
-    quality, playbackMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
+    quality, playbackMode, prebufferMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
     setTrack, setPlaying, setTime, setPlaySrc, setLoadingAudio, setMediaInterrupted,
     setQueue, setRecent, setPlayingFrom, showToast, recordPlayStat, setMediaSessionState,
     playErrorRef, consecutiveFailsRef,
@@ -431,12 +420,13 @@ export default function App() {
         // Limpieza de registros corruptos (sin blob o de tamaño 0). Va al FINAL
         // y no bloquea nada: es mantenimiento, no un requisito para pintar la
         // biblioteca. Si borra algo, se refleja en `downloaded`.
-        try {
-          const bad = await offline.pruneInvalid();
-          if (bad && bad.length) {
-            setDownloaded(prev => { const n = new Set(prev); bad.forEach(id => n.delete(id)); return n; });
-          }
-        } catch {}
+        offline.schedulePrune?.(bad => {
+          if (bad.length) setDownloaded(prev => {
+            const next = new Set(prev);
+            bad.forEach(id => next.delete(id));
+            return next;
+          });
+        });
         // Recover from local image variants even without a network connection.
         try {
           const filled = await offline.backfillCovers({ coverFor: bestCoverFor });
@@ -453,16 +443,6 @@ export default function App() {
       } catch {}
       finally { downloadsHydratedRef.current = true; }
     })();
-    // Guardado del estado del reproductor (posición incluida). La posición se
-    // lee del store en el momento de guardar: suscribirla reactivamente aquí
-    // re-renderizaría App ~4 veces/seg con cada timeupdate.
-    const save = () => { try { const cur = persistRef.current; if (cur.track) localStorage.setItem('velocity.player', JSON.stringify({ ...cur, t: usePlayerStore.getState().time })); } catch {} };
-    const iv = setInterval(save, 3000);
-    const onHide = () => save();
-    window.addEventListener('pagehide', onHide);
-    window.addEventListener('beforeunload', onHide);
-    document.addEventListener('visibilitychange', onHide);
-    return () => { clearInterval(iv); window.removeEventListener('pagehide', onHide); window.removeEventListener('beforeunload', onHide); document.removeEventListener('visibilitychange', onHide); save(); };
   }, []);
 
   // ── Carga inicial tras autenticación ──
@@ -525,30 +505,15 @@ export default function App() {
 
   // ── Reanudación tras interrupción / zombie silencioso: useAudioResumeGuard ──
   useAudioResumeGuard({
-    audioRef, preloadAudioRef, preloadAudio2Ref,
+    audioRef,
     playingRef, selfPauseRef, systemPausedRef,
     reacquireInFlight, lastTimeRef, stuckCheckRef,
     bgLastCtRef, bgLastProgressRef,
-    preloadEpochRef, setPreloadEpoch,
     vol, getMachine, dispatchAudio,
     onStallTimeout: (failure) => stallRecoveryRef.current?.(failure),
   });
 
-  // ── Precargar la(s) siguiente(s) pista(s) al cambiar la actual o la cola ──
-  // Cubre el modo radio (la cola se llena después de play()) y garantiza que
-  // el cambio a la siguiente sea instantáneo (URL ya resuelta en el backend).
-  useEffect(() => {
-    const qualityMap = { high:'high', medium:'medium', low:'low', HQ:'high', Standard:'medium', FLAC:'low' };
-    const qParam = qualityMap[quality] || 'high';
-    const ids = queue.length ? queue : (track ? [track.id] : []);
-    prefetchNext(track?.id, ids, qParam);
-  }, [track?.id, queue, quality, playbackMode]);
-
-  // ── Precarga de audio según el modo persistido por el usuario ──
-  // En todos los modos se mantiene prefetchNext() para preparar la siguiente URL.
-  // La ruta directa queda limitada a las fuentes CDN confiables; proxy conserva HMAC.
   useTrackPrebuffer({
-    preloadAudioRef, preloadAudio2Ref, preloadEpochRef, preloadEpoch,
     track, queue, quality, downloaded, mode: prebufferMode, playbackMode, prefetchNext,
   });
 
@@ -669,7 +634,7 @@ export default function App() {
   const audioHandlers = useAudioElement({
     audioRef, effectCtxRef,
     systemPausedRef, selfPauseRef, playingRef, pendingFadeRef, trackRef,
-    consecutiveFailsRef, sustainedPlayRef, bgLastProgressRef,
+    playErrorRef, consecutiveFailsRef, sustainedPlayRef, bgLastProgressRef,
     mediaInterrupted, loadingAudio, playing, vol, quality,
     setTime, setDur, setTrack, setLoadingAudio, setPlaying,
     getMachine, dispatchAudio, applySessionResume, restoreInterruptPosition,
@@ -703,7 +668,7 @@ export default function App() {
   // Extraído a useCatalogNavigation (mismas firmas y cadenas de fallback).
   const {
     goMix, goWrapped, startAiDj, hydrateTracks,
-    goArtist, goToPlayingPlaylist, goAlbum, shareTrack,
+    goArtist, goToPlayingPlaylist, goAlbum, goPlaylist, shareTrack,
   } = useCatalogNavigation({
     setExpanded, setView, setOpenPlaylist, setTab,
     setDetailData, setDetailLoading, setCatVer,
@@ -751,7 +716,7 @@ export default function App() {
 
   // El % de progreso lo calculan los componentes que lo pintan (PlayerBar,
   // MiniPlayerBar, ExpandedPlayer) suscritos al store por selector; App no.
-  persistRef.current = { track: track || null, queue };
+
 
   // Estado de UI actual para el manejador global del botón "retroceder".
   const uiStateRef = useRef({});
@@ -809,7 +774,7 @@ export default function App() {
   const TabContent = (
     <>
       {tab === 'home' && <HomeTab T={T} play={play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />}
-      {tab === 'search' && <SearchTab T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={addSearch} removeSearch={removeSearch} goArtist={goArtist} goAlbum={goAlbum} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} backendDown={backendDown} setTab={setTab} />}
+      {tab === 'search' && <SearchTab T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={addSearch} removeSearch={removeSearch} goArtist={goArtist} goAlbum={goAlbum} goPlaylist={goPlaylist} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} backendDown={backendDown} setTab={setTab} />}
       {tab === 'library' && <LibraryTab T={T} play={play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={downloadMany} goAlbum={goAlbum} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={hydrateTracks} createPlaylist={createPlaylist} removeFromPlaylist={removeFromPlaylist} deletePlaylist={deletePlaylist} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} />}
       {tab === 'profile' && <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={onLogout} installApp={installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={addPalette} updatePalette={updatePalette} deletePalette={deletePalette} displayName={displayName} saveProfileName={saveProfileName} deleteAccount={deleteAccount} avatar={avatar} saveAvatar={saveAvatar} removeDownload={removeDownload} clearDownloads={clearDownloads} getDownloads={getDownloads} />}
     </>
@@ -830,16 +795,6 @@ export default function App() {
       onError={handleAudioError}
       onEnded={audioHandlers.onEnded}
     />
-      {/* Pre-buffer oculto de las siguientes 2 pistas (volume=0, nunca reproducen). */}
-      {/* muted=true causa throttle agresivo en mobile; volume=0 es respetado sin throttling. */}
-      {/* preload="metadata" (NO "auto"): con "auto" el navegador descargaba la */}
-      {/* pista ENTERA (~3MB) de las 2 siguientes en paralelo; a través del túnel */}
-      {/* del backend eso saturaba el ancho de banda y encolaba la resolución de */}
-      {/* la pista que el usuario sí quería oír (arranques de 20s+). El resolve ya */}
-      {/* se precalienta aparte (api.prefetchStream), así que basta con metadata */}
-      {/* para un arranque rápido sin ahogar el túnel. */}
-      <audio ref={preloadAudioRef} preload="metadata" style={{ position:'absolute', width:1, height:1, opacity:0, pointerEvents:'none' }} aria-hidden="true" tabIndex={-1} />
-      <audio ref={preloadAudio2Ref} preload="metadata" style={{ position:'absolute', width:1, height:1, opacity:0, pointerEvents:'none' }} aria-hidden="true" tabIndex={-1} />
     </>
   );
 
@@ -860,24 +815,11 @@ export default function App() {
     </div>
   ) : null;
 
-  // Banner de estado degradado: visible cuando el backend no responde.
-  const netDown = typeof navigator !== 'undefined' && navigator.onLine === false;
-  const offlineBanner = backendDown ? (
-    <div className="fade-up" style={{ position:'fixed', top:'env(safe-area-inset-top, 0px)', left:0, right:0, zIndex:125, display:'flex', alignItems:'center', gap:10, background:'var(--surf-0)', border:'1px solid var(--line)', borderBottom:`1px solid ${hex2rgba(T.accent,.3)}`, padding:'10px 16px', boxShadow:'0 4px 16px #0006' }}>
-      <Icon.WifiOff c={T.accent} sz={18} />
-      <div style={{ flex:1, minWidth:0 }}>
-        {/* Distinguir las dos causas: "sin internet" confundía cuando la red
-            del usuario funcionaba y lo caído era el servidor. */}
-        <div style={{ fontSize:12, fontWeight:800, color:'var(--txt-0)' }}>{netDown ? 'Sin conexión a internet' : 'Servidor no disponible'}</div>
-        <div style={{ fontSize:10, color:'var(--txt-2)', marginTop:1 }}>Tu biblioteca y descargas están disponibles. Búsqueda y streaming requieren conexión.</div>
-      </div>
-      <button onClick={() => { api.pingBackend().then(ok => { if (ok) { setBackendDown(false); showToast('Conexión restablecida'); } else showToast('El servidor sigue sin responder'); }); }} className="press" style={{ flexShrink:0, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:99, padding:'6px 14px', cursor:'pointer', color:'var(--txt-1)', fontSize:11, fontWeight:700 }}>Reintentar</button>
-    </div>
-  ) : null;
+  const offlineBanner = <OfflineBanner />;
 
   // Aviso visible de nueva versión: aparece en la parte superior con mayor visibilidad.
   const updateBanner = updateReady ? (
-    <div className="fade-up" style={{ position:'fixed', top:'env(safe-area-inset-top, 0px)', left:0, right:0, zIndex:130, display:'flex', alignItems:'center', gap:10, background:`linear-gradient(135deg, ${hex2rgba(T.accent,.97)}, ${hex2rgba(T.accent2,.97)})`, padding:'11px 16px', boxShadow:'0 6px 24px #000a', backdropFilter:'blur(12px)', WebkitBackdropFilter:'blur(12px)' }}>
+    <div className="fade-up" style={{ position:'relative', flexShrink:0, zIndex:130, display:'flex', alignItems:'center', gap:10, background:`linear-gradient(135deg, ${hex2rgba(T.accent,.97)}, ${hex2rgba(T.accent2,.97)})`, padding:'calc(11px + env(safe-area-inset-top, 0px)) 16px 11px', boxShadow:'0 6px 24px #000a', backdropFilter:'blur(12px)', WebkitBackdropFilter:'blur(12px)' }}>
       <div style={{ flex:1, minWidth:0 }}>
         <div style={{ fontSize:12.5, fontWeight:900, color:'#04060a' }}>Nueva versión disponible</div>
         <div style={{ fontSize:10, color:'#04060acc', marginTop:1 }}>Toca para actualizar ahora</div>
@@ -894,7 +836,7 @@ export default function App() {
   if (wide) {
     return (
       <div style={{ position:'relative', height:'100dvh', width:'100%', overflow:'hidden', background:'radial-gradient(circle at 25% 0%, #0d1320, #04060a 55%)', display:'flex', flexDirection:'column', fontFamily:'Inter,-apple-system,sans-serif' }}>
-        {audioEl}
+        {audioEl}{updateBanner}
         <div style={{ position:'absolute', top:-120, left:'40%', width:520, height:320, background:grad(T), filter:'blur(120px)', opacity:.12, pointerEvents:'none', zIndex:0 }} />
         <div style={{ flex:1, display:'flex', overflow:'hidden', minWidth:0, minHeight:0, position:'relative', zIndex:1 }}>
           <Sidebar tab={tab} setTab={setTab} nav={NAV} T={T} playlists={playlists} setOpenPlaylist={setOpenPlaylist} setView={setView} />
@@ -903,7 +845,7 @@ export default function App() {
           </main>
         </div>
         <PlayerBar {...playerProps} onExpand={() => setExpanded(true)} onMenu={setMenuTarget} onQueue={() => setShowQueue(true)} />
-        {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{updateBanner}{offlineBanner}{importModal}{importBanner}{importResultModal}
+        {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{offlineBanner}{importModal}{importBanner}{importResultModal}
         <Toast msg={toast} T={T} />
       </div>
     );
@@ -912,7 +854,7 @@ export default function App() {
   // ───────────── MÓVIL ─────────────
   return (
     <div style={{ position:'relative', height:'100dvh', width:'100%', overflow:'hidden', overflowX:'hidden', background:'radial-gradient(circle at 30% 0%, #0d1320, #04060a 60%)', display:'flex', flexDirection:'column', fontFamily:'Inter,-apple-system,sans-serif' }}>
-      {audioEl}
+      {audioEl}{updateBanner}
       <div style={{ position:'absolute', top:-60, left:'50%', transform:'translateX(-50%)', width:300, height:200, background:grad(T), filter:'blur(70px)', opacity:.16, pointerEvents:'none', zIndex:0 }} />
       <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0, minHeight:0, paddingTop:'calc(env(safe-area-inset-top, 12px) + 8px)', position:'relative', zIndex:1 }}>
         <main role="main" aria-label="Aplicación" style={{ flex:1, minHeight:0, overflowY:'auto', overflowX:'hidden', padding:'4px var(--pad-page) 0', width:'100%', minWidth:0, boxSizing:'border-box' }}>{Content}</main>
@@ -936,7 +878,7 @@ export default function App() {
           })}
         </div>
       </div>
-      {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{updateBanner}{offlineBanner}{importModal}{importBanner}{importResultModal}
+      {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{offlineBanner}{importModal}{importBanner}{importResultModal}
       <Toast msg={toast} T={T} />
     </div>
   );

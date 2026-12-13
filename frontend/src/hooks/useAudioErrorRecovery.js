@@ -19,8 +19,8 @@
  */
 import { api } from '../api.js';
 
-const MAX_PLAY_RETRIES = 1;
-const RETRY_DELAYS = [450];
+const MAX_PLAY_RETRIES = 2;
+const RETRY_DELAYS = [180, 450];
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
 
 export function useAudioErrorRecovery({
@@ -51,12 +51,13 @@ export function useAudioErrorRecovery({
       return;
     }
     // A13: sin intención de play → machine limpia, no auto-play.
+    if (directSource) api.recordDirectPlaybackFailure(rawSrc);
     if (getMachine().intent !== 'play') {
-      dispatchAudio({ type: 'PLAY_FAILED', reason: 'stale' });
+      dispatchAudio({ type: 'PLAY_FAILED', reason: 'stale', position:Number(a.currentTime) });
       playErrorRef.current = { id: null, n: 0 };
       return;
     }
-    if (directSource) api.recordDirectPlaybackFailure(rawSrc);
+    if (getMachine().focus === 'yielded' || getMachine().pendingGestureResume) return;
     const st = playErrorRef.current;
     const n = (st.id === cur) ? st.n : 0;
     const stalled = failure?.kind === 'stall' || (st.id === cur && st.kind === 'stall');
@@ -83,37 +84,43 @@ export function useAudioErrorRecovery({
       return;
     }
     // Reintentos solo con intención de play y con límite corto.
+    const q = QUALITY_MAP[quality] || 'high';
+    const sp = { artist:track.artist, title:track.title, id:cur, quality:q,
+      stream:track.source === 'soundcloud' ? track.stream : undefined };
+    const resumeAt = Number.isFinite(interruptedAt) && interruptedAt >= 0 &&
+      (!Number.isFinite(duration) || interruptedAt < duration - 2) ? interruptedAt : undefined;
+    const proxy = directSource && api.peekStreamUrl?.(sp, 5);
+    if (proxy && playingRef.current) {
+      setTrack(prev => prev?.id === cur ? {...prev,url:proxy} : prev);
+      dispatchAudio({ type:'STREAM_READY', trackId:cur, url:proxy, resumeAt });
+      api.reportPlaybackError({trackId:cur, errorCode:'DIRECT_FALLBACK_PROXY_MOUNTED',
+        errorMessage:'Switched to prepared proxy.'}).catch(() => {});
+      return;
+    }
     if (n < MAX_PLAY_RETRIES && !isBlob) {
       const attempt = n + 1;
-      playErrorRef.current = { id: cur, n: attempt, kind: stalled ? 'stall' : 'media_error' };
+      if (st.pending === rawSrc) return;
+      const retry = { id:cur, n:attempt, pending:rawSrc, kind:stalled ? 'stall' : 'media_error' };
+      playErrorRef.current = retry;
       setLoadingAudio(true);
       // Única re-resolución rápida para descartar una URL upstream ya vencida.
       const delay = RETRY_DELAYS[Math.min(attempt - 1, RETRY_DELAYS.length - 1)];
       setTimeout(async () => {
-        if (!audioRef.current || trackRef.current?.id !== cur) return;
+        if (playErrorRef.current !== retry || !audioRef.current || trackRef.current?.id !== cur) return;
+        delete retry.pending;
         if (!playingRef.current || getMachine().focus === 'yielded') { setLoadingAudio(false); return; }
         try {
-          const q = QUALITY_MAP[quality] || 'high';
-          const tk = trackRef.current || track;
-          const sp = {
-            artist: tk.artist, title: tk.title, id: tk.id, quality: q,
-            stream: (tk.source === 'soundcloud' && tk.stream) ? tk.stream : undefined,
-          };
-          // Pide una URL upstream fresca; sin forceRefresh solo se volvería a
-          // firmar la misma entrada vencida de StreamCache.
-          const base = await api.ensureStreamUrl(sp, { forceRefresh: true, playbackMode: 'proxy' });
+          const base = await api.ensureStreamUrl(sp, {forceRefresh:!directSource, playbackMode:'proxy'});
+          if (playErrorRef.current !== retry || audioRef.current !== a) return;
           if (trackRef.current?.id !== cur) return;
           if (!playingRef.current || getMachine().intent !== 'play' || getMachine().focus === 'yielded') { setLoadingAudio(false); return; }
           const url = base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now();
           // Reanudar donde se interrumpió si el elemento conoce la duración.
           // La fuente nueva se monta primero; USER_SEEK aplica el seek al nuevo src.
-          const canResume = Number.isFinite(interruptedAt) && interruptedAt >= 1.5
-            && Number.isFinite(duration) && interruptedAt < duration - 2;
           setTrack((prev) => (prev && prev.id === cur ? { ...prev, url } : prev));
           // STREAM_READY delega setSrc/load/play al pipeline unificado y
           // conserva el gate de playingRef para A13.
-          dispatchAudio({ type: 'STREAM_READY', trackId: cur, url });
-          if (canResume) dispatchAudio({ type: 'USER_SEEK', position: interruptedAt });
+          dispatchAudio({ type: 'STREAM_READY', trackId: cur, url, resumeAt });
           if (directSource) {
             api.reportPlaybackError({
               trackId: cur,
@@ -122,7 +129,12 @@ export function useAudioErrorRecovery({
             }).catch(() => {});
           }
         } catch (err) {
-          if (trackRef.current?.id !== cur || getMachine().intent !== 'play') return;
+          if (playErrorRef.current !== retry || trackRef.current?.id !== cur || !getMachine().intent
+            || getMachine().intent !== 'play' || getMachine().focus === 'yielded') return;
+          if (attempt < MAX_PLAY_RETRIES) {
+            handleAudioError({kind:failure?.kind, position:interruptedAt});
+            return;
+          }
           setLoadingAudio(false);
           dispatchAudio({ type: 'USER_PAUSE' });
           setPlaying(false);

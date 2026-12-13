@@ -366,6 +366,30 @@ test('A13: PLAY_FAILED con intent pause → clearSrc si stale, no play', () => {
   assert.ok(!hasEffect(effects, 'ensureStream'));
 });
 
+test('A13: fallo pausado conserva posición para el siguiente Play explícito', () => {
+  const base = {
+    ...initialState(),
+    intent: 'pause',
+    trackId: 't1',
+    srcStatus: 'ready',
+  };
+  const failed = reduce(base, { type: 'PLAY_FAILED', reason: 'stale', position: 32 });
+  assert.equal(failed.state.intent, 'pause');
+  assert.equal(failed.state.srcStatus, 'none');
+  assert.equal(failed.state.livePosition, 32);
+  assert.equal(failed.state.sessionPosition, 32);
+  assert.ok(hasEffect(failed.effects, 'clearSrc'));
+  assert.ok(!hasEffect(failed.effects, 'play'));
+  assert.ok(!hasEffect(failed.effects, 'ensureStream'));
+
+  const resumed = reduce(failed.state, { type: 'USER_PLAY' });
+  assert.ok(hasEffect(resumed.effects, 'ensureStream'));
+  const ready = reduce(resumed.state, {
+    type: 'STREAM_READY', trackId: 't1', url: '/api/stream-proxy?signed',
+  });
+  assert.equal(effectsOfType(ready.effects, 'seek')[0].position, 32);
+});
+
 // ── DOC_VISIBLE resume after yield ──
 
 test('A4/A7: DOC_VISIBLE con yield + intent play → clear yield, seek ancla, play', () => {
@@ -456,4 +480,33 @@ test('selectPlaySync: yielded+hidden=noop; own+hidden+play+ready=soft-play', () 
     ),
     'pause',
   );
+});
+
+test('A38 grants only native recovery for the current ready resource, never a stale JS play', () => {
+  const active = {...initialState(),trackId:'a',intent:'play',srcStatus:'ready'};
+  const hidden = reduce(active,{type:'DOC_HIDDEN',position:20}).state;
+  const yielded = reduce(hidden,{type:'EXTERNAL_PAUSE',position:20,hidden:true}).state;
+  assert.equal(yielded.focus,'yielded');
+  for (const event of [{type:'PLAYING'}, {type:'PLAYING',source:'native',trackId:'other'}])
+    assert.deepEqual(reduce(yielded,event).effects,[]);
+  const resumed = reduce(yielded,{type:'PLAYING',source:'native',trackId:'a',position:20});
+  assert.equal(resumed.state.focus,'own');
+  assert.equal(resumed.state.yieldPosition,null);
+  assert.equal(resumed.state.yieldTrackId,null);
+  assert.ok(resumed.effects.some(e => e.type === 'mediaSession' && e.state === 'playing'));
+  assert.ok(!hasEffect(resumed.effects,'play'));
+  const manual = reduce(yielded,{type:'USER_PLAY'});
+  assert.equal(manual.state.yieldPosition,null);
+  assert.equal(manual.state.yieldTrackId,null);
+  const visible = reduce(yielded,{type:'DOC_VISIBLE',currentTime:0});
+  const waiting = reduce(visible.state,{type:'GESTURE_REQUIRED',position:20}).state;
+  assert.equal(waiting.pendingGestureResume,true);
+  assert.equal(waiting.sessionPosition,20);
+  assert.equal(waiting.intent,'play');
+  assert.deepEqual(reduce(waiting,{type:'DOC_VISIBLE'}).effects,[]);
+  assert.equal(reduce(waiting,{type:'USER_PLAY'}).state.pendingGestureResume,false);
+  const stale = reduce(yielded,{type:'STREAM_STALE'}).state;
+  const refresh = reduce(stale,{type:'DOC_VISIBLE'});
+  assert.ok(hasEffect(refresh.effects,'ensureStream'));
+  assert.equal(refresh.state.sessionPosition,20);
 });

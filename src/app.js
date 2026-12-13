@@ -1,15 +1,17 @@
+import { clientIpKey } from './lib/clientIp.js';
 import cors from 'cors';
 import express from 'express';
 import compression from 'compression';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import YTMusic from 'ytmusic-api';
+import { registerMusicSearch } from './services/musicSearch.js';
 import { translateLyrics } from './services/lyricsTranslation.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 
 import { StreamCache } from './services/streamCache.js';
 import { searchTracks, MetadataError } from './services/metadataService.js';
 import { resolve as resolveAudio, ResolveError } from './services/audioResolver.js';
+import { createAudioPriority } from './services/audioPriority.js';
 import { createStreamProxyHandler } from './services/streamProxy.js';
 import { buildStatus } from './services/status.js';
 import { isFullResolutionAllowed } from './services/resolutionMode.js';
@@ -36,21 +38,6 @@ import {
   createDeezerCatalog,
 } from './services/deezerIntegration.js';
 import { loadDeezerConfig, validateConfig } from './extractors/deezerConfig.js';
-
-let _importClient = null;
-let _importClientInit = null;
-async function getImportClient() {
-  if (_importClient) return _importClient;
-  if (!_importClientInit) {
-    _importClientInit = (async () => {
-      const c = new YTMusic();
-      await c.initialize();
-      _importClient = c;
-      return c;
-    })();
-  }
-  return _importClientInit;
-}
 
 function extractPlaylistId(urlOrId) {
   const s = String(urlOrId || '').trim();
@@ -130,6 +117,7 @@ export function createApp(deps = {}) {
     // Inyectable para probar el proxy de carátulas sin tocar la red.
     fetchImpl = globalThis.fetch,
     playbackMetrics = null,
+    firstBlock = null,
     staticDir = path.join(__dirname, '..', 'public'),
   } = deps;
 
@@ -237,7 +225,7 @@ export function createApp(deps = {}) {
   // de ADMIN_KEY aunque la comparación sea timing-safe.
   const adminLimiter = createRateLimiter({ windowMs: 60_000, max: 30, message: 'Demasiadas peticiones admin. Espera un minuto.' });
   app.use('/api/auth', authLimiter);
-  for (const p of ['/api/search', '/api/search/all', '/api/resolve', '/api/radio', '/api/artist', '/api/album', '/api/lyrics']) {
+  for (const p of ['/api/search', '/api/search/all', '/api/playlist', '/api/resolve', '/api/radio', '/api/artist', '/api/album', '/api/lyrics']) {
     app.use(p, apiLimiter);
   }
   app.use('/api/admin', adminLimiter);
@@ -399,17 +387,22 @@ export function createApp(deps = {}) {
 
   // Resolver compartido para /api/resolve y el proxy. `opts.forceRefresh` re-resuelve
   // ignorando la caché (para recuperarse de URLs de audio expiradas/403).
-  const doResolve = (params, opts = {}) =>
-    resolveAudio(params, {
+  const priority = createAudioPriority(playbackMetrics ? sample => console.log('[staging-queue]', JSON.stringify(sample)) : null);
+  const doResolve = (params, opts = {}) => {
+    const deadline = Date.now() + (opts.timeoutMs ?? resolveTimeoutMs);
+    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    const combined = opts.signal ? AbortSignal.any([signal, opts.signal]) : signal;
+    return priority('resolve', !!opts.background, combined, () => resolveAudio(params, {
       cache,
       mode: getActiveMode(),
       extractorImpl,
       deezerExtractorImpl: activeDeezerExtractor,
       catalogImpl,
-      timeoutMs: Number.isFinite(opts.timeoutMs) ? Math.max(1, opts.timeoutMs) : resolveTimeoutMs,
+      timeoutMs: Math.max(1, deadline - Date.now()),
       forceRefresh: !!opts.forceRefresh,
-      signal: opts.signal,
-    });
+      signal: combined,
+    }));
+  };
 
   // Caché de búsqueda en memoria (resultados, no audio). TTL 5 minutos, máx 200 entradas.
   const searchCache = new Map();
@@ -425,6 +418,7 @@ export function createApp(deps = {}) {
   };
 
   // ---- Metadatos ----
+  registerMusicSearch(app, deps.musicSearchImpl);
   app.get('/api/search', async (req, res) => {
     const qRaw = String(req.query.q ?? '').trim();
     const cacheKey = `${qRaw}|${req.query.limit ?? ''}`;
@@ -773,8 +767,12 @@ export function createApp(deps = {}) {
         stream,
         videoId,
         quality,
-      });
-      if (result.status === 302) return res.redirect(302, result.url);
+      }, {background:true});
+      if (result.status === 302) {
+        firstBlock?.warm(result.url);
+        void firstBlock?.complete?.(result.url, {videoId, quality}, {priority, background:true});
+        return res.redirect(302, result.url);
+      }
       // Degradado en tiempo de petición.
       return res.status(503).json({ error: result.message });
     } catch (err) {
@@ -886,6 +884,7 @@ export function createApp(deps = {}) {
       res.once('close', onResponseClose);
       try {
         const result = await doResolve(params, {
+          background: ['download','prefetch'].includes(req.query.purpose),
           timeoutMs,
           forceRefresh: req.query.refresh === '1',
           signal: abortController.signal,
@@ -909,12 +908,17 @@ export function createApp(deps = {}) {
           if (
             playbackMode !== 'proxy'
             && isTrustedDirectPlaybackUrl(result.url, provider)
+            && new URL(result.url).searchParams.get('ip') === clientIpKey(req)
           ) {
             const directExpiresAt = directPlaybackExpiresAt(result.url);
             if (directExpiresAt) {
               prepared.directUrl = result.url;
               prepared.directExpiresAt = directExpiresAt;
             }
+          }
+          if (req.query.purpose !== 'download' && req.query.purpose !== 'url-only') {
+            firstBlock?.warm(result.url, sig);
+            void firstBlock?.complete?.(result.url, params, {priority, background:req.query.purpose === 'prefetch'});
           }
           return res.json(prepared);
         }
@@ -953,6 +957,7 @@ export function createApp(deps = {}) {
   // ---- Proxy de streaming (firma HMAC en query; NO rate-limit; NO gzip) ----
   const streamProxyHandler = createStreamProxyHandler({
     resolveUrl: (params, opts) => doResolve(params, opts),
+    priority, firstBlock, fetchImpl,
     playbackMetrics,
   });
   app.get('/api/stream-proxy', (req, res, next) => {
@@ -1241,7 +1246,8 @@ export function createApp(deps = {}) {
         return res.status(400).json({ error: 'URL de playlist inválida.' });
       }
       try {
-        const yt = await getImportClient();
+        const { getClientSafe } = await import('./extractors/ytmusic.js');
+        const yt = await getClientSafe();
         const playlistInfo = await yt.getPlaylist(playlistId);
         const videos = await yt.getPlaylistVideos(playlistId);
         const mappedTracks = (videos || []).map(v => {
@@ -1265,7 +1271,7 @@ export function createApp(deps = {}) {
           tracks: mappedTracks
         });
       } catch (err) {
-        console.error('Error importing playlist:', err);
+        console.error('Error importing playlist:', err?.name || 'error');
         res.status(502).json({ error: 'No se pudo obtener la información de la playlist de YouTube Music.' });
       }
     }));
@@ -1291,7 +1297,9 @@ export function createApp(deps = {}) {
       if (statsRepo) statsRepo.incr('plays').catch(() => {});
       if (userRepo && typeof userRepo.recordPlay === 'function') userRepo.recordPlay(req.userId).catch(() => {});
       const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
-      res.status(201).json(await historyService.record(req.userId, (req.body || {}).trackId, undefined, userAgent));
+      const { trackId, playedAt } = req.body || {};
+      const at = Number.isSafeInteger(playedAt) && playedAt > 0 && playedAt <= Date.now() ? playedAt : undefined;
+      res.status(201).json(await historyService.record(req.userId, trackId, at, userAgent));
     }, HistoryError));
   }
 

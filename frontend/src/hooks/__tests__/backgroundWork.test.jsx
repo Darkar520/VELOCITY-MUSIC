@@ -41,3 +41,16 @@ it('does not poll app versions while hidden and deduplicates return/focus checks
   expect(fetchMock).toHaveBeenCalledOnce();
   script.remove();
 });
+
+it('keeps an available update pending across non-manual pauses', async () => {
+  vi.useFakeTimers();
+  const beforeUpdate = vi.fn();
+  const { result, rerender } = renderHook(({playing}) => useAppUpdate({playing,beforeUpdate}), { initialProps:{playing:true} });
+  const { act } = await import('@testing-library/react');
+  act(() => result.current.setUpdateReady(true));
+  rerender({playing:false});
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(beforeUpdate).not.toHaveBeenCalled();
+  expect(result.current.updateReady).toBe(true);
+  vi.useRealTimers();
+});

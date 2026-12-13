@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMediaContinuation} from '../src/services/mediaContinuation.js';
+import {createAudioPriority} from '../src/services/audioPriority.js';
+
+const initial = 'https://media.googlevideo.com/videoplayback?c=WEB_REMIX&itag=251&clen=750000&mime=audio%2Fwebm&lmt=2017&expire=2200000000';
+const alternate = initial.replace('WEB_REMIX','TVHTML5');
+const params = {videoId:'abcdefghijk',quality:'high'};
+const opts = {priority:createAudioPriority(),background:true};
+const ok = () => new Response('x',{status:206,headers:{'content-range':'bytes 749999-749999/750000'}});
+const reject = () => new Response(null,{status:403});
+
+test('Music continuation checks the last byte, shares work and expires validated sources', async () => {
+  let time = 1000;
+  const events = [];
+  const complete = createMediaContinuation({
+    now:()=>time,
+    fetchImpl:async (url, options) => {
+      assert.equal(options.redirect,'error');
+      assert.equal(options.headers.Range,'bytes=749999-749999');
+      events.push(url);
+      return url === initial ? reject() : ok();
+    },
+    extract:async args => { assert.deepEqual(args,params); return alternate; },
+  });
+  const read = () => complete(initial,params,opts);
+  assert.deepEqual(await Promise.all([read(),read()]),[alternate,alternate]);
+  assert.equal(await read(),alternate);
+  assert.deepEqual(events,[initial,alternate]);
+  time += 300001;
+  assert.equal(await read(),alternate);
+  assert.equal(events.length,4);
+});
+
+test('A mismatched encoding, length, revision, expiry, or unverified response cannot resume a partial', async () => {
+  for (const candidate of [alternate.replace('251','250'), alternate.replace('750000','750001'),
+    alternate.replace('2017','2018'), alternate.replace('2200000000','1'), alternate.replace('webm','mp4'),
+    alternate.replace('https:', 'http:'), alternate, null]) {
+    const complete = createMediaContinuation({
+      fetchImpl:async url => url === initial ? reject() : url === alternate ? new Response('x') : ok(),
+      extract:async () => candidate,
+    });
+    assert.equal(await complete(initial,params,opts),null);
+  }
+});
+
+test('Valid Music ranges do not invoke a second extractor and unrelated sources are untouched', async () => {
+  let probes = 0;
+  let extractions = 0;
+  const complete = createMediaContinuation({
+    fetchImpl:async () => { probes++; return ok(); },
+    extract:async () => { extractions++; },
+  });
+  assert.equal(await complete(initial,params,opts), initial);
+  assert.equal(await complete(alternate,params,opts), alternate);
+  assert.equal(probes,1);
+  assert.equal(extractions,0);
+});

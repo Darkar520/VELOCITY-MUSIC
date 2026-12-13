@@ -11,6 +11,7 @@
  */
 
 import YTMusic from 'ytmusic-api';
+import { parseYtmSearch, parseSuggestions, parsePlaylistPage } from '../lib/ytmSearchParser.js';
 import { verifiedArtistProfile } from '../lib/artistRelations.js';
 import { artistDiscographyCards, artistDiscographyEndpoints, artistTopSongsEndpoint, artistTopSongsItems, mapArtistDiscographyItems, mapArtistTopSongs } from '../lib/artistDiscography.js';
 import { belongsToArtist, exactArtistMatch, rankAlbumsByTopSongs, rankArtistResults } from '../lib/catalogSearchRanking.js';
@@ -81,7 +82,7 @@ async function getClient() {
  * que dos llamadas concurrentes al catch comparten una única Promise de reintento
  * (sin doble instancia).
  */
-async function getClientSafe() {
+export async function getClientSafe() {
   try {
     return await getClient();
   } catch {
@@ -988,6 +989,56 @@ export async function searchMoreYTMusic(query, type, continuation) {
 
 export function createYTMusicSearchAll() { return (query, limit) => searchAllYTMusic(query, limit); }
 export function createYTMusicSearchMore() { return (query, type, continuation) => searchMoreYTMusic(query, type, continuation); }
+
+// The shared client owns initialization. Locale is request-local, even when
+// two searches in different languages use the same connection pool.
+export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal) {
+  const client = await getClientSafe();
+  signal.throwIfAborted();
+  if (kind === 'next') {
+    const rows = await client.getUpNexts(id);
+    return {tracks:rows.map(mapUpNext).filter(t => t.id && t.title && t.id !== id)};
+  }
+  const clientVersion = client.config.INNERTUBE_CLIENT_VERSION;
+  async function request(endpoint, body, token) {
+    const query = new URLSearchParams({prettyPrint:'false'});
+    if (token) {
+      query.set('continuation',token);
+      query.set('ctoken',token);
+    }
+    const response = await fetch('https://music.youtube.com/youtubei/v1/' + endpoint + '?' + query, {
+      method:'POST', signal, redirect:'error',
+      headers:{'content-type':'application/json','x-youtube-client-name':'67','x-youtube-client-version':clientVersion},
+      body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion,hl,gl}},...body}),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('No se pudo consultar YouTube Music.');
+    }
+    return response.json();
+  }
+  if (kind === 'suggestions') {
+    return {items:parseSuggestions(await request('music/get_search_suggestions', {input:q}))};
+  }
+  if (kind === 'playlist') {
+    const playlistId = id.replace(/^VL/, '');
+    const browseId = playlistId.startsWith('MPSP') ? playlistId : 'VL' + playlistId;
+    const first = parsePlaylistPage(await request('browse',{browseId}));
+    const seen = new Set();
+    let token = first.continuation;
+    while (token) {
+      if (seen.has(token) || seen.size >= 100) throw new Error('Paginación de lista inválida.');
+      seen.add(token);
+      const page = parsePlaylistPage(await request('browse',{},token));
+      first.tracks.push(...page.tracks);
+      token = page.continuation;
+    }
+    if (!first.tracks.length && !first.name) throw new Error('Lista no disponible.');
+    return {playlistId,name:first.name,cover:first.cover,tracks:first.tracks};
+  }
+  const body = kind === 'more' ? {} : {query:q, ...(params ? {params} : {})};
+  return parseYtmSearch(await request('search',body,continuation));
+}
 
 // Eager initialization on module load.
 // startInit() arranca la inicialización inmediatamente al importar el módulo,

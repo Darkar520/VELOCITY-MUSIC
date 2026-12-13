@@ -11,6 +11,7 @@
     "start": "node server.js",
     "start:cluster": "node cluster.js",
     "start:staging": "node scripts/start-staging.js",
+    "rotate:jwt-secret": "node scripts/rotate-jwt-secret.js",
     "dev": "node --watch server.js",
     "build": "cd frontend && npm install && npm run build",
     "test": "node --test test/*.test.js",
@@ -19,6 +20,7 @@
     "verify": "node --test test/*.test.js && cd frontend && npm run build",
     "preflight": "powershell -ExecutionPolicy Bypass -File scripts/preflight.ps1",
     "setup:hooks": "git config core.hooksPath .githooks",
+    "setup:extractor:python": "node scripts/setup-python-audio.js",
     "setup:extractor:fast": "node scripts/install-fast-ytdlp.js",
     "db:init": "node src/db/init.js",
     "db:migrate": "node scripts/migrate-json-to-pg.js"
@@ -31,6 +33,7 @@
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^9.0.3",
     "pg": "^8.12.0",
+    "youtubei.js": "18.3.0",
     "ytmusic-api": "^5.3.1"
   },
   "devDependencies": {
