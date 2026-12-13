@@ -18,6 +18,7 @@ export function useMediaSession({
   const setMediaSessionState = (state, positionHint) => {
     const session = navigator.mediaSession;
     if (!session) return;
+    if (state === 'playing' && (audioRef.current?.paused || usePlayerStore.getState().getMachineState().focus === 'yielded')) state = 'paused';
     try { session.playbackState = state; } catch {}
     const duration = audioRef.current?.duration;
     if (Number.isFinite(duration) && duration > 0 && Number.isFinite(positionHint)) {

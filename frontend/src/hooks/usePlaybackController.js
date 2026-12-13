@@ -13,7 +13,7 @@ import * as offline from '../offline.js';
 import { slimTrack } from '../helpers.js';
 import { mergeRadioTail } from '../radioNext.js';
 import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '../catalog.js';
-import { isDocumentVisible, shouldFadeIn } from '../audioContinuity.js';
+import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioContinuity.js';
 import { runAudioEffects, bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
@@ -121,7 +121,18 @@ export function usePlaybackController(deps) {
         : null;
   }, [playingRef, systemPausedRef, interruptPositionRef, interruptTrackIdRef, sessionResumeRef]);
 
+  const gestureRef = useRef(null);
   const dispatchAudio = useCallback((event) => {
+    const store = usePlayerStore.getState();
+    const machine = getMachine();
+    if (event.type === 'DOC_VISIBLE' && (!isDocumentVisible() || machine.pendingGestureResume)) return machine;
+    if (['TRACK_SET','USER_PAUSE','USER_PLAY','ENDED'].includes(event.type)) gestureRef.current?.abort();
+    if ((event.type === 'DOC_VISIBLE' || event.type === 'USER_PLAY') && machine.srcStatus === 'ready') {
+      const src = audioRef.current?.getAttribute?.('src');
+      if (src && /[?&](?:expire|exp)=/.test(src) && !isStreamUrlFresh(src)) {
+        store.dispatchPolicy({type:'STREAM_STALE', position:event.currentTime ?? store.time});
+      }
+    }
     if (isManualOffline() && event.type === 'STREAM_READY' && !/^(blob:|data:)/.test(event.url)) return getMachine();
     const { state } = usePlayerStore.getState().dispatchPolicy(event);
     syncMirrorsFromMachine(state);
@@ -163,8 +174,17 @@ export function usePlaybackController(deps) {
     },
     onPlayFail: (err) => {
       if (err?.name === 'NotAllowedError') {
-        dispatchAudio({ type: 'USER_PAUSE' });
-        showToast?.('Toca de nuevo para reproducir');
+        const m = getMachine();
+        dispatchAudio({ type:'GESTURE_REQUIRED', position:audioRef.current?.currentTime || m.livePosition });
+        gestureRef.current?.abort();
+        const gesture = new AbortController();
+        gestureRef.current = gesture;
+        document.addEventListener('pointerdown', () => {
+          if (isDocumentVisible() && getMachine().trackId === m.trackId && getMachine().pendingGestureResume) {
+            dispatchAudio({type:'USER_PLAY'});
+          }
+        }, {once:true, capture:true, signal:gesture.signal});
+        showToast?.('Toca para continuar');
         return;
       }
       dispatchAudio({ type: 'PLAY_FAILED', reason: err?.name || 'play' });
@@ -176,6 +196,7 @@ export function usePlaybackController(deps) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      gestureRef.current?.abort();
       bumpAudioEpoch(effectCtxRef.current);
       resolveAbortRef.current?.abort();
       const prefetchRequest = prefetchRequestRef.current;

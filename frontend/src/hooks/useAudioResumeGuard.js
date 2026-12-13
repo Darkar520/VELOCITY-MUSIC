@@ -58,6 +58,7 @@ export function useAudioResumeGuard({
       timers.add(timer);
     };
     const tryResume = () => {
+      if (!isDocumentVisible() || getMachine().pendingGestureResume) return;
       const a = audioRef.current;
       if (!a) return;
       // One nearly identical sample on focus is not evidence of a stopped

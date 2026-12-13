@@ -224,3 +224,21 @@ cd frontend && npm run build
 | Seek libre / pista desde 0 | ancla de yield aplicada siempre | `canRestoreInterruptPosition` |
 | Resume al reabrir app | ancla de yield / URL caducada | `shouldApplySessionResume` + `isStreamUrlFresh` |
 | UI pausada al reabrir | auto-`play()` en `handleAudioError` | `playingRef` gate (A13) |
+
+## A38 · Recuperación del foco en una PWA
+
+Con foco transitorio (AUDIOFOCUS_LOSS_TRANSIENT), algunos sistemas reanudan el
+elemento al recuperar el foco. Al ceder, se cancelan los intentos JS pendientes
+sin repetir pause() sobre un elemento ya pausado. Solo un evento playing de la
+fuente cargada actual, con intención de reproducir y elemento activo, confirma
+esa reanudación. Una promesa JS anterior sigue invalidada por secuencia y época.
+
+Con pérdida permanente (AUDIOFOCUS_LOSS), el navegador puede exigir volver a
+Velocity o pulsar Play desde los auriculares. Se conserva la posición y se
+renueva la fuente caducada. Si el navegador exige interacción se muestra
+«Toca para continuar». A7 sigue prohibiendo play() oculto tras ceder el foco.
+Los tests verifican el contrato del adaptador. El comportamiento de cada SO
+y aplicación externa requiere la matriz física indicada arriba.
+
+La actualización de la PWA es manual. La versión v109 se introdujo con el modo
+offline para que las solicitudes del worker respeten la misma preferencia.

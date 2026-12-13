@@ -1,6 +1,6 @@
 import { useConnection } from './hooks/useConnection.js';
 import { OfflineBanner } from './components/Connection.jsx';
-import { watchPlayer } from './playerSnapshot.js';
+import { watchPlayer, flushPlayer } from './playerSnapshot.js';
 import { saveLocal, capStats, stripLocalImageUrl } from './storage.js';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api, isAuthed, setOnUnauthorized, getToken } from './api.js';
@@ -251,7 +251,7 @@ export default function App() {
   const {
     updateReady, setUpdateReady, applyUpdate,
     installEvt, installApp, isIOS, isStandalone,
-  } = useAppUpdate({ playing });
+  } = useAppUpdate({ beforeUpdate: () => flushPlayer(usePlayerStore, audioRef.current) });
 
   const audioRef = useRef(null);
   useEffect(() => watchPlayer(usePlayerStore, audioRef), []);
@@ -424,12 +424,13 @@ export default function App() {
         // Limpieza de registros corruptos (sin blob o de tamaño 0). Va al FINAL
         // y no bloquea nada: es mantenimiento, no un requisito para pintar la
         // biblioteca. Si borra algo, se refleja en `downloaded`.
-        try {
-          const bad = await offline.pruneInvalid();
-          if (bad && bad.length) {
-            setDownloaded(prev => { const n = new Set(prev); bad.forEach(id => n.delete(id)); return n; });
-          }
-        } catch {}
+        offline.schedulePrune?.(bad => {
+          if (bad.length) setDownloaded(prev => {
+            const next = new Set(prev);
+            bad.forEach(id => next.delete(id));
+            return next;
+          });
+        });
         // Recover from local image variants even without a network connection.
         try {
           const filled = await offline.backfillCovers({ coverFor: bestCoverFor });
@@ -652,7 +653,7 @@ export default function App() {
   const audioHandlers = useAudioElement({
     audioRef, effectCtxRef,
     systemPausedRef, selfPauseRef, playingRef, pendingFadeRef, trackRef,
-    consecutiveFailsRef, sustainedPlayRef, bgLastProgressRef,
+    playErrorRef, consecutiveFailsRef, sustainedPlayRef, bgLastProgressRef,
     mediaInterrupted, loadingAudio, playing, vol, quality,
     setTime, setDur, setTrack, setLoadingAudio, setPlaying,
     getMachine, dispatchAudio, applySessionResume, restoreInterruptPosition,

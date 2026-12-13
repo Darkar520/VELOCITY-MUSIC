@@ -12,6 +12,7 @@ import {
 export function initialState() {
   return {
     intent: 'pause',
+    pendingGestureResume: false,
     focus: 'own',
     trackId: null,
     livePosition: 0,
@@ -28,7 +29,7 @@ export function initialState() {
  */
 export function selectPlaySync(state, { visible, audioPaused } = {}) {
   return playSyncStrategy({
-    playing: state.intent === 'play',
+    playing: state.intent === 'play' && !state.pendingGestureResume,
     hasSrc: state.srcStatus === 'ready',
     yieldedFocus: state.focus === 'yielded',
     visible: visible === true,
@@ -39,7 +40,7 @@ export function selectPlaySync(state, { visible, audioPaused } = {}) {
 // Re-evaluated at effect execution and completion, including delayed promises.
 // Only USER_PLAY / DOC_VISIBLE may reclaim focus after an interruption.
 export function canStartPlayback(state) {
-  return state.intent === 'play' && state.focus !== 'yielded';
+  return state.intent === 'play' && state.focus !== 'yielded' && !state.pendingGestureResume;
 }
 
 function push(effects, effect) {
@@ -52,6 +53,9 @@ function push(effects, effect) {
  * @returns {{ state: ReturnType<typeof initialState>, effects: object[] }}
  */
 export function reduce(state, event) {
+  if (state.pendingGestureResume && ['TRACK_SET','USER_PAUSE','USER_PLAY','HYDRATE','ENDED'].includes(event.type)) {
+    state = { ...state, pendingGestureResume:false };
+  }
   const effects = [];
   let next = state;
 
@@ -119,6 +123,9 @@ export function reduce(state, event) {
         ...state,
         intent: 'play',
         focus: 'own',
+        yieldPosition: null,
+        yieldTrackId: null,
+        sessionPosition: state.srcStatus !== 'ready' ? state.yieldPosition ?? state.sessionPosition : state.sessionPosition,
       };
       push(effects, {
         type: 'syncReact',
@@ -197,7 +204,9 @@ export function reduce(state, event) {
         // (re-sign mid-play). Tras TRACK_SET srcStatus es 'none': SIEMPRE 0,
         // aunque un PLAYING residual haya contaminado livePosition.
         let seekTo = null;
-        if (state.sessionPosition != null && state.sessionPosition >= 1.5) {
+        if (Number.isFinite(event.resumeAt) && event.resumeAt >= 0) {
+          seekTo = event.resumeAt;
+        } else if (state.sessionPosition != null && state.sessionPosition >= 1.5) {
           seekTo = state.sessionPosition;
         } else if (
           state.focus === 'yielded' &&
@@ -232,8 +241,18 @@ export function reduce(state, event) {
       break;
     }
 
+    case 'GESTURE_REQUIRED': {
+      if (state.intent !== 'play' || state.focus === 'yielded') break;
+      const position = state.sessionPosition ?? event.position ?? state.livePosition;
+      next = { ...state, pendingGestureResume:true, livePosition:position, sessionPosition:position };
+      push(effects, {type:'syncReact', patch:{playing:false, loadingAudio:false, time:position}});
+      push(effects, {type:'mediaSession', state:'paused', position});
+      break;
+    }
+
     case 'STREAM_STALE': {
-      next = { ...state, srcStatus: 'stale' };
+      next = { ...state, srcStatus: 'stale',
+        sessionPosition: state.yieldPosition ?? state.sessionPosition ?? event.position ?? state.livePosition };
       push(effects, { type: 'clearSrc' });
       break;
     }
@@ -324,7 +343,7 @@ export function reduce(state, event) {
     }
 
     case 'DOC_VISIBLE': {
-      if (state.intent !== 'play') break;
+      if (state.intent !== 'play' || state.pendingGestureResume) break;
       const currentTime = Number.isFinite(event.currentTime) ? event.currentTime : state.livePosition;
 
       if (state.focus === 'yielded') {
@@ -354,8 +373,9 @@ export function reduce(state, event) {
           patch: { mediaInterrupted: false, playing: true },
         });
       } else if (state.srcStatus === 'ready') {
-        // re-assert play if needed
         push(effects, { type: 'play' });
+      } else if (state.srcStatus === 'stale' && state.trackId) {
+        push(effects, { type: 'ensureStream', trackId: state.trackId });
       }
       break;
     }
@@ -369,7 +389,9 @@ export function reduce(state, event) {
     }
 
     case 'PLAYING': {
-      if (!canStartPlayback(state)) break;
+      const nativeResume = event.source === 'native' && state.focus === 'yielded'
+        && state.intent === 'play' && state.srcStatus === 'ready' && !state.pendingGestureResume;
+      if (!nativeResume && !canStartPlayback(state)) break;
       // Ignorar eventos del <audio> de la pista anterior (solape / race).
       if (event.trackId != null && state.trackId && String(event.trackId) !== String(state.trackId)) {
         break;
@@ -381,7 +403,9 @@ export function reduce(state, event) {
       const position = Number.isFinite(event.position) ? event.position : state.livePosition;
       next = {
         ...state,
-        focus: state.focus === 'yielded' ? 'own' : state.focus,
+        focus: 'own',
+        yieldPosition: null,
+        yieldTrackId: null,
         livePosition: position,
         // consumir session una vez estamos tocando cerca de ella
         sessionPosition:

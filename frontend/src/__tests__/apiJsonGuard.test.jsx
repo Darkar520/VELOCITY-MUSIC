@@ -46,12 +46,21 @@ describe('api.jsonOrThrow: cuerpos no-JSON y 401', () => {
     await expect(api.status()).resolves.toEqual({});
   });
 
+  it('un 401 vacío, HTML o JSON del intermediario conserva el token', async () => {
+    setToken('session');
+    for (const body of ['', '<html>', '{"error":"upstream"}']) {
+      global.fetch = vi.fn(async () => new Response(body,{status:401, headers:{'content-type':'application/json'}}));
+      await expect(api.favorites()).rejects.toMatchObject({status:401});
+      expect(getToken()).toBe('session');
+    }
+  });
+
   it('un 401 auténtico limpia el token y notifica una sola vez por llamada', async () => {
     setToken('tok-muerto');
     let fired = 0;
     setOnUnauthorized(() => { fired += 1; });
     global.fetch = vi.fn(async () => new Response(
-      JSON.stringify({ error: 'sesión inválida' }),
+      JSON.stringify({ code:'SESSION_INVALID', error: 'sesión inválida' }),
       { status: 401, headers: { 'Content-Type': 'application/json' } },
     ));
 

@@ -435,3 +435,14 @@ export async function pruneInvalid() {
   for (const id of bad) await deleteTrack(id);
   return bad;
 }
+
+export function schedulePrune(onDone) {
+  const key = 'velocity.lastPrune';
+  try {
+    if (Date.now() - Number(localStorage.getItem(key)) < 86400000) return;
+    localStorage.setItem(key, String(Date.now()));
+  } catch { return; }
+  const run = () => pruneInvalid().then(onDone).catch(() => {});
+  if (globalThis.requestIdleCallback) requestIdleCallback(run, { timeout: 15000 });
+  else setTimeout(run, 5000);
+}

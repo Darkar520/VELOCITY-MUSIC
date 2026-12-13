@@ -106,7 +106,11 @@ async function jsonOrThrow(res, signal) {
     }
   }
   if (!res.ok) {
-    if (res.status === 401) { setToken(null); if (_onUnauthorized) _onUnauthorized(); }
+    if (res.status === 401 && getToken() && /^application\/json\b/i.test(res.headers?.get?.('content-type') || '')
+      && data?.code === 'SESSION_INVALID') {
+      setToken(null);
+      _onUnauthorized?.();
+    }
     throw Object.assign(new Error((data && data.error) || res.statusText), {
       status: res.status,
       data,

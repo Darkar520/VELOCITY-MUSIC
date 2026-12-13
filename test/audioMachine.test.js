@@ -481,3 +481,32 @@ test('selectPlaySync: yielded+hidden=noop; own+hidden+play+ready=soft-play', () 
     'pause',
   );
 });
+
+test('A38 grants only native recovery for the current ready resource, never a stale JS play', () => {
+  const active = {...initialState(),trackId:'a',intent:'play',srcStatus:'ready'};
+  const hidden = reduce(active,{type:'DOC_HIDDEN',position:20}).state;
+  const yielded = reduce(hidden,{type:'EXTERNAL_PAUSE',position:20,hidden:true}).state;
+  assert.equal(yielded.focus,'yielded');
+  for (const event of [{type:'PLAYING'}, {type:'PLAYING',source:'native',trackId:'other'}])
+    assert.deepEqual(reduce(yielded,event).effects,[]);
+  const resumed = reduce(yielded,{type:'PLAYING',source:'native',trackId:'a',position:20});
+  assert.equal(resumed.state.focus,'own');
+  assert.equal(resumed.state.yieldPosition,null);
+  assert.equal(resumed.state.yieldTrackId,null);
+  assert.ok(resumed.effects.some(e => e.type === 'mediaSession' && e.state === 'playing'));
+  assert.ok(!hasEffect(resumed.effects,'play'));
+  const manual = reduce(yielded,{type:'USER_PLAY'});
+  assert.equal(manual.state.yieldPosition,null);
+  assert.equal(manual.state.yieldTrackId,null);
+  const visible = reduce(yielded,{type:'DOC_VISIBLE',currentTime:0});
+  const waiting = reduce(visible.state,{type:'GESTURE_REQUIRED',position:20}).state;
+  assert.equal(waiting.pendingGestureResume,true);
+  assert.equal(waiting.sessionPosition,20);
+  assert.equal(waiting.intent,'play');
+  assert.deepEqual(reduce(waiting,{type:'DOC_VISIBLE'}).effects,[]);
+  assert.equal(reduce(waiting,{type:'USER_PLAY'}).state.pendingGestureResume,false);
+  const stale = reduce(yielded,{type:'STREAM_STALE'}).state;
+  const refresh = reduce(stale,{type:'DOC_VISIBLE'});
+  assert.ok(hasEffect(refresh.effects,'ensureStream'));
+  assert.equal(refresh.state.sessionPosition,20);
+});

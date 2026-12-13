@@ -257,7 +257,7 @@ test('GET /api/playback/prepare autentica, resuelve y firma antes de devolver la
 });
 
 test('GET /api/playback/prepare exposes a trusted direct URL only in experimental modes and retains signed proxy', async () => {
-  const sourceUrl = `https://rr1.googlevideo.com/videoplayback?expire=${Math.floor(Date.now() / 1000) + 900}&mime=audio%2Fwebm`;
+  const sourceUrl = `https://rr1.googlevideo.com/videoplayback?ip=127.0.0.1&expire=${Math.floor(Date.now() / 1000) + 900}&mime=audio%2Fwebm`;
   const app = buildTestApp({ extractorImpl: async () => sourceUrl });
   const token = await loginToken(app, 'direct-prepare@example.com');
   const params = { artist: 'A', title: 'B', id: 'v1', quality: 'high' };
@@ -276,6 +276,11 @@ test('GET /api/playback/prepare exposes a trusted direct URL only in experimenta
     .query({ ...params, playbackMode: 'direct-experimental' })
     .expect(200);
   assert.equal(experimental.body.directUrl, sourceUrl);
+  const mobile = await request(app).get('/api/playback/prepare')
+    .set('Authorization', 'Bearer ' + token).set('CF-Connecting-IP', '192.0.2.30')
+    .query({ ...params, playbackMode:'auto' }).expect(200);
+  assert.equal(mobile.body.directUrl, undefined);
+  assert.match(mobile.body.proxyUrl, /^\/api\/stream-proxy\?/);
   assert.ok(experimental.body.directExpiresAt > Math.floor(Date.now() / 1000));
   assert.match(experimental.body.proxyUrl, /^\/api\/stream-proxy\?/);
   assert.equal(verifyStreamParams({ ...params, ...experimental.body }, JWT_SECRET), true);

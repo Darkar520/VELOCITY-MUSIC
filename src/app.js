@@ -1,3 +1,4 @@
+import { clientIpKey } from './lib/clientIp.js';
 import cors from 'cors';
 import express from 'express';
 import compression from 'compression';
@@ -909,6 +910,7 @@ export function createApp(deps = {}) {
           if (
             playbackMode !== 'proxy'
             && isTrustedDirectPlaybackUrl(result.url, provider)
+            && new URL(result.url).searchParams.get('ip') === clientIpKey(req)
           ) {
             const directExpiresAt = directPlaybackExpiresAt(result.url);
             if (directExpiresAt) {
