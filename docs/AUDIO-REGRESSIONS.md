@@ -242,3 +242,30 @@ y aplicación externa requiere la matriz física indicada arriba.
 
 La actualización de la PWA es manual. La versión v109 se introdujo con el modo
 offline para que las solicitudes del worker respeten la misma preferencia.
+
+## A39 · Inicio rápido y continuación después de los primeros 512 KiB
+
+Un HTTP 206 inicial en WEB_REMIX puede ir seguido de un 403 al pedir otra
+posición. El primer bloque de 512 KiB duraba unos 27 s en una pista Opus
+medida. La extracción lenta de la continuación llegó a exceder el plazo
+del proxy antes de entregar el segundo bloque. Un acierto de caché posterior
+podía ocultar el fallo. Un 200 de estado o una prueba del primer bloque
+no certifican reproducción continua.
+
+En 3.39 el modo automático usa el proxy firmado para YouTube. La ruta
+directa sigue disponible en el modo experimental cuando coincide la IP.
+Al preparar, se comprueba la continuidad y se resuelve en paralelo la fuente
+del mismo vídeo y formato mediante el proceso persistente. Solo se conserva
+un reemplazo si coinciden formato, longitud, versión y tipo de audio y si
+responde el rango final. Una precarga antigua no pisa la fuente más reciente.
+
+La preparación interactiva tiene un límite de 9 s en el origen y 10 s en el
+cliente. Las descargas mantienen su propio plazo. Un error de transporte o
+un bloqueo del reloj pide una fuente completa con `purpose=recovery` sin
+volver a usar la respuesta parcial en caché. STREAM_READY restaura la posición
+sin reclamar el foco si la pista cambió, el usuario pausó o cedió el audio.
+
+Comprobar un ID sin preparar, rangos sucesivos hasta el final, una segunda
+reproducción y una pista distinta. Medir el avance del reloj y bytes
+decodificados durante más de un minuto. Probar tanto AAC como Opus.
+La red y la disponibilidad del proveedor pueden impedir el inicio en 10 s.

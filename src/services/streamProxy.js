@@ -579,7 +579,8 @@ export function createStreamProxyHandler({
         const resolved = await raceWithTimeout(
           resolveUrl(
             { artist: v.artist, title: v.title, stream, videoId, quality },
-            { forceRefresh, background: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
+            { forceRefresh, preferComplete:forceRefresh && /^bytes=0-/i.test(plan.range || ''),
+              background: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
           ),
           resolveTimeout,
           abortResolve,

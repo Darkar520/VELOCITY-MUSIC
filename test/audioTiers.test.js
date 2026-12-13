@@ -5,6 +5,35 @@ import { createTieredAudio } from '../src/extractors/tieredAudio.js';
 
 const args = { videoId:'aqz-KE-bpKQ', quality:'high' };
 const url = 'https://rr1.googlevideo.com/videoplayback?expire=9999999999';
+test('a continuation uses a shared persistent worker with the exact format, never the prefix extractor', async () => {
+  let calls = 0;
+  const chain = createTieredAudio(async()=>null, {
+    native:{resolve:async()=>null},
+    python:{resolve:async input=>{
+      calls++;
+      assert.deepEqual(input,{...args,formatId:'251'});
+      return url;
+    }},
+  });
+  const options = {formatId:'251',timeoutMs:2000};
+  assert.deepEqual(await Promise.all([chain.complete(args, options),chain.complete(args, options)]),[url,url]);
+  assert.equal(calls,1);
+});
+
+test('only an exact-ID fallback runs if the continuation worker is unavailable', async () => {
+  let calls = 0;
+  const chain = createTieredAudio(async()=>null, {
+    python:{resolve:async()=>null},
+    exactFallback:async (input,opts)=>{
+      calls++;
+      assert.equal(input.videoId,args.videoId);
+      assert.ok(opts.timeoutMs<=2000);
+      return url;
+    },
+  });
+  assert.equal(await chain.complete(args,{timeoutMs:2000}),url);
+  assert.equal(calls,1);
+});
 test('native candidates preserve AAC negotiation and reject non-media transports', () => {
   const opus = {url,mimeType:'audio/webm; codecs="opus"',bitrate:160000};
   const aac = {url,mimeType:'audio/mp4; codecs="mp4a.40.2"',bitrate:128000};

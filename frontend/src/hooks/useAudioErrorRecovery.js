@@ -6,7 +6,7 @@
  *
  *  - Errores espurios se IGNORAN: al vaciar el src (cambio de pista) o cuando el
  *    elemento no tiene URL real. `_suppressAudioError` del effectCtx también corta.
- *  - Con intención de play: un único reintento forzando una resolución nueva.
+ *  - Con intención de play: dos reintentos con una fuente completa.
  *    Si falla, se detiene y comunica el motivo en vez de dejar el spinner activo.
  *  - Sin intención de play (A13): PLAY_FAILED 'stale' y se resetea el contador,
  *    nunca se auto-reproduce.
@@ -103,14 +103,16 @@ export function useAudioErrorRecovery({
       const retry = { id:cur, n:attempt, pending:rawSrc, kind:stalled ? 'stall' : 'media_error' };
       playErrorRef.current = retry;
       setLoadingAudio(true);
-      // Única re-resolución rápida para descartar una URL upstream ya vencida.
+      // A failed proxy must not repeat the same prefix-only player request.
       const delay = RETRY_DELAYS[Math.min(attempt - 1, RETRY_DELAYS.length - 1)];
       setTimeout(async () => {
         if (playErrorRef.current !== retry || !audioRef.current || trackRef.current?.id !== cur) return;
         delete retry.pending;
         if (!playingRef.current || getMachine().focus === 'yielded') { setLoadingAudio(false); return; }
         try {
-          const base = await api.ensureStreamUrl(sp, {forceRefresh:!directSource, playbackMode:'proxy'});
+          const base = await api.ensureStreamUrl(sp, {
+            forceRefresh:!directSource, playbackMode:'proxy', purpose:directSource ? 'playback' : 'recovery',
+          });
           if (playErrorRef.current !== retry || audioRef.current !== a) return;
           if (trackRef.current?.id !== cur) return;
           if (!playingRef.current || getMachine().intent !== 'play' || getMachine().focus === 'yielded') { setLoadingAudio(false); return; }
@@ -151,7 +153,7 @@ export function useAudioErrorRecovery({
       }, delay);
       return;
     }
-    // Agotado el único reintento: detener o saltar con protección anti-cascada.
+    // Agotados los reintentos: detener o saltar con protección anti-cascada.
     playErrorRef.current = { id: cur, n: 0 };
     consecutiveFailsRef.current += 1;
     const message = stalled

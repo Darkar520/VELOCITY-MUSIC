@@ -122,13 +122,13 @@ async function jsonOrThrow(res, signal) {
   return data;
 }
 
-// The extractor has its own 18 s deadline. Origin or tunnel load can delay a
-// valid response beyond that deadline; keep the client deadline bounded too.
-const PLAYBACK_PREPARE_TIMEOUT_MS = 45000;
+// A slow background transfer must never set the deadline of a user tap.
+const PLAYBACK_PREPARE_TIMEOUT_MS = 10000;
+const BACKGROUND_PREPARE_TIMEOUT_MS = 45000;
 
-function playbackPrepareTimeoutError() {
+function playbackPrepareTimeoutError(timeoutMs) {
   return Object.assign(
-    new Error('La preparación de esta pista tardó más de 45 segundos. Revisa la conexión e inténtalo de nuevo.'),
+    new Error(`La preparación de esta pista superó los ${timeoutMs / 1000} segundos. Revisa la conexión e inténtalo de nuevo.`),
     { code: 'PLAYBACK_PREPARE_NETWORK_TIMEOUT', retryable: true },
   );
 }
@@ -137,7 +137,7 @@ function playbackPrepareAbortError() {
   return Object.assign(new Error('Se canceló la preparación de la pista.'), { name: 'AbortError' });
 }
 
-async function withPlaybackPrepareDeadline(work, externalSignal) {
+async function withPlaybackPrepareDeadline(work, externalSignal, timeoutMs) {
   if (externalSignal?.aborted) throw playbackPrepareAbortError();
   const controller = new AbortController();
   let rejectDeadline;
@@ -149,9 +149,9 @@ async function withPlaybackPrepareDeadline(work, externalSignal) {
   externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
   if (externalSignal?.aborted) onExternalAbort();
   const timer = setTimeout(() => {
-    rejectDeadline(playbackPrepareTimeoutError());
+    rejectDeadline(playbackPrepareTimeoutError(timeoutMs));
     controller.abort();
-  }, PLAYBACK_PREPARE_TIMEOUT_MS);
+  }, timeoutMs);
   try {
     return await Promise.race([work(controller.signal), deadline]);
   } finally {
@@ -336,7 +336,8 @@ export const api = {
       return playbackUrlForMode(hit, playbackMode, now);
     }
 
-    const inflightKey = `${key}\0${playbackMode}${forceRefresh ? '\0refresh' : ''}`;
+    const background = ['download','prefetch','url-only'].includes(purpose);
+    const inflightKey = `${key}\0${playbackMode}\0${purpose}${forceRefresh ? '\0refresh' : ''}`;
     // Llamadas con AbortSignal no comparten una promesa local que pertenezca a
     // otro dueño. El backend deduplica con conteo de suscriptores y cancela el
     // proceso solo cuando todas las solicitudes hayan abandonado.
@@ -374,7 +375,7 @@ export const api = {
           break;
         } catch (err) {
           if (!err.nonJson) throw err;
-          // Retry only malformed gateway responses, within the SAME 20s
+          // Retry only malformed gateway responses, within the SAME
           // deadline. Typed resolver/auth failures retain their original cause.
           const transient = response.status === 200 || response.status >= 500;
           if (attempt === 0 && transient) continue;
@@ -415,7 +416,7 @@ export const api = {
         this._streamSignCache.delete(oldest);
       }
       return playbackUrlForMode(entry, playbackMode, Date.now());
-    }, signal);
+    }, signal, background ? BACKGROUND_PREPARE_TIMEOUT_MS : PLAYBACK_PREPARE_TIMEOUT_MS);
 
     // Una sola operación con plazo total; no repetir errores del resolver.
     const p = signOnce();

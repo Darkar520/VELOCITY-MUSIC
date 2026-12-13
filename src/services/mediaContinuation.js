@@ -12,11 +12,11 @@ function representation(url) {
   if (!Number.isSafeInteger(total) || total < 1 || !/^audio\/(webm|mp4)$/.test(p.get('mime'))) return null;
   return {
     key: [p.get('itag'), total, p.get('lmt'), p.get('mime')].join('/'),
-    client: p.get('c'), total, expires: Number(p.get('expire')) * 1000,
+    client: p.get('c'), formatId: p.get('itag'), total, expires: Number(p.get('expire')) * 1000,
   };
 }
 
-export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.now}) {
+export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.now, streamCache}) {
   const cache = new Map();
   const share = createCancellableInflight();
   let active = 0;
@@ -46,16 +46,26 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
       active++;
       try {
         const candidate = await withAbortableTimeout(async budget => {
-          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 2300, false, budget);
+          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 1200, false, budget);
           if (await probe(url)) return url;
           const alternate = await priority('resolve', background, budget,
-            () => extract({videoId,quality}, {signal:budget,timeoutMs:17000}));
+            () => extract({videoId,quality}, {signal:budget,timeoutMs:17000,formatId:ref.formatId}));
           if (representation(alternate)?.key !== ref.key || !(await probe(alternate))) return null;
           return alternate;
         }, 22000, null, shared);
         if (candidate) {
-          const until = Math.min(representation(candidate).expires - 15000, now() + 5 * 60000);
+          const expires = representation(candidate).expires - 15000;
+          const until = Math.min(expires, now() + 5 * 60000);
           if (!(until > now())) return null;
+          // Keep a verified continuation across the five-minute in-memory
+          // lookup window and server restarts. A late prefetch must not
+          // replace a newer resolution of this quality or extend its TTL.
+          const streamKey = 'yt:' + videoId + (quality ? '#' + quality : '');
+          if (candidate !== url && streamCache && !shared.aborted) {
+            const current = streamCache.getEntry(streamKey);
+            const ttl = Math.floor((Math.min(current?.expiresAt, expires) - now()) / 1000);
+            if (current?.value === url && ttl > 0) streamCache.set(streamKey, candidate, ttl);
+          }
           cache.set(key, {url:candidate, until});
           if (cache.size > 128) cache.delete(cache.keys().next().value);
         }
