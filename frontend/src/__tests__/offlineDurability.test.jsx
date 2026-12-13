@@ -348,7 +348,7 @@ describe('store de metadatos separado (v3)', () => {
     vi.stubGlobal('indexedDB', stub);
     const fetcher = vi.fn(() => { throw new Error('offline'); });
     vi.stubGlobal('fetch', fetcher);
-    vi.stubGlobal('caches', { keys: async () => ['velocity-v91'], open: async () => ({ keys: async () => [{ url: cachedUrl }], match: async request => (request.url || request) === cachedUrl ? new Response(new NativeBlob(['artwork'], { type: 'image/png' })) : undefined }) });
+    vi.stubGlobal('caches', { keys: async () => ['velocity-artwork-v1'], open: async () => ({ keys: async () => [{ url: cachedUrl }], match: async request => (request.url || request) === cachedUrl ? new Response(new NativeBlob(['artwork'], { type: 'image/png' })) : undefined }) });
     vi.stubGlobal('navigator', { onLine: false });
     try {
       const offline = await import('../offline.js');

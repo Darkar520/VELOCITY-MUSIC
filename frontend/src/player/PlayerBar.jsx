@@ -1,3 +1,4 @@
+import {ProgressBar} from './ProgressBar.jsx';
 /**
  * PlayerBar — barra de reproductor desktop.
  * Props de App tienen prioridad; store es fallback de migración.
@@ -9,7 +10,6 @@ import { Icon } from '../Icons.jsx';
 import { Spinner, RangeSlider, CoverImg } from '../components.jsx';
 import { bestCoverFor } from '../catalog.js';
 import { usePlayerStore } from '../store/playerStore.js';
-import { usePageVisible } from '../hooks.js';
 
 export const PlayerBar = React.memo(function PlayerBar({
   track: trackProp, playing: playingProp, togglePlay: togglePlayProp,
@@ -18,10 +18,8 @@ export const PlayerBar = React.memo(function PlayerBar({
   repeat: repeatProp, setRepeat: setRepeatProp, faved, toggleFav, T,
   onExpand, onMenu, loadingAudio: loadingAudioProp, onQueue,
 }) {
-  const pageVisible = usePageVisible();
   const sTrack = usePlayerStore((s) => s.track);
   const sPlaying = usePlayerStore((s) => s.playing);
-  const sTime = usePlayerStore((s) => pageVisible ? s.time : 0);
   const sDur = usePlayerStore((s) => s.duration);
   const sVol = usePlayerStore((s) => s.volume);
   const sShuffle = usePlayerStore((s) => s.shuffle);
@@ -35,7 +33,6 @@ export const PlayerBar = React.memo(function PlayerBar({
 
   const track = trackProp ?? sTrack;
   const playing = playingProp ?? sPlaying;
-  const time = timeProp ?? sTime;
   const dur = durProp ?? sDur;
   const vol = volProp ?? sVol;
   const shuffle = shuffleProp ?? sShuffle;
@@ -47,7 +44,6 @@ export const PlayerBar = React.memo(function PlayerBar({
   const setShuffle = typeof setShuffleProp === 'function' ? setShuffleProp : sSetShuffle;
   const setRepeat = typeof setRepeatProp === 'function' ? setRepeatProp : sSetRepeat;
 
-  const pct = dur > 0 ? (time / dur) * 100 : 0;
   const coverSrc = track
     ? (bestCoverFor(track.id, track.cover || track.artworkUrl || '') || FALLBACK_COVER)
     : FALLBACK_COVER;
@@ -80,15 +76,7 @@ export const PlayerBar = React.memo(function PlayerBar({
           <button aria-label="Siguiente" onClick={next} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.Next c="var(--txt-0)" sz={20} /></button>
           <button aria-label="Repetir" onClick={() => setRepeat(!repeat)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: repeat?1:.32 }}><Icon.Rep c={repeat?T.accent:'var(--txt-1)'} sz={16} /></button>
         </div>
-        <div style={{ display:'flex', alignItems:'center', gap:10 }}>
-          <span style={{ fontSize:9.5, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:30, textAlign:'right' }}>{fmt(time)}</span>
-          <div style={{ flex:1, position:'relative', height:14, display:'flex', alignItems:'center' }}>
-            <div style={{ position:'absolute', left:0, right:0, height:4, background:'var(--surf-2)', borderRadius:99 }} />
-            <div style={{ position:'absolute', left:0, top:'50%', transform:'translateY(-50%)', height:4, width:`${pct}%`, background:grad(T,90), borderRadius:99, boxShadow:`0 0 8px ${hex2rgba(T.accent,.6)}` }} />
-            <input type="range" min="0" max={dur||100} step="0.1" value={time} aria-label="Progreso" onChange={e => seek(+e.target.value)} style={{ position:'absolute', inset:0, width:'100%', height:'100%', margin:0 }} />
-          </div>
-          <span style={{ fontSize:9.5, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:30 }}>{fmt(dur)}</span>
-        </div>
+        <ProgressBar T={T} time={timeProp} dur={dur} seek={seek}/>
       </div>
       <div style={{ display:'flex', alignItems:'center', gap:10, justifyContent:'flex-end' }}>
         <button aria-label="Cola" onClick={onQueue} className="press" style={{ background:'none', border:'none', cursor:'pointer', padding:4 }}><Icon.Queue c="var(--txt-2)" sz={18} /></button>

@@ -11,7 +11,9 @@
     try {
       const url = new URL(value, root.location?.origin || 'https://velocity.invalid');
       if (url.pathname !== '/img') return null;
+      const href = url.href;
       const image = new URL(url.searchParams.get('u'));
+      const original = image.pathname;
       if (!['http:', 'https:'].includes(image.protocol)) return null;
       if (/(^|\.)(googleusercontent\.com|ggpht\.com)$/i.test(image.hostname)) {
         image.pathname = image.pathname.replace(/=w\d+-h\d+/, '=wSIZE-hSIZE').replace(/=s\d+/, '=sSIZE');
@@ -22,15 +24,20 @@
       const id = url.searchParams.get('id');
       url.searchParams.delete('id');
       url.searchParams.sort();
-      const dimensions = new URL(new URL(value, root.location?.origin || 'https://velocity.invalid').searchParams.get('u')).pathname.match(/=w(\d+)-h(\d+)|=s(\d+)|(\d+)x(\d+)bb/i);
+      const dimensions = original.match(/=w(\d+)-h(\d+)|=s(\d+)|(\d+)x(\d+)bb/i);
       const size = dimensions ? Math.min(Number(dimensions[1] || dimensions[3] || dimensions[4]), Number(dimensions[2] || dimensions[3] || dimensions[5])) : null;
-      return { resource: url.origin + url.pathname + '?' + url.searchParams, id, size };
+      return { href, resource: url.origin + url.pathname + '?' + url.searchParams, id, size };
     } catch { return null; }
   }
   const indexes = new Map();
+  const legacy = new Set();
+  function retainLegacy(name, requests) {
+    legacy.add(name);
+    cacheIndex(name, {keys:async()=>requests});
+  }
   function cacheIndex(name, cache) {
     const found=indexes.get(name);
-    if(found&&Date.now()-found.at<60000)return found.promise;
+    if(found && found.storage===root.caches)return found.promise;
     const promise=cache.keys().then(requests=>{
       const index=new Map();
       for(const request of requests){
@@ -40,7 +47,9 @@
       }
       return index;
     });
-    indexes.set(name,{at:Date.now(),promise});return promise;
+    indexes.set(name,{storage:root.caches,promise});
+    promise.catch(()=>{if(indexes.get(name)?.promise===promise)indexes.delete(name);});
+    return promise;
   }
   async function remember(name,value){
     const saved=indexes.get(name),key=identity(value);
@@ -58,10 +67,10 @@
     try {
       // v1 may contain thumbnails stored under a larger request URL. Keep it
       // available offline, but never trust its size labels for online quality.
-      const names = (await root.caches.keys()).filter(name => name === CACHE || (allowSmaller && name === 'velocity-artwork-v1') || /^velocity-v\d+$/.test(name)).sort((a,b) => Number(b === CACHE) - Number(a === CACHE));
-      for (const name of names) {
+      const names = (await root.caches.keys()).filter(name => name === CACHE || (allowSmaller && name === 'velocity-artwork-v1')).sort((a,b) => Number(b === CACHE) - Number(a === CACHE));
+      for (const name of [...names,...legacy]) {
         const cache = await root.caches.open(name);
-        const exact = await cache.match(new URL(value, root.location?.origin || 'https://velocity.invalid').href);
+        const exact = await cache.match(key.href);
         if (isImage(exact)) return exact;
         const index=await cacheIndex(name,cache);
         const candidates = [...(index.get(key.resource)||[])].sort((a,b)=>(b.size || 0)-(a.size || 0));
@@ -199,5 +208,5 @@
     if (!blob?.size || !/^image\//i.test(blob.type)) return new Response(null,{status:404});
     return new Response(blob,{headers:{'Content-Type':blob.type,'Cache-Control':'no-store'}});
   }
-  root.VelocityOfflineArtwork={CACHE,source,cached,remember,readCover,toDataUrl,prepare,respond,legacyBlob};
+  root.VelocityOfflineArtwork={CACHE,retainLegacy,source,cached,remember,readCover,toDataUrl,prepare,respond,legacyBlob};
 })(globalThis);

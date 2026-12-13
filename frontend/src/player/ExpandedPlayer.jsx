@@ -1,3 +1,4 @@
+import {ProgressBar} from './ProgressBar.jsx';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api } from '../api.js';
 import * as offline from '../offline.js';
@@ -74,26 +75,29 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
   const [lyricState, setLyricState] = useState({ status:'idle', synced:[], plain:[] });
   const lyricBoxRef = useRef(null);
   const [lyricViewportHeight, setLyricViewportHeight] = useState(0);
-  // Tiempo de alta frecuencia para la sincronía de la letra.
-  // El evento timeUpdate del <audio> solo dispara ~4 veces/seg, lo que hace que
-  // el resaltado vaya a saltos. Aquí leemos currentTime a ~15 Hz mientras la
-  // letra está abierta y reproduciendo, para un seguimiento fluido y preciso.
-  const [lyricTime, setLyricTime] = useState(0);
-  // Reloj de progreso: del store SOLO mientras el player está abierto (si no,
-  // este árbol completo se re-renderizaría ~4 veces/seg estando oculto).
-  // La prop `time` (tests / llamantes explícitos) tiene prioridad.
-  const sTime = usePlayerStore((s) => (open && pageVisible ? s.time : null));
-  const time = timeProp ?? sTime ?? 0;
-  // ~5 Hz basta para resaltar línea; 15 Hz re-renderizaba todo el player (lag).
+  // Only changes to the current line should repaint lyrics or album art.
+  const lineAt = React.useCallback(time => {
+    const lines = lyricState.synced || [];
+    let low = 0, high = lines.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (lines[middle].t <= time + lyricOffset) low = middle + 1;
+      else high = middle;
+    }
+    return low - 1;
+  }, [lyricState.synced, lyricOffset]);
+  const followAudio = showLyrics && playing && !!audioRef?.current && timeProp == null;
+  const [liveLine,setLiveLine] = useState(-1);
+  const storeLine = usePlayerStore(s =>
+    (desktop || showLyrics) && pageVisible && !followAudio ? lineAt(timeProp ?? s.time) : -1);
   useEffect(() => {
-    if (!open || !pageVisible || !showLyrics || !playing) return;
-    const read = () => { const a = audioRef?.current; if (a) setLyricTime(a.currentTime || 0); };
+    if (!pageVisible || !followAudio) return;
+    const read = () => setLiveLine(lineAt(audioRef.current?.currentTime || 0));
     read();
-    const id = setInterval(read, 200);
-    return () => clearInterval(id);
-  }, [showLyrics, pageVisible, open, audioRef, playing, track?.id]);
-  // Tiempo efectivo: el de alta frecuencia si la letra está abierta, si no el prop.
-  const effTime = showLyrics && playing ? lyricTime : time;
+    const timer = setInterval(read, 200);
+    return () => clearInterval(timer);
+  }, [pageVisible, followAudio, audioRef, lineAt, track?.id]);
+  const activeLyric = followAudio ? liveLine : storeLine;
   useEffect(() => {
     const box = lyricBoxRef.current;
     if (!open || !box) return;
@@ -251,12 +255,6 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
     {translationOn && <span className="lyrics-visually-hidden" role="status" aria-live="polite">{translationStatus}</span>}
   </>;
 
-  const activeLyric = useMemo(() => {
-    if (!lyricState.synced || !lyricState.synced.length) return -1;
-    let idx = -1;
-    for (let i = 0; i < lyricState.synced.length; i++) { if (lyricState.synced[i].t <= effTime + lyricOffset) idx = i; else break; }
-    return idx;
-  }, [lyricState, effTime, lyricOffset]);
 
   useEffect(() => {
     if ((!desktop && !showLyrics) || lyricState.status !== 'ok' || !lyricState.synced.length || !lyricBoxRef.current) return;
@@ -274,7 +272,6 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
     }
   }, [activeLyric, desktop, lyricState.status, lyricState.synced.length, lyricViewportHeight, showLyrics, track?.id, translationOn, translationState.status]);
 
-  const pct = dur > 0 ? (time / dur) * 100 : 0;
   // La carátula debe caber por ANCHO y por ALTO. Antes en móvil solo se acotaba
   // por ancho (80vw), así que en apaisado o en pantallas bajas desbordaba y
   // empujaba los controles fuera de la vista. El término 46vh lo impide sin
@@ -356,15 +353,7 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
             información y acciones de la pista quedan en la columna izquierda,
             el transporte centrado y la salida/volumen a la derecha. */}
         <div style={{ position:'relative', zIndex:1, flexShrink:0, padding:'16px clamp(24px,5vw,64px) 28px', display:'flex', flexDirection:'column', gap:18 }}>
-          <div style={{ display:'flex', alignItems:'center', gap:16 }}>
-            <span style={{ fontSize:11, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:44, textAlign:'right' }}>{fmt(time)}</span>
-            <div style={{ position:'relative', flex:1, height:18, display:'flex', alignItems:'center' }}>
-              <div style={{ position:'absolute', left:0, right:0, height:5, background:'var(--surf-2)', borderRadius:99 }} />
-              <div style={{ position:'absolute', left:0, top:'50%', transform:'translateY(-50%)', height:5, width:`${pct}%`, background:grad(T,90), borderRadius:99, boxShadow:`0 0 10px ${hex2rgba(T.accent,.6)}`, transition:'width .12s linear' }} />
-              <input type="range" min="0" max={dur||100} step="0.1" value={time} aria-label="Progreso" onChange={e => seek(+e.target.value)} style={{ position:'absolute', inset:0, width:'100%', height:'100%', margin:0, opacity:0, cursor:'pointer' }} />
-            </div>
-            <span style={{ fontSize:11, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:44, textAlign:'left' }}>{fmt(dur)}</span>
-          </div>
+          <ProgressBar variant="desktop" T={T} time={timeProp} dur={dur} seek={seek}/>
           <div style={{ display:'grid', gridTemplateColumns:'minmax(200px,1fr) auto minmax(190px,1fr)', alignItems:'center', gap:'clamp(16px,3vw,32px)', minHeight:56 }}>
             <div style={{ display:'flex', alignItems:'center', gap:14, minWidth:0 }}>
               <div style={{ minWidth:0, flex:'1 1 auto' }}>
@@ -449,14 +438,7 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
           </div>
         </div>
 
-        <div style={{ marginBottom:20, flexShrink:0 }}>
-          <div style={{ position:'relative', height:16, display:'flex', alignItems:'center', marginBottom:4 }}>
-            <div style={{ position:'absolute', left:0, right:0, height:5, background:'var(--surf-2)', borderRadius:99 }} />
-            <div style={{ position:'absolute', left:0, top:'50%', transform:'translateY(-50%)', height:5, width:`${pct}%`, background:grad(T,90), borderRadius:99, boxShadow:`0 0 10px ${hex2rgba(T.accent,.6)}`, transition:'width .12s linear' }} />
-            <input type="range" min="0" max={dur||100} step="0.1" value={time} aria-label="Progreso" onChange={e => seek(+e.target.value)} style={{ position:'absolute', inset:0, width:'100%', height:'100%', margin:0 }} />
-          </div>
-          <div style={{ display:'flex', justifyContent:'space-between', fontSize:10, color:'var(--txt-2)', fontWeight:700, fontFamily:'monospace' }}><span>{fmt(time)}</span><span>{fmt(dur)}</span></div>
-        </div>
+        <ProgressBar variant="mobile" T={T} time={timeProp} dur={dur} seek={seek}/>
 
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:18, flexShrink:0 }}>
           <button aria-label="Aleatorio" onClick={() => setShuffle(s=>!s)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: shuffle ? 1 : .3 }}><Icon.Shuf c={shuffle ? T.accent : 'var(--txt-1)'} sz={18} /></button>

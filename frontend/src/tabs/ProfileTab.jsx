@@ -108,7 +108,7 @@ export const ProfileTab = React.memo(function ProfileTab({
       <div style={{ fontSize:24, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6, marginBottom:20, paddingTop:4 }}>Perfil</div>
 
       <div style={{ position:'relative', background:`linear-gradient(135deg, ${hex2rgba(T.accent,.18)}, ${hex2rgba(T.accent2,.05)}), var(--surf-0)`, border:`1px solid ${hex2rgba(T.accent,.24)}`, borderRadius:22, padding:19, marginBottom:14, display:'flex', alignItems:'center', gap:15, overflow:'hidden', boxShadow:`0 12px 30px ${hex2rgba(T.accent,.14)}` }}>
-        <div style={{ position:'absolute', top:-30, right:-10, width:110, height:110, borderRadius:'50%', background:grad(T), filter:'blur(40px)', opacity:.3 }} />
+        <div style={{ position:'absolute', top:-30, right:-10, width:110, height:110, borderRadius:'50%', background:'radial-gradient(ellipse, '+T.accent+' 0%, '+hex2rgba(T.accent2,.55)+' 32%, transparent 72%)', opacity:.3 }} />
         <button onClick={() => setAvatarPicker(true)} className="btn-tap" aria-label="Cambiar foto de perfil" style={{ position:'relative', background:'none', border:'none', padding:0, cursor:'pointer', flexShrink:0 }}>
           <Avatar avatar={avatar} name={shownName} email={email} T={T} size={54} />
           <div style={{ position:'absolute', bottom:-2, right:-2, width:20, height:20, borderRadius:'50%', background:grad(T), border:'2px solid var(--surf-0)', display:'flex', alignItems:'center', justifyContent:'center' }}><Icon.Edit c="#04060a" sz={10} /></div>
@@ -161,7 +161,7 @@ export const ProfileTab = React.memo(function ProfileTab({
       )}
 
       <button onClick={() => goWrapped?.()} className="btn-tap" style={{ width:'100%', position:'relative', overflow:'hidden', textAlign:'left', cursor:'pointer', borderRadius:20, padding:'16px 18px', marginBottom:14, background:`linear-gradient(135deg, ${T.accent}, ${T.accent2})`, color:'#04060a', border:'none', boxShadow:`0 12px 30px ${hex2rgba(T.accent,.4)}` }}>
-        <div style={{ position:'absolute', top:-30, right:-20, width:110, height:110, borderRadius:'50%', background:'#ffffff55', filter:'blur(38px)', pointerEvents:'none' }} />
+        <div style={{ position:'absolute', top:-30, right:-20, width:110, height:110, borderRadius:'50%', background:'radial-gradient(circle,#ffffff55,transparent 70%)', pointerEvents:'none' }} />
         <div style={{ position:'relative' }}><div style={{ fontSize:9, fontWeight:900, letterSpacing:2, textTransform:'uppercase', opacity:.8 }}>Velocity</div><div style={{ fontSize:19, fontWeight:900, letterSpacing:-.4, marginTop:2 }}>Wrapped</div><div style={{ fontSize:11, fontWeight:700, opacity:.85, marginTop:3 }}>Tus artistas, canciones y minutos</div></div>
       </button>
 
