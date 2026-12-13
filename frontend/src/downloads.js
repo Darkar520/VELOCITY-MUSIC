@@ -1,5 +1,6 @@
 import { isManualOffline, useConnectionStore } from './store/connectionStore.js';
 import '../public/downloads-db.js';
+import { usePlayerStore } from './store/playerStore.js';
 import { api } from './api.js';
 
 export const downloadJobs = globalThis.VelocityDownloadDB.createStore();
@@ -18,14 +19,29 @@ export function limitConcurrency(limit) {
 }
 
 // Shared across single songs, overlapping lists and hook re-renders.
-export const transferSlot = limitConcurrency(8);
+export const transferSlot = limitConcurrency(3);
+
+export async function waitForPlayback() {
+  if (!usePlayerStore.getState().loadingAudio || isManualOffline()) return;
+  await new Promise(resolve => {
+    const check = () => {
+      if (usePlayerStore.getState().loadingAudio && !isManualOffline()) return;
+      offPlayer();
+      offConnection();
+      resolve();
+    };
+    const offPlayer = usePlayerStore.subscribe(check);
+    const offConnection = useConnectionStore.subscribe(check);
+    check();
+  });
+}
 export const prepareSlot = limitConcurrency(4);
 export const activeDownloads = new Map();
 export const downloadSession = { generation: 0, preparing: new Set() };
 const UNSUPPORTED_UNTIL = 'velocity.backgroundUnavailableUntil';
 function deferBackground() { try { localStorage.setItem(UNSUPPORTED_UNTIL, String(Date.now() + 3600000)); } catch {} }
 
-export function waitForBackgroundStart(registration, timeoutMs = 45000) {
+export function waitForBackgroundStart(registration, timeoutMs = 11000) {
   if (!registration?.addEventListener) return Promise.resolve(true);
   return new Promise((resolve) => {
     let timer;
@@ -75,6 +91,8 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
       if ((old?.status === 'background' && activeBatches.has(old.batchId)) || (resume && old?.status === 'paused')) return;
       const jobQuality = resume && old?.quality ? old.quality : quality;
       try {
+        await waitForPlayback();
+        if (isManualOffline()) return;
         const url = await api.signDownloadUrl({ artist: meta.artist, title: meta.title, id: meta.id, quality: jobQuality });
         await downloadJobs.put({ id: meta.id, meta, quality: jobQuality, url, status: 'queued', attempts: 0 });
       } catch {
@@ -90,6 +108,7 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
       // Chrome 149+ blocks new fetch registrations from a service worker.
       // Hand off EVERY request from the page; the browser bounds concurrency
       // and continues the whole playlist without requiring a live JS queue.
+      await waitForPlayback();
       if (isManualOffline()) throw Error('Modo offline');
       const transfer = await registration.backgroundFetch.fetch(batchId, jobs.map((job) => job.url), {
         title: `Velocity · ${jobs.length} canciones`,

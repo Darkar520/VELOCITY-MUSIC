@@ -296,6 +296,7 @@ export const api = {
   // Requiere JWT (Bearer) y cachea por separado la expiración de ambas rutas.
   async ensureStreamUrl({ artist, title, id, quality, stream }, {
     forceRefresh = false,
+    purpose = 'playback',
     signal,
     playbackMode = 'proxy',
   } = {}) {
@@ -333,6 +334,7 @@ export const api = {
       if (quality) q.set('quality', quality);
       if (stream) q.set('stream', stream);
       if (playbackMode !== 'proxy') q.set('playbackMode', playbackMode);
+      if (purpose !== 'playback') q.set('purpose', purpose);
       if (forceRefresh) q.set('refresh', '1');
       let data;
       for (let attempt = 0; attempt < 2; attempt += 1) {

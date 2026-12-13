@@ -89,7 +89,7 @@ export function usePlaybackController(deps) {
     // llegan al límite anti-cascada y detienen la reproducción (bug stuck-0:00).
     playErrorRef: playErrorRefDep,
     consecutiveFailsRef: consecutiveFailsRefDep,
-    playbackMode = 'auto',
+    playbackMode = 'auto', prebufferMode = 'current',
   } = deps;
 
   const effectCtxRef = useRef({});
@@ -329,8 +329,15 @@ export function usePlaybackController(deps) {
       const localResultPromise = prefetchedBlob?.ready
         ? null
         : blobPromise.then((blob) => ({ blob }));
-      const remotePromise = prefetchedBlob && !downloaded.has(trackId) && online && sp && !readyLocalBlob
-        ? api.ensureStreamUrl(sp, { signal: resolveController.signal, playbackMode })
+      let localReady = false;
+      blobPromise.then(blob => { localReady = !!blob && canUseOfflineAudio(blob); });
+      const startRemote = () => localReady ? null
+        : api.ensureStreamUrl(sp, { signal: resolveController.signal, playbackMode });
+      // A queue transition must start inside the native ended task (A36).
+      // On a new choice allow an already resolved local hit to skip signing,
+      // without waiting for a storage event or an event-loop turn.
+      const remotePromise = !downloaded.has(trackId) && online && sp && !readyLocalBlob
+        ? (prefetchedBlob ? startRemote() : Promise.resolve().then(() => {}).then(startRemote))
           .then((url) => ({ url }), (error) => ({ error }))
         : null;
       let b;
@@ -347,13 +354,21 @@ export function usePlaybackController(deps) {
           dispatchAudio({ type: 'STREAM_READY', trackId, url: first.url });
           return;
         }
-        if (first.error) throw first.error;
-        b = first.blob;
+        if (first.error) {
+          let timer;
+          try {
+            b = await Promise.race([blobPromise, new Promise(done => {
+              timer = setTimeout(() => done(null), 300);
+            })]);
+          } finally { clearTimeout(timer); }
+          if (!b) throw first.error;
+        } else b = first.blob;
       } else {
         b = await blobPromise;
       }
       if (resolveController.signal.aborted || !mountedRef.current) return;
       if (b && canUseOfflineAudio(b) && getMachine().trackId === trackId && getMachine().intent === 'play') {
+        if (remotePromise) resolveController.abort();
         const previousUrl = objUrlRef.current;
         const u = URL.createObjectURL(b);
         objUrlRef.current = u;
@@ -461,7 +476,11 @@ export function usePlaybackController(deps) {
       });
       prefetchedOfflineRef.current.set(nextId, entry);
     }
-    if (isManualOffline() || downloaded.has(nextId)) return Promise.resolve(null);
+    if (isManualOffline() || backendDown || navigator.onLine === false || downloaded.has(nextId)) {
+      prefetchRequestRef.current?.controller.abort();
+      prefetchRequestRef.current = null;
+      return Promise.resolve(null);
+    }
     const nt = trackById(nextId);
     if (!nt) return Promise.resolve(null);
     if (prefetchRequestRef.current?.key === key) return prefetchRequestRef.current.promise;
@@ -476,6 +495,7 @@ export function usePlaybackController(deps) {
     prefetchRequestRef.current = request;
     request.promise = Promise.resolve(api.warmStreamUrl(sp, {
       signal: request.controller.signal,
+      purpose: prebufferMode === 'url-only' ? 'url-only' : 'prefetch',
       playbackMode,
     }))
       .then((url) => {
@@ -492,7 +512,7 @@ export function usePlaybackController(deps) {
       prefetchedRef.current = new Set([...prefetchedRef.current].slice(-20));
     }
     return request.promise;
-  }, [downloaded, playbackMode, streamParamsFor]);
+  }, [downloaded, playbackMode, prebufferMode, backendDown, streamParamsFor]);
 
   const ensureRadioFull = useCallback(async (seed, existingIds = []) => {
     if (isManualOffline() || !seed?.id) return;

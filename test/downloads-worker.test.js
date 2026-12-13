@@ -21,6 +21,7 @@ function fixture(count = 1) {
     put: async (job) => { jobs.set(job.id, structuredClone(job)); },
     putMany: async (items) => { items.forEach((job) => jobs.set(job.id, structuredClone(job))); },
     remove: async (id) => { jobs.delete(id); }, clear: async () => { jobs.clear(); },
+    saveCoverIfPending: async (id,cover) => Object.assign(audio.get(id).meta,{cover,artworkStatus:'ready'}),
     saveAudio: async (meta, blob) => { audio.set(meta.id, { meta, blob }); },
   };
   const manager = { getIds: async () => [...active.keys()], get: async (id) => active.get(id), fetch: () => { throw new Error('workers must never start new background fetches'); } };
@@ -57,6 +58,8 @@ test('a worker resolves a remote cover locally and preserves audio when the imag
       const f = fixture();
       f.jobs.get('song-0').meta.cover = '/img?u=https%3A%2F%2Fcdn.test%2Fa&id=song-0';
       globalThis.fetch = async url => {
+        assert.equal(f.jobs.size, 0);
+        assert.equal(f.audio.size, 1);
         assert.equal(url, '/img?u=https%3A%2F%2Fcdn.test%2Fa&id=song-0');
         return ok ? new Response('image', { headers: { 'content-type': 'image/png' } }) : new Response(null, { status: 404 });
       };

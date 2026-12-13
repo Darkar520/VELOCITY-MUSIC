@@ -256,10 +256,6 @@ export default function App() {
   const audioRef = useRef(null);
   useEffect(() => watchPlayer(usePlayerStore, audioRef), []);
   // Slots de audio ocultos que usa el modo de precarga elegido por el usuario.
-  const preloadAudioRef = useRef(null);
-  const preloadAudio2Ref = useRef(null);
-  const preloadEpochRef = useRef(0);
-  const [preloadEpoch, setPreloadEpoch] = useState(0);
   // Reintento por pista ante error de reproducción (URL de audio expirada, etc.).
   const playErrorRef = useRef({ id: null, n: 0 });
   const stallRecoveryRef = useRef(null);
@@ -318,7 +314,7 @@ export default function App() {
     objUrlRef, queueRef, trackRef, radioRef, radioSeedRef, mixSessionRef,
     nextTrackActionRef, prevTrackActionRef, sessionResumeRef,
     systemPausedRef, interruptPositionRef, interruptTrackIdRef,
-    quality, playbackMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
+    quality, playbackMode, prebufferMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
     setTrack, setPlaying, setTime, setPlaySrc, setLoadingAudio, setMediaInterrupted,
     setQueue, setRecent, setPlayingFrom, showToast, recordPlayStat, setMediaSessionState,
     playErrorRef, consecutiveFailsRef,
@@ -509,30 +505,15 @@ export default function App() {
 
   // ── Reanudación tras interrupción / zombie silencioso: useAudioResumeGuard ──
   useAudioResumeGuard({
-    audioRef, preloadAudioRef, preloadAudio2Ref,
+    audioRef,
     playingRef, selfPauseRef, systemPausedRef,
     reacquireInFlight, lastTimeRef, stuckCheckRef,
     bgLastCtRef, bgLastProgressRef,
-    preloadEpochRef, setPreloadEpoch,
     vol, getMachine, dispatchAudio,
     onStallTimeout: (failure) => stallRecoveryRef.current?.(failure),
   });
 
-  // ── Precargar la(s) siguiente(s) pista(s) al cambiar la actual o la cola ──
-  // Cubre el modo radio (la cola se llena después de play()) y garantiza que
-  // el cambio a la siguiente sea instantáneo (URL ya resuelta en el backend).
-  useEffect(() => {
-    const qualityMap = { high:'high', medium:'medium', low:'low', HQ:'high', Standard:'medium', FLAC:'low' };
-    const qParam = qualityMap[quality] || 'high';
-    const ids = queue.length ? queue : (track ? [track.id] : []);
-    prefetchNext(track?.id, ids, qParam);
-  }, [track?.id, queue, quality, playbackMode]);
-
-  // ── Precarga de audio según el modo persistido por el usuario ──
-  // En todos los modos se mantiene prefetchNext() para preparar la siguiente URL.
-  // La ruta directa queda limitada a las fuentes CDN confiables; proxy conserva HMAC.
   useTrackPrebuffer({
-    preloadAudioRef, preloadAudio2Ref, preloadEpochRef, preloadEpoch,
     track, queue, quality, downloaded, mode: prebufferMode, playbackMode, prefetchNext,
   });
 
@@ -814,16 +795,6 @@ export default function App() {
       onError={handleAudioError}
       onEnded={audioHandlers.onEnded}
     />
-      {/* Pre-buffer oculto de las siguientes 2 pistas (volume=0, nunca reproducen). */}
-      {/* muted=true causa throttle agresivo en mobile; volume=0 es respetado sin throttling. */}
-      {/* preload="metadata" (NO "auto"): con "auto" el navegador descargaba la */}
-      {/* pista ENTERA (~3MB) de las 2 siguientes en paralelo; a través del túnel */}
-      {/* del backend eso saturaba el ancho de banda y encolaba la resolución de */}
-      {/* la pista que el usuario sí quería oír (arranques de 20s+). El resolve ya */}
-      {/* se precalienta aparte (api.prefetchStream), así que basta con metadata */}
-      {/* para un arranque rápido sin ahogar el túnel. */}
-      <audio ref={preloadAudioRef} preload="metadata" style={{ position:'absolute', width:1, height:1, opacity:0, pointerEvents:'none' }} aria-hidden="true" tabIndex={-1} />
-      <audio ref={preloadAudio2Ref} preload="metadata" style={{ position:'absolute', width:1, height:1, opacity:0, pointerEvents:'none' }} aria-hidden="true" tabIndex={-1} />
     </>
   );
 

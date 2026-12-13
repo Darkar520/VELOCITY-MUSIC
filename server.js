@@ -1,6 +1,8 @@
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { loadEnv } from './src/lib/loadEnv.js';
+import { createFirstAudioBlock } from './src/services/firstAudioBlock.js';
+import { createMediaContinuation } from './src/services/mediaContinuation.js';
 import { createApp } from './src/app.js';
 import { createPlaybackMetrics } from './src/services/playbackMetrics.js';
 import { StreamCache } from './src/services/streamCache.js';
@@ -265,6 +267,11 @@ export async function bootstrap() {
   }
 
   const app = createApp({
+    firstBlock: {
+      ...createFirstAudioBlock(),
+      // Exact ID only. Alternate uploads cannot resume a byte range.
+      complete: createMediaContinuation({extract:createYtDlpExtractor()}),
+    },
     cache,
     playbackMetrics: process.env.VELOCITY_STAGING === '1' ? createPlaybackMetrics() : null,
     // Catálogo: YouTube Music API (rápido, portadas de álbum, solo canciones).

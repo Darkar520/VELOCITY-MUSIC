@@ -41,6 +41,7 @@ export const PROXY_TIMEOUT_MS = 10000;
  * cuando lo necesita).
  */
 export const RANGE_CHUNK_BYTES = 512 * 1024;
+export const DOWNLOAD_CHUNK_BYTES = 2 * 1024 * 1024;
 const AUDIO_CACHE_HEADERS = {
   'Cache-Control': 'private, no-store, no-transform',
   'CDN-Cache-Control': 'no-store',
@@ -165,7 +166,12 @@ export function planUpstreamRange(clientRange) {
  * @param {typeof fetch} [deps.fetchImpl]
  * @param {number} [deps.timeoutMs]
  */
-export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeoutMs = PROXY_TIMEOUT_MS, logger = console, playbackMetrics = null }) {
+export function createStreamProxyHandler({
+  resolveUrl, fetchImpl = fetch, timeoutMs = PROXY_TIMEOUT_MS, logger = console, playbackMetrics = null,
+  priority = (_kind, _background, _signal, run) => run(), firstBlock = null,
+  downloadChunkBytes = DOWNLOAD_CHUNK_BYTES,
+  downloadStartupMs = timeoutMs === PROXY_TIMEOUT_MS ? 25000 : timeoutMs,
+}) {
   return async function streamProxyHandler(req, res) {
     const v = validateProxyParams(req.query.artist, req.query.title);
     if (!v.ok) {
@@ -205,7 +211,7 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
     // Un único presupuesto de arranque cubre resolución, conexión upstream y
     // primer byte. Antes solo se acotaba el fetch, así que yt-dlp podía dejar
     // la petición abierta durante resolveTimeoutMs (30 s en la app).
-    const startupDeadline = Date.now() + timeoutMs;
+    const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : timeoutMs);
     const remainingStartupMs = () => Math.max(0, startupDeadline - Date.now());
 
     // Fetch upstream con redirects manuales (misma política que antes: cada
@@ -321,7 +327,8 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
       let start = 0;
       let first = true;
       let contentLength = null;
-      let chunkDelayMs = 0;
+      let blockSize = downloadChunkBytes;
+      let nextBlock;
       // Reintentos de chunk con backoff: googlevideo aplica límites de ráfaga
       // por IP; un 403 puntual de un chunk se cura solo en ~1-2 s. Sin esto,
       // una descarga completa (muchos chunks seguidos) quedaba truncada en el
@@ -344,7 +351,7 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
           }
           try {
             resetDeadline();
-            last = await fetchUpstream(url, range, controller.signal);
+            last = await priority('block', true, controller.signal, () => fetchUpstream(url, range, controller.signal));
           } catch {
             last = { kind: 'networkError' };
           } finally {
@@ -358,15 +365,23 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
           }
           if (!allowRetries) return last;
           if (!(last.kind === 'ok' && last.upstream.status === 403)) return last;
-          // Pace only after the provider actually signals a burst limit.
-          // Healthy transfers otherwise paid 120 ms on every block.
-          chunkDelayMs = 120;
+          last.upstream.body?.cancel().catch(() => {});
         }
         return last;
       };
+      async function loadBlock(offset) {
+        const range = () => 'bytes=' + offset + '-' + (offset + blockSize - 1);
+        let r = await fetchChunk(range(), offset > 0 && blockSize === RANGE_CHUNK_BYTES);
+        if (blockSize > RANGE_CHUNK_BYTES && r.kind === 'ok' && r.upstream.status === 403) {
+          r.upstream.body?.cancel().catch(() => {});
+          metric?.recordRetry();
+          blockSize = RANGE_CHUNK_BYTES;
+          r = await fetchChunk(range(), offset > 0);
+        }
+        return { rangeHeader: range(), r };
+      }
       while (true) {
-        const rangeHeader = 'bytes=' + start + '-' + (start + RANGE_CHUNK_BYTES - 1);
-        let r = await fetchChunk(rangeHeader, !first);
+        const {rangeHeader, r} = await (nextBlock || loadBlock(start));
         if (r.kind !== 'ok') {
           if (res.headersSent) { res.end(); return { kind: 'ok', upstream: null }; }
           if (typeof clearDeadline === 'function') clearDeadline();
@@ -466,6 +481,9 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
           first = false;
         }
 
+        // At most one future response. Its body stays flow-controlled while
+        // the current sink waits for drain. Never advance past the actual end.
+        if (boundedRange.end + 1 < boundedRange.total) nextBlock = loadBlock(boundedRange.end + 1);
         const expectedBytes = boundedRange.end - boundedRange.start + 1;
         const stream = bodyStream(primed, controller, expectedBytes, false);
         try {
@@ -501,6 +519,7 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
               receivedBytes: primed.bytesRead, requestedStart: start,
             }));
           } catch { /* la telemetría no debe bloquear el proxy */ }
+          controller.abort();
           // Error de red a mitad del cuerpo: terminar sin estado adicional (4.8).
           if (!res.headersSent) return { kind: 'networkError' };
           if (!res.destroyed) res.destroy();
@@ -509,9 +528,7 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
 
         if (boundedRange.end >= boundedRange.total - 1) break;
         start = boundedRange.end + 1;
-        // Keep yielding between blocks; introduce pacing only after a 403.
-        // fetchChunk retains its bounded 800/1800 ms retries for that signal.
-        await sleep(chunkDelayMs, controller.signal);
+        if (controller.signal.aborted || res.destroyed) break;
       }
       res.end();
       return { kind: 'ok', upstream: null };
@@ -552,7 +569,7 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
         const resolved = await raceWithTimeout(
           resolveUrl(
             { artist: v.artist, title: v.title, stream, videoId, quality },
-            { forceRefresh, timeoutMs: resolveTimeout, signal: resolveController.signal },
+            { forceRefresh, background: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
           ),
           resolveTimeout,
           abortResolve,
@@ -564,6 +581,33 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
           return { kind: 'resolveError', status: 503 };
         }
         targetUrl = resolved && resolved.url;
+        const prefix = /^bytes=(\d+)-(\d+)$/i.exec(plan.range || '');
+        if (targetUrl && !forceRefresh && prefix && Number(prefix[1]) < RANGE_CHUNK_BYTES) {
+          const hit = firstBlock?.get(targetUrl);
+          const start = Number(prefix[1]);
+          const end = Math.min(Number(prefix[2]), (hit?.data.length || 0) - 1);
+          if (hit && end >= start) {
+            const total = parseContentRange(hit.headers['content-range']).total;
+            res.writeHead(206, {
+              ...hit.headers,
+              'content-range': 'bytes ' + start + '-' + end + '/' + total,
+              'content-length': String(end - start + 1),
+            });
+            res.write(hit.data.subarray(start,end+1));
+            res.end();
+            return {kind:'ok', upstream:null};
+          }
+        }
+        // Keep the fast first block. For continuations require the same
+        // representation with verified access to the last range.
+        if (targetUrl && firstBlock?.complete && !/^bytes=0-/i.test(plan.range || '')) {
+          targetUrl = await raceWithTimeout(
+            firstBlock.complete(targetUrl, {videoId, quality}, {
+              priority, background:plan.kind === 'full', signal:resolveController.signal,
+            }), remainingStartupMs(), abortResolve,
+          );
+          if (!targetUrl) return {kind:'resolveError',status:503};
+        }
       } catch (err) {
         return { kind: 'resolveError', status: err && err.status ? err.status : 502 };
       } finally {
@@ -597,7 +641,8 @@ export function createStreamProxyHandler({ resolveUrl, fetchImpl = fetch, timeou
       try {
         const rangeHeader = plan.range || undefined;
         resetDeadline();
-        const r = await fetchUpstream(targetUrl, rangeHeader, controller.signal);
+        const r = await priority('block', false, controller.signal,
+          () => fetchUpstream(targetUrl, rangeHeader, controller.signal));
         clearDeadline();
         if (r.kind !== 'ok') return r;
         const cls = classifyUpstreamStatus(r.upstream.status);

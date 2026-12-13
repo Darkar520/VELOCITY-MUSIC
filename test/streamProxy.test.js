@@ -12,8 +12,10 @@ import {
   createStreamProxyHandler,
   planUpstreamRange,
   parseContentRange,
-  RANGE_CHUNK_BYTES,
+  RANGE_CHUNK_BYTES, DOWNLOAD_CHUNK_BYTES,
 } from '../src/services/streamProxy.js';
+import { createFirstAudioBlock } from '../src/services/firstAudioBlock.js';
+import { createAudioPriority } from '../src/services/audioPriority.js';
 import { createPlaybackMetrics } from '../src/services/playbackMetrics.js';
 
 const RUNS = { numRuns: 100 };
@@ -502,7 +504,7 @@ test('client disconnect cancels a 403 retry backoff before another upstream requ
   let retryStarted;
   const retryStartedPromise = new Promise(resolve => { retryStarted = resolve; });
   const handler = createStreamProxyHandler({
-    timeoutMs: 3000,
+    timeoutMs: 3000, downloadChunkBytes: RANGE_CHUNK_BYTES,
     resolveUrl: async () => ({ url: 'https://cdn/audio' }),
     fetchImpl: async (_url, { signal }) => {
       fetchCalls++;
@@ -545,7 +547,7 @@ test('client disconnect cancels a 403 retry backoff before another upstream requ
 // ── Handler: sin Range (descargas/prebuffer) → encadena chunks y responde 200
 // con el cuerpo completo ──
 test('Handler: sin Range encadena chunks acotados y entrega el cuerpo completo como 200', async () => {
-  const chunk = RANGE_CHUNK_BYTES;
+  const chunk = DOWNLOAD_CHUNK_BYTES;
   const total = 2 * chunk + 1234;
   const bodies = [Buffer.alloc(chunk, 1), Buffer.alloc(chunk, 2), Buffer.alloc(1234, 3)];
   const fetchedRanges = [];
@@ -581,11 +583,11 @@ test('Handler: sin Range encadena chunks acotados y entrega el cuerpo completo c
 });
 
 test('Handler: sin Range limita cada 206 sobredimensionado y continúa desde el byte realmente servido', async () => {
-  const total = 2 * RANGE_CHUNK_BYTES + 1234;
+  const total = 2 * DOWNLOAD_CHUNK_BYTES + 1234;
   const expected = Buffer.alloc(total);
-  expected.fill(11, 0, RANGE_CHUNK_BYTES);
-  expected.fill(22, RANGE_CHUNK_BYTES, 2 * RANGE_CHUNK_BYTES);
-  expected.fill(33, 2 * RANGE_CHUNK_BYTES);
+  expected.fill(11, 0, DOWNLOAD_CHUNK_BYTES);
+  expected.fill(22, DOWNLOAD_CHUNK_BYTES, 2 * DOWNLOAD_CHUNK_BYTES);
+  expected.fill(33, 2 * DOWNLOAD_CHUNK_BYTES);
   const fetchedRanges = [];
   const cancelled = [];
   const handler = createStreamProxyHandler({
@@ -620,11 +622,11 @@ test('Handler: sin Range limita cada 206 sobredimensionado y continúa desde el 
   assert.equal(Buffer.concat(res.chunks).length, total, 'todos los bloques deben llegar');
   assert.deepEqual(Buffer.concat(res.chunks), expected, 'sin huecos ni bytes duplicados');
   assert.deepEqual(fetchedRanges, [
-    `bytes=0-${RANGE_CHUNK_BYTES - 1}`,
-    `bytes=${RANGE_CHUNK_BYTES}-${2 * RANGE_CHUNK_BYTES - 1}`,
-    `bytes=${2 * RANGE_CHUNK_BYTES}-${3 * RANGE_CHUNK_BYTES - 1}`,
+    `bytes=0-${DOWNLOAD_CHUNK_BYTES - 1}`,
+    `bytes=${DOWNLOAD_CHUNK_BYTES}-${2 * DOWNLOAD_CHUNK_BYTES - 1}`,
+    `bytes=${2 * DOWNLOAD_CHUNK_BYTES}-${3 * DOWNLOAD_CHUNK_BYTES - 1}`,
   ]);
-  assert.deepEqual(cancelled, [0, RANGE_CHUNK_BYTES, 2 * RANGE_CHUNK_BYTES]);
+  assert.deepEqual(cancelled, [0, DOWNLOAD_CHUNK_BYTES, 2 * DOWNLOAD_CHUNK_BYTES]);
 });
 
 test('Handler: sin Range rechaza un bloque que empieza en otro byte y registra causa sin URL', async () => {
@@ -804,6 +806,7 @@ test('Handler: 403 intermedio reintenta el mismo bloque sin duplicar ni perder a
   const ranges = [];
   let rejected = false;
   const handler = createStreamProxyHandler({
+    downloadChunkBytes: RANGE_CHUNK_BYTES,
     resolveUrl: async () => ({ url: 'https://cdn/audio' }),
     fetchImpl: async (_url, { headers }) => {
       ranges.push(headers.Range);
@@ -937,4 +940,101 @@ test('Unit: error tras cabeceras enviadas termina sin estado', async () => {
   });
   await handler({ query: { artist: 'A', title: 'B' }, headers: {} }, res);
   assert.equal(res.ended, true);
+});
+
+test('2 MiB full download immediately retries at 512 KiB on 403 and keeps exact bytes', async () => {
+  const expected = Buffer.alloc(3 * RANGE_CHUNK_BYTES + 27, 43);
+  const ranges = [];
+  let resolutions = 0;
+  const handler = createStreamProxyHandler({
+    resolveUrl: async () => { resolutions++; return {url:'https://cdn/audio'}; },
+    fetchImpl: async (_, {headers}) => {
+      const [start,end] = headers.Range.slice(6).split('-').map(Number);
+      ranges.push([start,end]);
+      if (end-start+1 > 512*1024) return new Response(null, {status:403});
+      const last = Math.min(end, expected.length-1);
+      return new Response(expected.subarray(start,last+1), {status:206, headers:{
+        'content-range':'bytes '+start+'-'+last+'/'+expected.length,
+      }});
+    },
+  });
+  const res = makeStreamingRes();
+  await handler({query:{artist:'A',title:'B'},headers:{}},res);
+  assert.deepEqual(ranges[0],[0,2097151]);
+  assert.deepEqual(ranges.slice(1),[0,1,2,3].map(n=>[n*524288,(n+1)*524288-1]));
+  assert.equal(resolutions,1);
+  assert.deepEqual(Buffer.concat(res.chunks),expected);
+});
+
+test('one bounded lookahead starts before drain, never a third', async () => {
+  const res = makeStreamingRes();
+  const write = res.write.bind(res);
+  const seen = [];
+  res.write = chunk => {
+    if (!res.chunks.length) assert.deepEqual(seen,[0,1]);
+    return write(chunk);
+  };
+  const handler = createStreamProxyHandler({
+    resolveUrl: async () => ({url:'https://cdn/audio'}),
+    fetchImpl: async (_, {headers}) => {
+      const start = Number(headers.Range.slice(6).split('-')[0]);
+      seen.push(start);
+      return new Response(Buffer.from([start]),{status:206,headers:{'content-range':'bytes '+start+'-'+start+'/3'}});
+    },
+  });
+  await handler({query:{artist:'A',title:'B'},headers:{}},res);
+  assert.deepEqual([...Buffer.concat(res.chunks)],[0,1,2]);
+});
+
+test('first-block LRU coalesces, expires, preserves private 206, and rejects short bodies', async () => {
+  let now = 0, calls = 0;
+  const base = 'https://rr1.googlevideo.com/videoplayback?itag=';
+  const firstBlock = createFirstAudioBlock({maxEntries:2,now:()=>now,fetchImpl:async (url,{headers}) => {
+    calls++;
+    assert.equal(headers.Range,'bytes=0-524287');
+    return new Response(url.endsWith('bad') ? 'X' : 'ABC',{status:206,headers:{
+      'content-range':'bytes 0-2/3','content-type':'audio/mp4',
+    }});
+  }});
+  await Promise.all([firstBlock.warm(base+1),firstBlock.warm(base+1)]);
+  assert.equal(calls,1);
+  await firstBlock.warm(base+2);
+  const handler = createStreamProxyHandler({firstBlock, resolveUrl:async()=>({url:base+1}),
+    fetchImpl:async()=>{ throw Error('unexpected network'); }});
+  const res = makeStreamingRes();
+  await handler({query:{artist:'A',title:'B'},headers:{range:'bytes=0-'}},res);
+  assert.equal(res.statusCode,206);
+  assert.equal(res.headers['Cache-Control'],'private, no-store, no-transform');
+  assert.equal(Buffer.concat(res.chunks).toString(),'ABC');
+  await firstBlock.warm(base+3);
+  const seek = makeStreamingRes();
+  await handler({query:{artist:'A',title:'B'},headers:{range:'bytes=1-1'}},seek);
+  assert.equal(seek.statusCode,206);
+  assert.equal(seek.headers['content-range'],'bytes 1-1/3');
+  assert.equal(seek.headers['content-length'],'1');
+  assert.equal(Buffer.concat(seek.chunks).toString(),'B');
+  assert.equal(firstBlock.get(base+2),null);
+  await firstBlock.warm(base+'bad');
+  assert.equal(firstBlock.get(base+'bad'),null);
+  now = 300001;
+  assert.equal(firstBlock.get(base+1),null);
+});
+
+test('playback starts ahead of blocked downloads, cancellation removes pending work', async () => {
+  const schedule = createAudioPriority(), order = [];
+  let finish, ready;
+  const wait = key => new Promise(resolve => {order.push(key); if(key==='d1')finish=resolve;else ready=resolve;});
+  const a = schedule('resolve',true,null,()=>wait('d1'));
+  const b = schedule('resolve',true,null,()=>order.push('d2'));
+  const c = schedule('resolve',false,null,()=>wait('p1'));
+  const abort = new AbortController();
+  const d = schedule('resolve',true,abort.signal,()=>order.push('d3'));
+  abort.abort();
+  await assert.rejects(d,{name:'AbortError'});
+  finish();
+  await a;
+  assert.deepEqual(order,['d1','p1']);
+  ready();
+  await Promise.all([b,c]);
+  assert.deepEqual(order,['d1','p1','d2']);
 });

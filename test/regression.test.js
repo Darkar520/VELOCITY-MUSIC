@@ -150,7 +150,9 @@ test('Regresión: proxy reintenta con forceRefresh cuando upstream responde 403'
   };
 
   let fetchCount = 0;
-  const fetchImpl = async (url) => {
+  const ranges = [];
+  const fetchImpl = async (url, { headers }) => {
+    ranges.push(headers.Range);
     fetchCount++;
     // La URL expirada da 403; la fresca da 200.
     const status = url.includes('expired') ? 403 : 200;
@@ -163,7 +165,8 @@ test('Regresión: proxy reintenta con forceRefresh cuando upstream responde 403'
 
   assert.equal(attempts, 2, 'debe haber 2 intentos de resolución');
   assert.equal(forcedAttempt, true, 'el 2º intento debe tener forceRefresh=true');
-  assert.equal(fetchCount, 2, 'debe haber 2 fetch upstream');
+  assert.equal(fetchCount, 3, 'descarta primero el rechazo por tamaño y renueva una sola vez');
+  assert.deepEqual(ranges, ['bytes=0-2097151','bytes=0-524287','bytes=0-2097151']);
   assert.equal(res.statusCode, 200);
 });
 

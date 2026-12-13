@@ -11,6 +11,7 @@ import { createRateLimiter } from './middleware/rateLimit.js';
 import { StreamCache } from './services/streamCache.js';
 import { searchTracks, MetadataError } from './services/metadataService.js';
 import { resolve as resolveAudio, ResolveError } from './services/audioResolver.js';
+import { createAudioPriority } from './services/audioPriority.js';
 import { createStreamProxyHandler } from './services/streamProxy.js';
 import { buildStatus } from './services/status.js';
 import { isFullResolutionAllowed } from './services/resolutionMode.js';
@@ -131,6 +132,7 @@ export function createApp(deps = {}) {
     // Inyectable para probar el proxy de carátulas sin tocar la red.
     fetchImpl = globalThis.fetch,
     playbackMetrics = null,
+    firstBlock = null,
     staticDir = path.join(__dirname, '..', 'public'),
   } = deps;
 
@@ -400,17 +402,22 @@ export function createApp(deps = {}) {
 
   // Resolver compartido para /api/resolve y el proxy. `opts.forceRefresh` re-resuelve
   // ignorando la caché (para recuperarse de URLs de audio expiradas/403).
-  const doResolve = (params, opts = {}) =>
-    resolveAudio(params, {
+  const priority = createAudioPriority(playbackMetrics ? sample => console.log('[staging-queue]', JSON.stringify(sample)) : null);
+  const doResolve = (params, opts = {}) => {
+    const deadline = Date.now() + (opts.timeoutMs ?? resolveTimeoutMs);
+    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    const combined = opts.signal ? AbortSignal.any([signal, opts.signal]) : signal;
+    return priority('resolve', !!opts.background, combined, () => resolveAudio(params, {
       cache,
       mode: getActiveMode(),
       extractorImpl,
       deezerExtractorImpl: activeDeezerExtractor,
       catalogImpl,
-      timeoutMs: Number.isFinite(opts.timeoutMs) ? Math.max(1, opts.timeoutMs) : resolveTimeoutMs,
+      timeoutMs: Math.max(1, deadline - Date.now()),
       forceRefresh: !!opts.forceRefresh,
-      signal: opts.signal,
-    });
+      signal: combined,
+    }));
+  };
 
   // Caché de búsqueda en memoria (resultados, no audio). TTL 5 minutos, máx 200 entradas.
   const searchCache = new Map();
@@ -774,8 +781,12 @@ export function createApp(deps = {}) {
         stream,
         videoId,
         quality,
-      });
-      if (result.status === 302) return res.redirect(302, result.url);
+      }, {background:true});
+      if (result.status === 302) {
+        firstBlock?.warm(result.url);
+        void firstBlock?.complete?.(result.url, {videoId, quality}, {priority, background:true});
+        return res.redirect(302, result.url);
+      }
       // Degradado en tiempo de petición.
       return res.status(503).json({ error: result.message });
     } catch (err) {
@@ -887,6 +898,7 @@ export function createApp(deps = {}) {
       res.once('close', onResponseClose);
       try {
         const result = await doResolve(params, {
+          background: ['download','prefetch'].includes(req.query.purpose),
           timeoutMs,
           forceRefresh: req.query.refresh === '1',
           signal: abortController.signal,
@@ -917,6 +929,10 @@ export function createApp(deps = {}) {
               prepared.directUrl = result.url;
               prepared.directExpiresAt = directExpiresAt;
             }
+          }
+          if (req.query.purpose !== 'download' && req.query.purpose !== 'url-only') {
+            firstBlock?.warm(result.url);
+            void firstBlock?.complete?.(result.url, params, {priority, background:req.query.purpose === 'prefetch'});
           }
           return res.json(prepared);
         }
@@ -955,6 +971,7 @@ export function createApp(deps = {}) {
   // ---- Proxy de streaming (firma HMAC en query; NO rate-limit; NO gzip) ----
   const streamProxyHandler = createStreamProxyHandler({
     resolveUrl: (params, opts) => doResolve(params, opts),
+    priority, firstBlock, fetchImpl,
     playbackMetrics,
   });
   app.get('/api/stream-proxy', (req, res, next) => {

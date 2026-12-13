@@ -8,7 +8,7 @@ import { cacheTrack, saveMeta, trackById, bestCoverFor, hasCover } from '../cata
 import { slimTrack } from '../helpers.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { scheduleLibraryOfflineSync } from '../offlineLibrary.js';
-import { activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground } from '../downloads.js';
+import { waitForPlayback, activeDownloads, transferSlot, prepareSlot, enqueueBackground, downloadJobs, cancelBackgroundDownloads, downloadSession, recoverStalledBackground } from '../downloads.js';
 
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
 const quotaError = (error) => /quota/i.test(error?.name || '');
@@ -173,11 +173,14 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           for (let attempt = 0; attempt < 3; attempt++) {
             if (job.cancelled) return;
             try {
+              await waitForPlayback();
+              if (job.cancelled || isManualOffline()) return;
               const url = await prepareSlot(() => api.ensureStreamUrl({
                 artist: track.artist, title: track.title, id,
                 quality: QUALITY_MAP[quality] || 'high',
-              }, { forceRefresh: attempt > 0 }));
-              if (job.cancelled) return;
+              }, { purpose:'download', forceRefresh: attempt > 0 }));
+              await waitForPlayback();
+              if (job.cancelled || isManualOffline()) return;
               blob = await fetchAudio(url, job);
               break;
             } catch (error) {
@@ -187,7 +190,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
             }
           }
           if (job.cancelled) return;
-          const savedMeta = await offline.saveTrack(track, blob);
+          const savedMeta = await offline.saveTrack(track, blob, { cacheCover: false });
           if (savedMeta) cacheTrack(savedMeta);
           if (job.cancelled) { await offline.deleteTrack(id); return; }
           state.addDownloaded(id);
