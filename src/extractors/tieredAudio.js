@@ -66,8 +66,10 @@ export function createTieredAudio(fallback, { native = createNativeAudio(), pyth
       const started = performance.now();
       const request = {...args, formatId};
       if (refreshMetadata) request.refreshMetadata = true;
-      const url = await withAbortableTimeout(s => python.resolve(request, s),
-        Math.min(12500, timeoutMs), null, shared);
+      // This is the complete-source path. An exact continuation already
+      // has a bounded budget from the range validator. Killing a working
+      // process at 12.5 s can leave too little time to start a new one.
+      const url = await withAbortableTimeout(s => python.resolve(request, s), timeoutMs, null, shared);
       observe?.({tier:'continuation',ms:performance.now()-started,success:!!url});
       if (shared.aborted) return null;
       if (playableUrl(url)) return url;
