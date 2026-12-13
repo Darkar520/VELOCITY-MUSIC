@@ -11,6 +11,7 @@
     "start": "node server.js",
     "start:cluster": "node cluster.js",
     "start:staging": "node scripts/start-staging.js",
+    "rotate:jwt-secret": "node scripts/rotate-jwt-secret.js",
     "dev": "node --watch server.js",
     "build": "cd frontend && npm install && npm run build",
     "test": "node --test test/*.test.js",
