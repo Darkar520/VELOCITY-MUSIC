@@ -1,24 +1,128 @@
 import React from 'react';
+import { SettingCard, ToggleRow } from '../components.jsx';
+import { hex2rgba } from '../helpers.js';
+import { Icon } from '../Icons.jsx';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { checkConnection } from '../hooks/useConnection.js';
 
-const labels = { manual:'Modo offline', network:'Sin conexión a internet', backend:'Servidor no disponible' };
+const labels = {
+  manual: 'Modo offline',
+  network: 'Sin conexión a internet',
+  backend: 'Servidor no disponible',
+};
+const descriptions = {
+  online: 'Modo online · Actívalo para usar solo tu biblioteca y descargas',
+  manual: 'Activo · Solo se reproducen tus descargas y biblioteca local',
+  network: 'Sin conexión a internet · Usando biblioteca local y descargas',
+  backend: 'Servidor no disponible · Usando biblioteca local y descargas',
+};
 const button = { background:'var(--surf-2)', color:'var(--txt-0)', border:'1px solid var(--line)',
   padding:'9px 13px', borderRadius:24, cursor:'pointer', fontWeight:700, fontSize:12 };
 
+const STATUS_COLORS = {
+  online: '#10d9a0',
+  manual: '#fbbf24',
+  outage: '#fb7185',
+};
+
+const normalizeHex = (color, fallback) => {
+  if (typeof color !== 'string') return fallback;
+  const s = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s;
+  if (/^#[0-9a-fA-F]{8}$/.test(s)) return s.slice(0, 7);
+  if (/^#[0-9a-fA-F]{3}$/.test(s)) return '#' + s.slice(1).split('').map((c) => c + c).join('');
+  return fallback;
+};
+
 export function ConnectionSettings({ T }) {
   const { manualOffline, setManualOffline, offlineReason, bannerDismissed, dismissBanner } = useConnectionStore();
-  return <section aria-label="Conexión" style={{padding:18, marginBottom:16, background:'var(--surf-0)', borderRadius:20}}>
-    <div style={{display:'flex', alignItems:'center', gap:12, justifyContent:'space-between'}}>
-      <div><strong>Conexión</strong>
-        <div role="status" style={{marginTop:5,color:'var(--txt-2)',fontSize:12}}>{labels[offlineReason] || 'Modo online'}</div>
-      </div>
-      <button className="press" role="switch" aria-label="Modo offline" aria-checked={manualOffline}
-        style={{...button, color:manualOffline ? T.accent : 'var(--txt-0)'}}
-        onClick={() => setManualOffline(!manualOffline)}>{manualOffline ? 'Pasar a online' : 'Modo offline'}</button>
-    </div>
-    {bannerDismissed && <button style={{...button, marginTop:12}} onClick={() => dismissBanner(false)}>Mostrar aviso offline</button>}
-  </section>;
+  const safeT = T && typeof T === 'object' ? T : {};
+  const accent = normalizeHex(safeT.accent, STATUS_COLORS.online);
+  const theme = { ...safeT, accent, accent2: normalizeHex(safeT.accent2, accent) };
+  const isOffline = Boolean(offlineReason);
+  const badgeColor = !isOffline
+    ? STATUS_COLORS.online
+    : offlineReason === 'manual' ? STATUS_COLORS.manual : STATUS_COLORS.outage;
+  const badgeLabel = isOffline ? 'Offline' : 'Online';
+  const statusTitle = isOffline ? (labels[offlineReason] || 'Modo offline') : 'Modo online';
+  const statusAria = isOffline ? `${badgeLabel}: ${statusTitle}` : badgeLabel;
+  const desc = isOffline ? (descriptions[offlineReason] || descriptions.manual) : descriptions.online;
+
+  const statusBadge = (
+    <span
+      role="status"
+      aria-label={statusAria}
+      title={statusTitle}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        flexShrink: 0,
+        fontFamily: 'Inter, -apple-system, sans-serif',
+        fontSize: 10,
+        fontWeight: 800,
+        letterSpacing: 0.8,
+        textTransform: 'uppercase',
+        padding: '3px 9px',
+        borderRadius: 99,
+        background: hex2rgba(badgeColor, 0.14),
+        border: `1px solid ${hex2rgba(badgeColor, 0.32)}`,
+        color: badgeColor,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          background: badgeColor,
+          boxShadow: `0 0 8px ${badgeColor}`,
+        }}
+      />
+      {badgeLabel}
+    </span>
+  );
+
+  return (
+    <section aria-label="Conexión">
+      <SettingCard title="Conexión" badge={statusBadge}>
+        <ToggleRow
+          label="Modo offline"
+          desc={desc}
+          descLive="polite"
+          on={manualOffline}
+          onToggle={() => setManualOffline(!manualOffline)}
+          T={theme}
+        />
+        {isOffline && bannerDismissed && (
+          <button
+            type="button"
+            className="btn-tap"
+            onClick={() => dismissBanner(false)}
+            style={{
+              width: '100%',
+              marginTop: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 9,
+              background: 'var(--surf-1)',
+              border: '1px solid var(--line)',
+              borderRadius: 14,
+              padding: '12px 14px',
+              cursor: 'pointer',
+              color: 'var(--txt-0)',
+              fontSize: 13,
+              fontWeight: 800,
+            }}
+          >
+            <Icon.WifiOff c={badgeColor} sz={16} /> Mostrar aviso offline
+          </button>
+        )}
+      </SettingCard>
+    </section>
+  );
 }
 export function OfflineBanner() {
   const { offlineReason, manualOffline, bannerDismissed, setManualOffline, dismissBanner } = useConnectionStore();
