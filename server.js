@@ -7,6 +7,7 @@ import { createApp } from './src/app.js';
 import { createPlaybackMetrics } from './src/services/playbackMetrics.js';
 import { StreamCache } from './src/services/streamCache.js';
 import { createTieredAudio } from './src/extractors/tieredAudio.js';
+import { withCatalogIds } from './src/extractors/catalogIds.js';
 import { createCancellableInflight } from './src/lib/concurrency.js';
 import { normalizeText } from './src/lib/normalize.js';
 import { resolveActiveMode, createModeWatchdog } from './src/services/resolutionMode.js';
@@ -225,7 +226,8 @@ export async function bootstrap() {
       ? sample => console.log('[staging-tier]', JSON.stringify(sample)) : undefined,
   });
   audioTiers.warm();
-  const extractorImpl = (args = {}, options = {}) => {
+  const ytmCatalog = createYTMusicCatalog();
+  const extractorImpl = withCatalogIds((args = {}, options = {}) => {
     if (options.preferComplete && /^[\w-]{11}$/.test(args.videoId || '')) {
       return audioTiers.complete(args, options);
     }
@@ -238,9 +240,8 @@ export async function bootstrap() {
       (signal) => audioTiers.extract(args, { ...options, signal }),
       options.signal,
     );
-  };
+  }, { search:ytmCatalog, complete:audioTiers.complete });
 
-  const ytmCatalog = createYTMusicCatalog();
   const ytdlpCatalog = createYtDlpCatalog();
   const catalogWithFallback = async (q, limit) => {
     try { const r = await ytmCatalog(q, limit); if (Array.isArray(r) && r.length) return r; } catch {}

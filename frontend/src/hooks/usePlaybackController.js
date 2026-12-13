@@ -18,12 +18,21 @@ import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '.
 import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioContinuity.js';
 import { runAudioEffects, bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
+
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { enrichCoverIfNeeded } from '../coverEnrich.js';
 import { beginPlaybackStartMeasurement, cancelPlaybackStartMeasurement, finishPlaybackStartMeasurement } from '../audio/playbackStartMetrics.js';
 
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
+
+// Only a failure of the selected source can advance an automatic queue.
+// A user action, lost audio focus, cancellation or an expired login must win.
+const skippableSourceErrors = new Set([
+  'YT_PREMIUM_REQUIRED', 'YT_VIDEO_UNAVAILABLE', 'YT_GEO_RESTRICTED',
+  'YT_EXTRACTOR_TIMEOUT', 'NO_PLAYABLE_SOURCE', 'PLAYBACK_PREPARE_NETWORK_TIMEOUT',
+  'YT_RESOLUTION_CANCELLED',
+]);
 
 // getAllKeys is fast but cannot prove the audio itself is readable. Check
 // only the selected/next record, retrying a missing value in a fresh transaction.
@@ -123,6 +132,7 @@ export function usePlaybackController(deps) {
   const mountedRef = useRef(true);
   const ensureStreamFnRef = useRef(async () => {});
   const automaticTrackRef = useRef(null);
+  const automaticTrailRef = useRef([]);
   const resolveAbortRef = useRef(null);
   const playGenRef = useRef(0);
   const prefetchedRef = useRef(new Set());
@@ -457,7 +467,7 @@ export function usePlaybackController(deps) {
       signFailRef.current = { id: null, n: 0 };
       dispatchAudio({ type: 'STREAM_READY', trackId, url });
     } catch (err) {
-      if (err?.name === 'AbortError') return;
+      if (err?.name === 'AbortError' || resolveController.signal.aborted || !mountedRef.current) return;
       if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
       signFailRef.current = { id: null, n: 0 };
       setLoadingAudio?.(false);
@@ -465,20 +475,26 @@ export function usePlaybackController(deps) {
         showToast?.('Sesión caducada. Vuelve a iniciar sesión.');
         dispatchAudio({ type: 'USER_PAUSE' });
       } else {
-        // El preflight devuelve la causa antes de montar <audio>. No repetimos
-        // automáticamente una búsqueda de hasta 12 s que oculte el diagnóstico.
         const detail = typeof err?.message === 'string' && err.message.trim()
           ? err.message
           : 'El servidor no pudo preparar esta pista.';
-        showToast?.(err?.retryable === false
-          ? detail
-          : `${detail} Puedes volver a intentarlo.`);
-        dispatchAudio({ type: 'USER_PAUSE' });
         api.reportPlaybackError({
           trackId,
           errorCode: err?.code || `http_${err?.status || 'network'}`,
           errorMessage: detail,
         }).catch(() => {});
+        const trail = automaticTrailRef.current;
+        if (automaticTrackRef.current === trackId && skippableSourceErrors.has(err?.code) &&
+            canStartPlayback(getMachine()) && !isEffectivelyOffline() && navigator.onLine !== false &&
+            trail.length < 4 && !trail.includes(trackId) &&
+            nextTrackActionRef?.current?.({automatic:true, skip:[...trail, trackId]})) {
+          showToast?.(`Se omitió ${t?.title || 'una pista'}. ${detail}`);
+          return;
+        }
+        showToast?.(err?.retryable === false
+          ? detail
+          : `${detail} Puedes volver a intentarlo.`);
+        dispatchAudio({ type: 'USER_PAUSE' });
       }
     } finally {
       if (resolveAbortRef.current === resolveController) resolveAbortRef.current = null;
@@ -720,6 +736,7 @@ export function usePlaybackController(deps) {
     usePlayerStore.getState().setDuration(Number.isFinite(metadataDuration) && metadataDuration > 0 ? metadataDuration : 0);
     setTrack({ ...t, url: api.streamUrl(sp) });
     automaticTrackRef.current = opts.automatic ? t.id : null;
+    automaticTrailRef.current = opts.automatic ? opts.trail || [] : [];
     dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play' });
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
     setTime(0);
@@ -776,8 +793,14 @@ export function usePlaybackController(deps) {
     if (!cur || !ids.length) return;
     const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
     if (options?.offlineOnly && !local) return false;
-    const step = selectNext(ids, cur.id, local ? current.downloaded : null, options?.automatic === true);
+    // Filter only the selection. Never delete a failed song from the queue,
+    // loop back to the song that just ended, or retry a whole unavailable list.
+    const skip = options?.skip;
+    if (skip && local) return false;
+    const candidates = skip ? ids.filter(id => id === cur.id || !skip.includes(id)) : ids;
+    const step = selectNext(candidates, cur.id, local ? current.downloaded : null, options?.automatic === true);
     const { id } = step;
+    if (skip && (!id || skip.includes(id))) return false;
     if (!id) return;
     if (id === cur.id && audioRef.current?.ended && !audioRef.current.error) {
       dispatchAudio({type:'USER_SEEK',position:0});
@@ -786,7 +809,8 @@ export function usePlaybackController(deps) {
     }
     const t = trackById(id) || (id === cur.id && cur);
     if (!t) return false;
-    play(t, step.queue, { keepMix: true, temporaryDownload: step.temporary, automatic: options?.automatic === true });
+    play(t, skip ? ids : step.queue, { keepMix: true, temporaryDownload: step.temporary,
+      automatic: options?.automatic === true, trail:skip || [cur.id] });
     return true;
   }, [track, orderIds, selectNext, trackRef, queueRef, play, backendDown, audioRef, dispatchAudio]);
 

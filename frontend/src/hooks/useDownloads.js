@@ -339,8 +339,25 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         recovered.forEach((id) => usePlayerStore.getState().removeDownloading(id));
         const jobs = await downloadJobs.list().catch(() => []);
         const current = options.current;
+        // Android may suspend the PWA between committing audio and deleting
+        // its queue entry. Only retire a dormant job after reading the blob.
+        const player = usePlayerStore.getState();
+        const idle = id => !needsRepair(id) && !activeDownloads.has(id) && !downloadSession.preparing.has(id);
+        const completed = new Set();
+        for (const job of jobs) {
+          if (stopped) return;
+          const { id, status } = job;
+          if (!['foreground', 'failed', 'queued'].includes(status) || !player.downloaded.has(id) || !idle(id)) continue;
+          const audio = await offline.getBlob(id).catch(() => null);
+          if (!audio?.size || stopped || !idle(id) || !usePlayerStore.getState().downloaded.has(id)) continue;
+          await downloadJobs.remove(id).catch(() => {});
+          current.pendingRef?.current?.delete(id);
+          completed.add(id);
+        }
+        if (stopped) return;
         for (const id of pendingRepairs()) current.pendingRef?.current?.add(id);
         jobs.forEach((job) => {
+          if (completed.has(job.id)) return;
           if (job.meta) cacheTrack(job.meta);
           if (job.status === 'paused') current.pendingRef?.current?.delete(job.id);
           else {
