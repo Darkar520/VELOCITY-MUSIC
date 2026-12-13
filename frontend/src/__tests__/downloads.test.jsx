@@ -97,6 +97,20 @@ describe('browser handoff of complete download playlists', () => {
     expect(await started).toBe(true);
   });
 
+  it('recovers lost registrations and distinguishes stalled partial jobs from moving transfers', async () => {
+    vi.spyOn(document, 'visibilityState','get').mockReturnValue('visible');
+    let now = Date.now();
+    vi.spyOn(Date,'now').mockImplementation(()=>now);
+    for (const id of ['gone','moving','partial']) jobs.set(id,{id,status:'background',batchId:id,startedAt:now-90000});
+    let bytes = 4096;
+    registration.backgroundFetch.get = async id => id==='gone' ? null : {downloaded:id==='moving'?bytes:2000,result:''};
+    expect(await recoverStalledBackground()).toEqual(['gone']);
+    now += 61000;
+    bytes *= 2;
+    expect(await recoverStalledBackground()).toEqual(['partial']);
+    expect(jobs.get('moving').status).toBe('background');
+  });
+
   it('recovers a stalled browser transfer after reopening and selects foreground for the retry', async () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     jobs.set('stuck', { id: 'stuck', meta: track('stuck'), status: 'background', batchId: 'stuck-batch', startedAt: Date.now() - 61000 });

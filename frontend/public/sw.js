@@ -11,7 +11,7 @@
 
 self.importScripts('/offline-artwork.js', '/downloads-db.js', '/downloads-worker.js');
 
-const CACHE = 'velocity-v111';
+const CACHE = 'velocity-v112';
 const modeCache = 'velocity-connection';
 let mode = caches.open(modeCache).then(c => c.match('/manual-offline')).then(Boolean, () => false);
 self.velocityManualOffline = () => mode;
@@ -20,14 +20,33 @@ async function onlineFetch(request, options) {
   return fetch(request, options);
 }
 const ARTWORK_CACHE = self.VelocityOfflineArtwork.CACHE;
-const APP_SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+const APP_SHELL = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+
+// The initial document loads its JS/CSS before the first worker controls it.
+// Commit the HTML only after its matching build is available on disk.
+async function cacheShell(response) {
+  if (!response.ok || !/text\/html/i.test(response.headers.get('content-type') || '')) throw Error('invalid_shell');
+  const html = await response.clone().text();
+  const urls = [...new Set(Array.from(html.matchAll(/(?:src|href)=["'](\/assets\/[\w.-]+\.(?:js|css))["']/g), m => m[1]))];
+  if (!urls.some(url => url.endsWith('.js'))) throw Error('missing_entry');
+  const cache = await caches.open(CACHE);
+  await Promise.all(urls.map(async url => {
+    if (await cache.match(url)) return;
+    const asset = await onlineFetch(url);
+    const type = asset.headers.get('content-type') || '';
+    if (!asset.ok || !(url.endsWith('.js') ? /javascript/i : /text\/css/i).test(type)) throw Error('invalid_asset');
+    await cache.put(url, asset);
+  }));
+  await cache.put('/', response);
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    mode.then(manual => manual ? undefined : caches.open(CACHE).then(c => c.addAll(APP_SHELL))).catch(() => {})
-  );
-  // Activar inmediatamente sin esperar que los tabs viejos se cierren.
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    await cacheShell(await onlineFetch('/', {cache:'no-cache'}));
+    const cache = await caches.open(CACHE);
+    await cache.addAll(APP_SHELL).catch(() => {});
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -85,7 +104,7 @@ self.addEventListener('fetch', (event) => {
       // Online, fetch the requested resolution instead of enlarging thumbnails.
       // Offline, retain the largest available image of this exact resource.
       const cached = await self.VelocityOfflineArtwork.cached(request.url, { allowSmaller: false });
-      if (cached) return cached;
+      if (cached) { fallbackResponses.add(cached); return cached; }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
@@ -117,21 +136,23 @@ self.addEventListener('fetch', (event) => {
 
   // Navegación (cargar la app): network-first, con fallback al shell cacheado.
   if (request.mode === 'navigate') {
-    event.respondWith(
-      onlineFetch(request)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/', copy)).catch(() => {});
-          return res;
-        })
-        .catch(() => caches.match('/').then((r) => r || caches.match(request)))
-    );
+    const fresh = onlineFetch(request).then(res => {
+      if (!res.ok) throw Error('navigation_failed');
+      return res;
+    });
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      event.waitUntil(fresh.then(res => cacheShell(res.clone())).catch(() => {}));
+    }
+    event.respondWith(fresh.catch(async () => (await caches.open(CACHE)).match('/')));
     return;
   }
 
   // Assets con hash e íconos: cache-first (son inmutables).
+  // The module loader and install fetch can send different Origin headers.
+  // Only same-origin, content-hashed static bundles are invariant under Vary.
+  const hashed = /^\/assets\/[\w.-]+-[\w-]+\.(js|css)$/.test(url.pathname);
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, {ignoreVary:hashed}).then((cached) => {
       if (cached) return cached;
       return onlineFetch(request).then((res) => {
         // Cachear solo respuestas OK del mismo origen.

@@ -282,3 +282,23 @@ previo de 12,5 s podía cancelar trabajo que aún cabía en ese plazo. Si la
 respuesta está vacía se admite una única renovación dentro del mismo plazo.
 Un formato distinto, una versión incompatible o una URL vencida se rechazan.
 El inicio interactivo conserva sus límites de 9 y 10 s.
+
+## A40 · Continuidad y arranque de la PWA sin red
+
+Con reproducción automática activa, al recibir un fin válido se elige la
+siguiente pista disponible en una sola vuelta a la cola. Si la radio tarda,
+se vuelve al principio. Sin conexión solo cuentan las pistas descargadas.
+Una única pista reproducible vuelve a cero. Con foco cedido, pausa explícita
+o un evento de otra fuente, el reproductor no debe iniciar otra canción.
+
+Comprobar en un perfil limpio de Brave tanto la primera apertura sin red
+como las siguientes. Descargar dos canciones, esperar a que existan los dos
+blobs completos y decodificar sus imágenes en IndexedDB y en la ruta de
+carátulas del sistema. Activar el modo offline, cortar la red, recargar,
+reproducir la primera y ocultar la pestaña. Observar el evento ended real,
+la nueva identidad de la pista, el avance del reloj y los bytes decodificados
+durante varias vueltas. Repetir online con otras canciones. Adelantar cerca
+del final permite probar transiciones, pero no demuestra escucha completa.
+Validar por separado con la pantalla físicamente bloqueada en el teléfono.
+Control negativo adicional con una URL de módulo que devuelve HTML durante
+la instalación. No debe sustituir la versión anterior en caché.

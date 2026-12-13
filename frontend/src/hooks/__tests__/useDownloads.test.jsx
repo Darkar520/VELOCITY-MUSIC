@@ -116,6 +116,40 @@ describe('useDownloads', () => {
     expect(offlineMock.saveTrack).toHaveBeenCalledOnce();
   });
 
+  it('guarda dos pistas visibles con sus portadas sin esperar al gestor del navegador', async () => {
+    const getRegistration = vi.fn();
+    const manager = Object.getOwnPropertyDescriptor(navigator,'serviceWorker');
+    Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{getRegistration}});
+    try {
+      const {result} = setup();
+      const pair = ['immediate1','immediate2'].map(id => makeTrack({id,cover:'/img?u='+id}));
+      await act(async () => { await Promise.all(pair.map(t=>result.current.download(t))); });
+      expect(getRegistration).not.toHaveBeenCalled();
+      expect(offlineMock.saveTrack).toHaveBeenCalledTimes(2);
+      for (const song of pair) expect(offlineMock.saveCover).toHaveBeenCalledWith(song.id,song.cover);
+    } finally {
+      if (manager) Object.defineProperty(navigator,'serviceWorker',manager);
+      else delete navigator.serviceWorker;
+    }
+  });
+
+  it('reintenta un cuerpo truncado y guarda únicamente el archivo completo', async () => {
+    vi.useFakeTimers();
+    try {
+      const {result} = setup();
+      const response = str => new Response(str,{headers:{'content-type':'audio/mp4','content-length':'5'}});
+      fetch.mockResolvedValueOnce(response('ab')).mockResolvedValueOnce(response('abcde'));
+      await act(async () => {
+        const pending = result.current.download(makeTrack({id:'retry-incomplete'}));
+        await vi.advanceTimersByTimeAsync(700);
+        await pending;
+      });
+      expect(offlineMock.saveTrack).toHaveBeenCalledOnce();
+      expect(offlineMock.saveTrack.mock.calls[0][1].size).toBe(5);
+      expect(apiMock.ensureStreamUrl.mock.calls.at(-1)[1].forceRefresh).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('deduplica IDs repetidos dentro de una lista', async () => {
     const t = makeTrack({ id: 'duplicate-list' });
     cacheTrack(t);

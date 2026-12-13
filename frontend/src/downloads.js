@@ -21,15 +21,19 @@ export function limitConcurrency(limit) {
 // Shared across single songs, overlapping lists and hook re-renders.
 export const transferSlot = limitConcurrency(3);
 
-export async function waitForPlayback() {
+export async function waitForPlayback(timeoutMs = 8000) {
   if (!usePlayerStore.getState().loadingAudio || isManualOffline()) return;
   await new Promise(resolve => {
-    const check = () => {
-      if (usePlayerStore.getState().loadingAudio && !isManualOffline()) return;
+    const finish = () => {
+      clearTimeout(timer);
       offPlayer();
       offConnection();
       resolve();
     };
+    const check = () => {
+      if (!usePlayerStore.getState().loadingAudio || isManualOffline()) finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
     const offPlayer = usePlayerStore.subscribe(check);
     const offConnection = useConnectionStore.subscribe(check);
     check();
@@ -127,17 +131,35 @@ export async function enqueueBackground(tracks, quality, { resume = false } = {}
   return navigator.locks?.request ? navigator.locks.request('velocity-download-enqueue', enqueue) : enqueue();
 }
 
+const progress = new Map();
 export async function recoverStalledBackground() {
-  const registration = await backgroundRegistration({ ignoreDefer: true });
-  if (!registration || navigator.onLine === false || document.visibilityState !== 'visible') return [];
+  if (isManualOffline() || navigator.onLine === false || document.visibilityState !== 'visible') return [];
   const jobs = await downloadJobs.list();
-  const stale = jobs.filter((job) => job.status === 'background' && Date.now() - (Number(job.startedAt) || 0) > 60000);
+  const batches = new Set(jobs.filter(job => job.status === 'background').map(job => job.batchId));
+  for (const id of progress.keys()) if (!batches.has(id)) progress.delete(id);
+  if (!batches.size) return [];
+  const registration = await navigator.serviceWorker?.getRegistration?.();
+  const now = Date.now();
   const recovered = [];
-  for (const batchId of new Set(stale.map((job) => job.batchId))) {
-    const transfer = await registration.backgroundFetch.get(batchId);
-    if (!transfer || transfer.result || transfer.downloaded > 0) continue;
+  for (const batchId of batches) {
+    const members = jobs.filter(job => job.batchId === batchId && job.status === 'background');
+    const transfer = await registration?.backgroundFetch?.get(batchId);
+    const last = progress.get(batchId);
+    const bytes = transfer?.downloaded || 0;
+    // Give an active transfer or a freshly completed SW commit its own grace period.
+    if (transfer && (bytes || transfer.result) && (last?.bytes !== bytes || last?.result !== transfer.result || last?.count !== members.length)) {
+      progress.set(batchId, { bytes, result:transfer.result, at:now, count:members.length });
+      continue;
+    }
+    if (now - (last?.at || Number(members[0].startedAt) || 0) < 60000) continue;
+    if (!registration?.active) {
+      if (transfer) continue;
+      await downloadJobs.putMany(members.map(job => ({...job, batchId:null, status:'failed', error:'missing_transfer'})));
+      recovered.push(...members.map(job => job.id));
+      continue;
+    }
     const result = await message(registration.active, { type: 'vm-download-abandon', batchId }, 10000);
-    if (result?.ok) { recovered.push(...stale.filter((job) => job.batchId === batchId).map((job) => job.id)); deferBackground(); }
+    if (result?.ok) { recovered.push(...members.map(job => job.id)); progress.delete(batchId); deferBackground(); }
   }
   return recovered;
 }

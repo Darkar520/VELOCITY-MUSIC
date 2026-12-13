@@ -46,7 +46,7 @@ export function CoverSwipe({ next, prev, playing, glowF, ambientRgba, art, track
   // rectangulares se perciben como un bloque detrás de la carátula.
   const coverFace = (src, alt, size = 512) => (
     <div style={{ position:'relative', width:'100%', height:'100%', borderRadius:28, overflow:'hidden' }}>
-      <CoverImg src={src} alt={alt || ''} radius={28} size={size} style={{ width:'100%', height:'100%' }} />
+      <CoverImg src={src} alt={alt || ''} radius={28} size={size} eager={size >= 900} priority={size >= 900 ? 'high' : 'low'} style={{ width:'100%', height:'100%' }} />
       <div style={{ position:'absolute', inset:0, borderRadius:28, boxShadow:'inset 0 1px 0 #ffffff22, inset 0 0 0 1px #ffffff10', pointerEvents:'none' }} />
     </div>
   );

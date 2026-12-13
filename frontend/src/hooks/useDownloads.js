@@ -16,16 +16,36 @@ const quotaError = (error) => /quota/i.test(error?.name || '');
 async function fetchAudio(url, job) {
   const controller = new AbortController();
   job.controller = controller;
-  const timeout = setTimeout(() => controller.abort(), 240000);
+  let timeout;
+  const arm = ms => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => controller.abort(), ms);
+  };
+  arm(30000);
   try {
     const response = await networkRequest(url, { signal: controller.signal, cache: 'no-store' });
     if (!response.ok) throw Object.assign(new Error(`http_${response.status}`), { retryable: ![400, 401, 403, 404].includes(response.status) });
-    const blob = await response.blob();
+    if (response.status === 206) throw new Error('incomplete_audio');
+    let blob;
+    const reader = response.body?.getReader?.();
+    if (reader) {
+      // Reset the deadline on bytes, not elapsed time for the whole song.
+      const parts = [];
+      try {
+        arm(15000);
+        while (true) {
+          const {value, done} = await reader.read();
+          if (done) break;
+          if (value?.byteLength) { parts.push(value); arm(15000); }
+        }
+        blob = new Blob(parts, {type:response.headers.get('content-type') || ''});
+      } finally { reader.releaseLock(); }
+    } else blob = await response.blob();
     const expected = Number(response.headers?.get('content-length'));
     if (!blob?.size || (expected > 0 && blob.size !== expected)) throw new Error('incomplete_audio');
     if (blob.type && !/^(audio\/|video\/webm)/i.test(blob.type)) throw Object.assign(new Error('invalid_audio'), { retryable: false });
     return blob;
-  } finally { clearTimeout(timeout); job.controller = null; }
+  } finally { clearTimeout(timeout); controller.abort(); job.controller = null; }
 }
 
 function backfillExtras(ids) {
@@ -72,7 +92,7 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           if (stopped) return;
           metas.forEach(cacheTrack);
         }
-        const running = jobs.filter((job) => ['queued', 'background'].includes(job.status));
+        const running = jobs.filter(job => job.status === 'background');
         state.setDownloaded(saved);
         state.setDownloading(new Set([...downloadSession.preparing, ...activeDownloads.keys(), ...running.map((job) => job.id)]));
         jobs.forEach((job) => { if (job.meta) cacheTrack(job.meta); });
@@ -88,7 +108,23 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
       } catch { /* preserve last-known state on storage failure */ }
       finally { refreshing = false; }
     };
-    const onMessage = (event) => { if (event.data?.type === 'vm-downloads-changed') refresh(); };
+    const onMessage = (event) => {
+      if (event.data?.type !== 'vm-downloads-changed') return;
+      const { artwork, failed, quotaHit } = event.data.summary || {};
+      if (artwork?.length) {
+        Promise.all(artwork.map(id => offline.getMeta(id))).then(metas => {
+          if (stopped) return;
+          metas.filter(Boolean).forEach(promoteCover);
+          usePlayerStore.getState().setDownloaded(current => new Set(current));
+        }).catch(() => {});
+        return;
+      }
+      refresh().then(() => {
+        if (stopped || !failed || quotaHit || isManualOffline() || navigator.onLine === false) return;
+        const pending = [...(options.current.pendingRef?.current || [])];
+        if (pending.length) runLatest.current(pending, { resume:true, foreground:true });
+      });
+    };
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     navigator.serviceWorker?.addEventListener?.('message', onMessage);
     window.addEventListener('online', refresh);
@@ -103,18 +139,18 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     };
   }, []);
 
-  const downloadMany = useCallback(async (input, { resume = false } = {}) => {
+  const downloadMany = useCallback(async (input, { resume = false, foreground = false } = {}) => {
     const generation = downloadSession.generation;
     const state = usePlayerStore.getState();
     const ids = [...new Set(input)].filter((id) => trackById(id) && !state.downloaded.has(id) && !state.downloading.has(id));
-    if (!ids.length) { showToast?.('Ya está todo descargado o en la cola'); return; }
+    if (!ids.length) { if (!resume) showToast?.('Ya está todo descargado o en la cola'); return; }
     // Claim before the first await, including two clicks in one React render.
     state.setDownloading((current) => new Set([...current, ...ids]));
     ids.forEach((id) => downloadSession.preparing.add(id));
     const release = () => ids.forEach((id) => downloadSession.preparing.delete(id));
     ids.forEach((id) => pendingRef?.current?.add(id));
     savePending?.(); saveMeta();
-    if (isManualOffline()) {
+    if (isManualOffline() || navigator.onLine === false) {
       ids.forEach(id => state.removeDownloading(id));
       release();
       showToast?.('Descarga pendiente para el modo online');
@@ -139,7 +175,10 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     api.saveTracks(tracks.map(slimTrack)).catch(() => {});
     showToast?.(`Preparando ${todo.length} descarga${todo.length === 1 ? '' : 's'}…`);
     try {
-      if (await enqueueBackground(tracks, QUALITY_MAP[quality] || 'high', { resume })) {
+      // A visible quick download should not wait behind a native batch's
+      // registration lock and 11s progress probe. Persist it before transfer.
+      const native = !foreground && (tracks.length > 4 || document.visibilityState === 'hidden');
+      if (native && await enqueueBackground(tracks, QUALITY_MAP[quality] || 'high', { resume })) {
         release();
         if (generation !== downloadSession.generation) return;
         const jobs = await downloadJobs.list();
@@ -153,9 +192,12 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
       }
     } catch { /* denied/unavailable background fetch uses the foreground queue */ }
     if (generation !== downloadSession.generation) { release(); return; }
-    const browserOwned = new Set((await downloadJobs.list().catch(() => [])).filter((job) => job.status === 'background').map((job) => job.id));
+    const previous = new Map((await downloadJobs.list().catch(() => [])).map(job => [job.id, job]));
+    if (generation !== downloadSession.generation) { release(); return; }
+    const browserOwned = new Set([...previous.values()].filter(job => job.status === 'background').map(job => job.id));
+    const qualityFor = id => (resume && previous.get(id)?.quality) || QUALITY_MAP[quality] || 'high';
     await downloadJobs.putMany(tracks.filter((track) => !browserOwned.has(track.id)).map((meta) => ({
-      id: meta.id, meta, quality: QUALITY_MAP[quality] || 'high', status: 'foreground', attempts: 0,
+      id: meta.id, meta, quality: qualityFor(meta.id), status: 'foreground', attempts: 0,
     }))).catch(() => {});
     if (generation !== downloadSession.generation) { release(); return; }
     showToast?.('Descargando. Si el dispositivo suspende la app, continuaremos al volver.');
@@ -168,19 +210,21 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
       const promise = transferSlot(async () => {
         if (isManualOffline() || quotaHit || job.cancelled) return;
         const track = trackById(id);
+        let attempts = 0;
         try {
           let blob;
           for (let attempt = 0; attempt < 3; attempt++) {
             if (job.cancelled) return;
             try {
+              attempts++;
               await waitForPlayback();
-              if (job.cancelled || isManualOffline()) return;
+              if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
               const url = await prepareSlot(() => api.ensureStreamUrl({
                 artist: track.artist, title: track.title, id,
-                quality: QUALITY_MAP[quality] || 'high',
+                quality: qualityFor(id),
               }, { purpose:'download', forceRefresh: attempt > 0 }));
               await waitForPlayback();
-              if (job.cancelled || isManualOffline()) return;
+              if (job.cancelled || isManualOffline() || navigator.onLine === false) return;
               blob = await fetchAudio(url, job);
               break;
             } catch (error) {
@@ -194,10 +238,22 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           if (savedMeta) cacheTrack(savedMeta);
           if (job.cancelled) { await offline.deleteTrack(id); return; }
           state.addDownloaded(id);
+          const cover = bestCoverFor(id, track.cover);
+          if (hasCover(cover)) {
+            offline.saveCover(id, cover).then(meta => {
+              if (meta && !job.cancelled && generation === downloadSession.generation) promoteCover(meta);
+            }).catch(() => {});
+          }
           pendingRef?.current?.delete(id); savePending?.();
           await downloadJobs.remove(id).catch(() => {});
           succeeded.push(id);
-        } catch (error) { if (quotaError(error)) quotaHit = true; }
+        } catch (error) {
+          if (quotaError(error)) quotaHit = true;
+          else if (!job.cancelled && generation === downloadSession.generation) {
+            await downloadJobs.put({id, meta:track, quality:qualityFor(id), attempts, status:'failed',
+              error: /^http_\d+$|^incomplete_audio$|^invalid_audio$/.test(error.message) ? error.message : 'transfer_failed'}).catch(() => {});
+          }
+        }
       }).finally(() => {
         activeDownloads.delete(id);
         state.removeDownloading(id);
@@ -243,7 +299,12 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         jobs.forEach((job) => {
           if (job.meta) cacheTrack(job.meta);
           if (job.status === 'paused') current.pendingRef?.current?.delete(job.id);
-          else current.pendingRef?.current?.add(job.id);
+          else {
+            current.pendingRef?.current?.add(job.id);
+            if (job.status !== 'background' && !activeDownloads.has(job.id) && !downloadSession.preparing.has(job.id)) {
+              usePlayerStore.getState().removeDownloading(job.id);
+            }
+          }
         });
         current.savePending?.();
         const pending = [...(current.pendingRef?.current || [])];
@@ -254,11 +315,23 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
       }
     };
     const onVisible = () => { if (document.visibilityState === 'visible') resume(); };
+    let checking = false;
+    const monitor = setInterval(async () => {
+      if (checking || resuming || !usePlayerStore.getState().downloading.size) return;
+      checking = true;
+      try {
+        const ids = await recoverStalledBackground();
+        if (stopped || !ids.length) return;
+        ids.forEach(id => usePlayerStore.getState().removeDownloading(id));
+        await runLatest.current(ids, {resume:true, foreground:true});
+      } catch { /* retry on the next check */ }
+      finally { checking = false; }
+    }, 20000);
     resume();
     window.addEventListener('online', resume);
     window.addEventListener('velocity:reconnect', resume);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { stopped = true; window.removeEventListener('velocity:reconnect', resume); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { stopped = true; clearInterval(monitor); window.removeEventListener('velocity:reconnect', resume); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', onVisible); };
   }, [authed, downloadsHydratedRef]);
 
   const download = useCallback((track) => {
