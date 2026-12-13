@@ -10,6 +10,27 @@ const opts = {priority:createAudioPriority(),background:true};
 const ok = () => new Response('x',{status:206,headers:{'content-range':'bytes 749999-749999/750000'}});
 const reject = () => new Response(null,{status:403});
 
+test('only a verified, matching continuation replaces its own prefix and preserves the shorter TTL', async () => {
+  for (const current of [initial, 'newer', null]) {
+    const writes = [];
+    const complete = createMediaContinuation({
+      now:()=>1000,
+      streamCache:{
+        getEntry:key=>{assert.equal(key,'yt:abcdefghijk#high'); return current && {value:current,expiresAt:121000};},
+        set:(...args)=>writes.push(args),
+      },
+      fetchImpl:async url=>url===initial ? reject() : ok(),
+      extract:async (args,options)=>{
+        assert.equal(options.formatId,'251');
+        assert.equal(args.videoId,params.videoId);
+        return alternate;
+      },
+    });
+    assert.equal(await complete(initial,params,opts),alternate);
+    assert.deepEqual(writes,current===initial ? [['yt:abcdefghijk#high',alternate,120]] : []);
+  }
+});
+
 test('Music continuation checks the last byte, shares work and expires validated sources', async () => {
   let time = 1000;
   const events = [];

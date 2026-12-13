@@ -17,7 +17,13 @@ class Silent:
 with YoutubeDL({
     "logger": Silent(), "quiet": True, "noplaylist": True, "socket_timeout": 4,
     "source_address": "0.0.0.0", "retries": 0, "extractor_retries": 0, "skip_download": True,
-    "extractor_args": {"youtube": {"skip": ["hls", "dash", "translated_subs"]}},
+    # The server already requires Node. Resolve only player/audio metadata,
+    # without loading the optional page details and extra client config.
+    "js_runtimes": {"node": {}},
+    "extractor_args": {"youtube": {
+        "skip": ["hls", "dash", "translated_subs"],
+        "player_skip": ["initial_data", "configs"],
+    }},
 }) as client:
     for line in sys.stdin:
         url = None

@@ -395,7 +395,9 @@ export function createApp(deps = {}) {
     return priority('resolve', !!opts.background, combined, () => resolveAudio(params, {
       cache,
       mode: getActiveMode(),
-      extractorImpl,
+      extractorImpl: opts.preferComplete && extractorImpl
+        ? (args, options) => extractorImpl(args, {...options, preferComplete:true})
+        : extractorImpl,
       deezerExtractorImpl: activeDeezerExtractor,
       catalogImpl,
       timeoutMs: Math.max(1, deadline - Date.now()),
@@ -870,11 +872,9 @@ export function createApp(deps = {}) {
           retryable: true,
         });
       }
-      // Un límite explícito para el camino crítico de reproducción, aunque un
-      // valor de config mayor mantenga los límites más amplios de /api/resolve.
-      // Incluye un fallback de subida pública para videos Premium, pero nunca
-      // deja la interfaz esperando indefinidamente.
-      const timeoutMs = Math.min(resolveTimeoutMs, 18000);
+      const background = ['download','prefetch','url-only'].includes(req.query.purpose);
+      const recovery = req.query.purpose === 'recovery';
+      const timeoutMs = Math.min(resolveTimeoutMs, background ? 18000 : 9000);
       const abortController = new AbortController();
       const abortOnDisconnect = () => abortController.abort();
       const onResponseClose = () => {
@@ -884,9 +884,9 @@ export function createApp(deps = {}) {
       res.once('close', onResponseClose);
       try {
         const result = await doResolve(params, {
-          background: ['download','prefetch'].includes(req.query.purpose),
+          background, preferComplete: recovery,
           timeoutMs,
-          forceRefresh: req.query.refresh === '1',
+          forceRefresh: recovery || req.query.refresh === '1',
           signal: abortController.signal,
         });
         if (res.destroyed) return;
@@ -907,6 +907,7 @@ export function createApp(deps = {}) {
           };
           if (
             playbackMode !== 'proxy'
+            && (provider !== 'youtube' || playbackMode === 'direct-experimental')
             && isTrustedDirectPlaybackUrl(result.url, provider)
             && new URL(result.url).searchParams.get('ip') === clientIpKey(req)
           ) {
