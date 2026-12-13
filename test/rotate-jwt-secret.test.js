@@ -11,6 +11,7 @@ function sandbox(t, value) {
   const file = join(dir, '.env');
   writeFileSync(file, value);
   return {
+    dir,
     run(...args) {
       const result = spawnSync(process.execPath, ['scripts/rotate-jwt-secret.js', '--env-file', file, ...args], { encoding: 'utf8' });
       const output = result.stdout + result.stderr;
@@ -22,6 +23,16 @@ function sandbox(t, value) {
   };
 }
 const original = '\uFEFF# canción\r\n JWT_SECRET = "prior-value"\r\nOTHER=other-value\r\n';
+test('refuses non-files and leaves a competing rotation and original untouched', t => {
+  const env = sandbox(t, original);
+  assert.notEqual(env.run('--env-file', env.dir, '--apply', '--yes').status, 0);
+  writeFileSync(join(env.dir, '.env.rotate.tmp'), 'occupied');
+  assert.notEqual(env.run('--apply', '--yes').status, 0);
+  assert.equal(env.read(), original);
+  assert.equal(env.read('.env.rotate.tmp'), 'occupied');
+  assert.deepEqual(env.files().sort(), ['.env', '.env.rotate.tmp']);
+});
+
 test('dry-run and missing confirmation leave every byte unchanged', t => {
   const env = sandbox(t, original);
   for (const args of [[], ['--yes'], ['--dry-run']]) {

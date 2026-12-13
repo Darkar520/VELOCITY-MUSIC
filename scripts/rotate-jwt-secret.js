@@ -1,7 +1,22 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, open, readFile, rename, unlink, link } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, rename, unlink, link } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+
+// Validate and read the same open file, including on Windows where
+// O_NOFOLLOW is unavailable. Reject links and changes of identity.
+async function readTarget(path) {
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = await file.stat({ bigint: true });
+    const entry = await lstat(path, { bigint: true });
+    if (!info.isFile() || !entry.isFile() || info.dev !== entry.dev || info.ino !== entry.ino) throw Error();
+    return { info, data: await file.readFile() };
+  } finally {
+    await file.close();
+  }
+}
 
 async function rotate(args) {
   let file = '.env';
@@ -16,8 +31,7 @@ async function rotate(args) {
   const target = resolve(file);
   const apply = flags.has('--apply');
   console.log(apply ? 'Aplicar' : 'Simulación (--dry-run)', target);
-  if (!(await lstat(target)).isFile()) throw Error();
-  const original = await readFile(target);
+  const { info, data: original } = await readTarget(target);
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original);
   const key = /^([ \t\uFEFF]*JWT_SECRET[ \t]*=[ \t]*)([^\r\n]*)/gm;
   const matches = [...text.matchAll(key)];
@@ -69,7 +83,8 @@ async function rotate(args) {
       await rename(temp, backup);
       staged = false;
     }
-    if (!(await readFile(target)).equals(original)) throw Error();
+    const checked = await readTarget(target);
+    if (checked.info.dev !== info.dev || checked.info.ino !== info.ino || !checked.data.equals(original)) throw Error();
     await rename(lock, target);
     published = true;
     console.log('Respaldo', backup);
