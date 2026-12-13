@@ -25,6 +25,20 @@ function buildApp(fetchImpl) {
   });
 }
 
+test('video artwork uses the maximum resolution when available and falls back on the same video', async () => {
+  const calls = [];
+  const max = FALLBACK_ARTWORK.replace('hqdefault', 'maxresdefault');
+  let missing = false;
+  const app = buildApp(async target => {
+    calls.push(String(target));
+    return imageResponse(missing && String(target) === max ? 404 : 200);
+  });
+  await request(app).get('/img').query({u:max}).expect(200);
+  missing = true;
+  await request(app).get('/img').query({u:max,id:'abcdefghijk'}).expect(200);
+  assert.deepEqual(calls,[max,max,FALLBACK_ARTWORK]);
+});
+
 test('Proxy de carátulas conserva la imagen oficial cuando el upstream responde', async () => {
   const calls = [];
   const app = buildApp(async (target) => {

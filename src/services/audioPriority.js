@@ -3,12 +3,17 @@
 // a response that is already flowing to a client.
 export function createAudioPriority(observe) {
   let playing = 0;
-  const running = { resolve: 0, block: 0 };
-  const limits = { resolve: 1, block: 3 };
+  // Lend the idle prefetch slot to a third download. Leave one extractor
+  // available for interactive playback even when all background slots fill.
+  const running = { resolve: 0, download: 0, block: 0 };
+  const limits = { resolve: 1, download: 3, block: 3 };
   const queue = [];
   function drain() {
     while (!playing) {
-      const index = queue.findIndex(job => running[job.kind] < limits[job.kind]);
+      const canResolve = running.resolve + running.download < 3;
+      const next = canResolve && !running.resolve ? queue.findIndex(job => job.kind === 'resolve') : -1;
+      const index = next >= 0 ? next : queue.findIndex(job =>
+        (job.kind === 'block' || canResolve) && running[job.kind] < limits[job.kind]);
       if (index < 0) break;
       const [job] = queue.splice(index, 1);
       job.start();

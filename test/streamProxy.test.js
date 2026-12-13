@@ -840,6 +840,27 @@ test('Handler: 403 intermedio reintenta el mismo bloque sin duplicar ni perder a
   assert.equal(ranges[1], ranges[2]);
 });
 
+test('downloads request a complete source on the very first resolution, playback still prefers a fast prefix', async () => {
+  const calls = [];
+  const handler = createStreamProxyHandler({
+    resolveUrl:async (_, opts) => {
+      calls.push([opts.preferComplete,opts.background,opts.download]);
+      return {url:'https://cdn/full'};
+    },
+    fetchImpl:async () => ({
+      status:206,
+      headers:new Map([['content-type','audio/mp4'],['content-range','bytes 0-3/4'],['content-length','4']]),
+      body:webBody(Buffer.from('abcd')),
+    }),
+  });
+  for (const headers of [{},{range:'bytes=0-'}]) {
+    const res=makeStreamingRes();
+    await handler({query:{artist:'A',title:'B',id:'abcdefghijk'},headers},res);
+    assert.equal(res.statusCode,headers.range?206:200);
+  }
+  assert.deepEqual(calls,[[true,true,true],[false,false,false]]);
+});
+
 test('Handler: 403 en modo full dispara reintento con forceRefresh', async () => {
   let resolveCount = 0;
   let forced = false;
@@ -1052,6 +1073,48 @@ test('a prepared first block skips resolution only for the exact signed request 
   assert.equal(calls,1);
   now=300001;
   assert.equal(firstBlock.getPrepared('prepared'),null);
+});
+
+test('three downloads borrow spare capacity but prefetch gets the next free slot', async () => {
+  const schedule = createAudioPriority();
+  const order = [], done = [];
+  const jobs = ['download','download','download','download','resolve'].map((kind, i) =>
+    schedule(kind, true, null, () => new Promise(resolve => {order.push(i);done[i]=resolve;})));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order,[0,1,2]);
+  done[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order,[0,1,2,4]);
+  done[4]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order,[0,1,2,4,3]);
+  done[1](); done[2](); done[3]();
+  await Promise.all(jobs);
+});
+
+test('two complete downloads can resolve during prefetch, a third waits for interactive playback', async () => {
+  const schedule = createAudioPriority();
+  const order = [];
+  const finish = {};
+  const hold = (kind, id, background=true) => schedule(kind,background,null,() => {
+    order.push(id);
+    return new Promise(resolve => {finish[id]=resolve;});
+  });
+  const prefetch=hold('resolve','prefetch');
+  const first=hold('download','first');
+  const second=hold('download','second');
+  const third=hold('download','third');
+  const play=hold('resolve','play',false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(order,['prefetch','first','second','play']);
+  finish.first();
+  await first;
+  assert.equal(order.includes('third'),false);
+  finish.play();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(order.at(-1),'third');
+  finish.prefetch(); finish.second(); finish.third();
+  await Promise.all([prefetch,second,third,play]);
 });
 
 test('playback starts ahead of blocked downloads, cancellation removes pending work', async () => {

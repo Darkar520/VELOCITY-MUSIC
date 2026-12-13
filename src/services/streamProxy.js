@@ -584,8 +584,11 @@ export function createStreamProxyHandler({
         const resolved = await raceWithTimeout(
           resolveUrl(
             { artist: v.artist, title: v.title, stream, videoId, quality },
-            { forceRefresh, preferComplete:forceRefresh && /^bytes=0-/i.test(plan.range || ''),
-              background: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
+            // A download needs the entire file. On a cache miss go straight
+            // to the complete-source resolver instead of extracting a prefix
+            // and queuing a second extraction under the same startup deadline.
+            { forceRefresh, preferComplete:plan.kind === 'full' || (forceRefresh && /^bytes=0-/i.test(plan.range || '')),
+              background: plan.kind === 'full', download: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
           ),
           resolveTimeout,
           abortResolve,

@@ -70,6 +70,18 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
   const songMenu=id=>{lockSongs();onMenu?.(id);};
   const uniqueArt=[...new Map((featured?.tracks||[]).filter(t=>t.cover).map(t=>[t.cover,t])).values()].slice(0,4);
   const heroArt=uniqueArt.length===4?uniqueArt:[uniqueArt[0]||featured?.tracks[0]].filter(Boolean);
+  // Show real artwork from the first search while the remaining searches
+  // build the 50-song selection. A preview is never a clickable partial mix.
+  const preview=[];
+  if(loading&&!offline&&!featured){
+    for(const row of rows) for(const mix of row.mixes||[]){
+      if(!mix.pending||preview.length===4)continue;
+      for(const t of mix.tracks||[]){
+        if(t.cover&&!preview.includes(t.cover))preview.push(t.cover);
+        if(preview.length===4)break;
+      }
+    }
+  }
   const genres=Array.isArray(prefs)?prefs:prefs?.genres || [];
   const start=m=>play(m.tracks[0],m.tracks.map(t=>t.id),{mixLabel:m.label});
   const content=<>
@@ -78,7 +90,10 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
       <h2 style={{color:'#f4f7f5'}}>{loading?'Afinando tu selección…':offline?'Tu frecuencia volverá al conectar.':'Tu música empieza contigo.'}</h2>
       <p>{loading?'Buscamos canciones de los géneros y artistas que elegiste.':offline?'Tus playlists guardadas siguen disponibles abajo. La mezcla personalizada necesita conexión para completar 50 canciones.':'No pudimos cargar las recomendaciones. Tus preferencias están guardadas.'}</p>
       {onEditPrefs&&<button onClick={onEditPrefs}>Ajustar gustos</button>}
-      {loading?<div className="discovery-skeleton" aria-label="Cargando recomendaciones"/>:<button onClick={retry}>Volver a intentar</button>}
+      {loading?<div className="discovery-skeleton" aria-label="Cargando recomendaciones"
+        style={{display:'grid',gridTemplateColumns:'repeat(4,minmax(0,1fr))',alignItems:'center',gap:6,padding:8}}>
+        {preview.map((src,i)=><CoverImg key={i} src={src} alt="" size={192} radius={10} eager priority="auto" style={{width:'100%',aspectRatio:1}}/>)}
+      </div>:<button onClick={retry}>Volver a intentar</button>}
     </section>}
     {featured&&<section className="discovery-hero" aria-label="Selección destacada">
       <div className="discovery-hero-copy">
@@ -89,7 +104,7 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
         <div className="discovery-hero-actions"><button className="discovery-play" onClick={()=>start(featured)}><Icon.Play sz={18}/> Reproducir selección</button><button className="discovery-link" onClick={()=>goMix(featured)}>Explorar mix <span aria-hidden="true">↗</span></button></div>
       </div>
       <button className={`discovery-mosaic ${heroArt.length===1?'discovery-mosaic-single':''}`} onClick={()=>goMix(featured)} aria-label={`Explorar ${featured.label}`}>
-        {heroArt.map((t,i)=><CoverImg key={t.id+i} src={bestCoverFor(t.id,t.cover)} alt="" size={256} eager priority="high" radius={0}/>) }
+        {heroArt.map((t,i)=><CoverImg key={t.id+i} src={bestCoverFor(t.id,t.cover)} alt="" size={heroArt.length===1?768:384} eager priority="high" radius={0}/>) }
         <span className="discovery-mosaic-caption"><small>SELECCIÓN PARA TI</small><strong>{featured.label}</strong><span>{featured.tracks.length} canciones</span></span>
       </button>
     </section>}
@@ -97,7 +112,7 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
     {readyRows.filter(s=>!s.mixes.every(m=>m.featured)).map(section=><section className="discovery-section" key={section.section}>
       <header><div><span className="discovery-eyebrow">EXPLORA TU SONIDO</span><h2>{section.section}</h2></div><span className="discovery-detail">{section.mixes.length} selecciones</span></header>
       <div className="discovery-mixes">{section.mixes.map((mix,i)=><article className="discovery-mix" key={mix.label+i}>
-        <div className="discovery-mix-art"><button onClick={()=>goMix(mix)} aria-label={`Abrir ${mix.label}`}><CoverImg src={mixArtwork(mix.tracks)} alt="" size={256} radius={0}/></button><button className="discovery-mix-play" aria-label={`Reproducir mix ${mix.label}`} onClick={()=>start(mix)}><Icon.Play sz={20}/></button></div>
+        <div className="discovery-mix-art"><button onClick={()=>goMix(mix)} aria-label={`Abrir ${mix.label}`}><CoverImg src={mixArtwork(mix.tracks)} alt="" size={384} radius={0}/></button><button className="discovery-mix-play" aria-label={`Reproducir mix ${mix.label}`} onClick={()=>start(mix)}><Icon.Play sz={20}/></button></div>
         <button className="discovery-mix-title" onClick={()=>goMix(mix)}>{mix.label}</button><p>{[...new Set(mix.tracks.map(t=>t.artist))].slice(0,3).join(' · ')}</p>
       </article>)}</div>
     </section>)}
