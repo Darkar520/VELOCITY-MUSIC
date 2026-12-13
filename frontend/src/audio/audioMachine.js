@@ -390,8 +390,14 @@ export function reduce(state, event) {
     case 'PLAY_FAILED': {
       if (state.intent !== 'play') {
         // A13: sin intención de play — limpiar src stale, no reintentar
+        const resumePosition = typeof event.position === 'number'
+          && Number.isFinite(event.position) && event.position >= 1.5
+          ? event.position : null;
         next = {
           ...state,
+          ...(resumePosition != null
+            ? { livePosition: resumePosition, sessionPosition: resumePosition }
+            : {}),
           srcStatus: state.srcStatus === 'stale' || state.srcStatus === 'ready' ? 'none' : state.srcStatus,
         };
         if (state.srcStatus === 'stale' || state.srcStatus === 'ready') {
@@ -399,7 +405,11 @@ export function reduce(state, event) {
         }
         push(effects, {
           type: 'syncReact',
-          patch: { playing: false, loadingAudio: false },
+          patch: {
+            playing: false,
+            loadingAudio: false,
+            ...(resumePosition != null ? { time: resumePosition } : {}),
+          },
         });
         break;
       }

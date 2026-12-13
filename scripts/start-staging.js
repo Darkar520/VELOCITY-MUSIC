@@ -12,6 +12,8 @@
 //  para apuntar a staging, arranca vite con VITE_API=http://localhost:3001
 //  o prueba directamente contra http://localhost:3001.
 // ════════════════════════════════════════════════════════════════
+import { randomBytes } from 'node:crypto';
+
 process.env.PORT = process.env.PORT || '3001';
 process.env.VELOCITY_STAGING = '1';
 // Almacén JSON aislado (no comparte velocity-db.json con producción).
@@ -24,8 +26,9 @@ delete process.env.CLUSTER;
 // hay credenciales locales). Con '0' presente, loadEnv la respeta y staging
 // usa su almacén JSON aislado. STAGING_USE_POSTGRES=1 permite PG explícito.
 if (!process.env.STAGING_USE_POSTGRES) process.env.USE_POSTGRES = '0';
-// Secreto de pruebas (no el de producción).
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'staging-only-secret-not-for-prod';
+// Rotar en cada arranque: nunca heredar JWT_SECRET de producción ni conservar
+// sesiones de staging potencialmente expuestas entre ejecuciones.
+process.env.JWT_SECRET = randomBytes(32).toString('hex');
 
 console.log('=======================================================');
 console.log('🧪 VELOCITY MUSIC — STAGING');

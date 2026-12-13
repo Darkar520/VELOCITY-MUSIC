@@ -23,6 +23,14 @@ function uniqueRecommendationTracks(pool){
   }
   return [...best.values()].map(entry=>entry.track);
 }
+export function canFillMix(pool){
+  const counts=new Map();
+  for(const track of uniqueRecommendationTracks(pool)){
+    const key=artistIdentity(track.artist);
+    if(key)counts.set(key,(counts.get(key)||0)+1);
+  }
+  return [...counts.values()].reduce((sum,count)=>sum+Math.min(5,count),0)>=MIX_TARGET;
+}
 export function contextualPool(pool,seed,prefs){
   const genres=Array.isArray(prefs)?prefs:prefs?.genres||[];
   const key=artistIdentity(seed);
@@ -73,18 +81,23 @@ export function balancedMix(pool,seed,variant=0,preferredIds=new Set()){
   }
   return out;
 }
-export function deepRecommendationRows(pool,prefs,variant=0,{familiarTracks=[]}={}){
+function* buildRecommendationRows(pool,prefs,variant=0,{familiarTracks=[]}={}){
   const genres=Array.isArray(prefs)?prefs:prefs?.genres||[];
   const selected=(prefs?.artists||[]).map(a=>a.name);
   const known=[...new Set(pool.map(t=>t.artist).filter(Boolean))];
   const names=[...new Set([...selected,...known])].filter(name=>pool.some(t=>artistIdentity(t.artist)===artistIdentity(name)));
   const used=[];
-  const build=(list,prefix,offset)=>{
+  const build=function*(list,prefix,offset){
     const mixes=[];
     for(const [i,name] of list.entries()){
       if(mixes.length===10)break;
+      yield;
+      const qualified=contextualPool(pool,name,prefs);
+      // Skip retries when the artist cap makes a complete mix impossible.
+      if(!canFillMix(qualified))continue;
       for(let attempt=0;attempt<20;attempt++){
-        const tracks=balancedMix(contextualPool(pool,name,prefs),name,variant+i+offset+attempt*7);
+        yield;
+        const tracks=balancedMix(qualified,name,variant+i+offset+attempt*7);
         if(tracks.length!==MIX_TARGET)continue;
         const ids=new Set(tracks.map(t=>t.id));
         if(used.some(other=>[...ids].filter(id=>other.has(id)).length>30))continue;
@@ -99,10 +112,10 @@ export function deepRecommendationRows(pool,prefs,variant=0,{familiarTracks=[]}=
   const familiarIds=new Set(familiarCatalog.map(t=>t.id));
   const featured=balancedMix(featuredPool,selected[0]||names[0],variant,familiarIds);
   if(featured.length===MIX_TARGET)rows.push({section:'En tu frecuencia',mixes:[{label:'Tu frecuencia',featured:true,tracks:featured}]});
-  const artistMixes=build(names,'Con ',0);
+  const artistMixes=yield* build(names,'Con ',0);
   if(artistMixes.length)rows.push({section:'Tus artistas y nuevas conexiones',mixes:artistMixes});
   const discoveryNames=[...names.filter(n=>!selected.includes(n)),...selected];
-  const discovery=build(discoveryNames,'Más allá de ',13);
+  const discovery=yield* build(discoveryNames,'Más allá de ',13);
   if(discovery.length)rows.push({section:'Sigue descubriendo',mixes:discovery});
   const genreMixes=genres.map(g=>{
     const allowed=new Set(genreArtists([g]).map(a=>a._key));
@@ -111,4 +124,26 @@ export function deepRecommendationRows(pool,prefs,variant=0,{familiarTracks=[]}=
   }).filter(m=>m.tracks.length===MIX_TARGET);
   if(genreMixes.length)rows.push({section:'El sonido que elegiste',mixes:genreMixes});
   return rows;
+}
+
+export function deepRecommendationRows(...args){
+  const work=buildRecommendationRows(...args);
+  let step=work.next();
+  while(!step.done)step=work.next();
+  return step.value;
+}
+
+// Yield to the browser between bounded chunks, and stop stale feed work.
+export async function deepRecommendationRowsAsync(pool,prefs,variant=0,options={},isCancelled=()=>false){
+  const work=buildRecommendationRows(pool,prefs,variant,options);
+  let started=performance.now();
+  while(!isCancelled()){
+    const step=work.next();
+    if(step.done)return step.value;
+    if(performance.now()-started>=8){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      started=performance.now();
+    }
+  }
+  return null;
 }

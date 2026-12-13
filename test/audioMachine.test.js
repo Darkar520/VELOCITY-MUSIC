@@ -366,6 +366,30 @@ test('A13: PLAY_FAILED con intent pause → clearSrc si stale, no play', () => {
   assert.ok(!hasEffect(effects, 'ensureStream'));
 });
 
+test('A13: fallo pausado conserva posición para el siguiente Play explícito', () => {
+  const base = {
+    ...initialState(),
+    intent: 'pause',
+    trackId: 't1',
+    srcStatus: 'ready',
+  };
+  const failed = reduce(base, { type: 'PLAY_FAILED', reason: 'stale', position: 32 });
+  assert.equal(failed.state.intent, 'pause');
+  assert.equal(failed.state.srcStatus, 'none');
+  assert.equal(failed.state.livePosition, 32);
+  assert.equal(failed.state.sessionPosition, 32);
+  assert.ok(hasEffect(failed.effects, 'clearSrc'));
+  assert.ok(!hasEffect(failed.effects, 'play'));
+  assert.ok(!hasEffect(failed.effects, 'ensureStream'));
+
+  const resumed = reduce(failed.state, { type: 'USER_PLAY' });
+  assert.ok(hasEffect(resumed.effects, 'ensureStream'));
+  const ready = reduce(resumed.state, {
+    type: 'STREAM_READY', trackId: 't1', url: '/api/stream-proxy?signed',
+  });
+  assert.equal(effectsOfType(ready.effects, 'seek')[0].position, 32);
+});
+
 // ── DOC_VISIBLE resume after yield ──
 
 test('A4/A7: DOC_VISIBLE con yield + intent play → clear yield, seek ancla, play', () => {
