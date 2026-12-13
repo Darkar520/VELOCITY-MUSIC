@@ -147,7 +147,7 @@ function writeLibCache(favIds, pls, albums, savedPls, recentIds, email, { confir
     outSavedPls.forEach(p => (p.trackIds || []).forEach(id => libIds.add(id)));
     // Filtrar covers data:/blob: para no exceder quota de localStorage.
     const tracks = [...libIds].map(trackById).filter(Boolean).map(t =>
-      (typeof t.cover === 'string' && (t.cover.startsWith('data:') || t.cover.startsWith('blob:')))
+      (typeof t.cover === 'string' && (t.cover.startsWith('/offline-artwork/') || t.cover.startsWith('data:') || t.cover.startsWith('blob:')))
         ? { ...t, cover: '' } : t
     );
     // No CREAR una entrada vacía. Si nunca hubo caché bajo esta clave y no hay

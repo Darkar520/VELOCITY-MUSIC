@@ -1,3 +1,4 @@
+import {TabHost} from './tabs/TabHost.jsx';
 import { useConnection } from './hooks/useConnection.js';
 import { OfflineBanner } from './components/Connection.jsx';
 import { watchPlayer, flushPlayer } from './playerSnapshot.js';
@@ -381,24 +382,13 @@ export default function App() {
         setDownloaded(new Set(ids));
         downloadsHydratedRef.current = true;
         const metas = await offline.listMetas();
-        // Primero cachear todas las metas. Luego, para las que tienen data: URL
-        // como carátula, forzar una actualización del catálogo: la pista puede
-        // estar ya cacheada con una URL HTTPS que no carga sin internet.
         metas.forEach(cacheTrack);
-        metas.forEach(m => {
-          if (m && m.id && typeof m.cover === 'string' && m.cover.startsWith('data:')) {
-            const inCat = trackById(m.id);
-            // Siempre promover data: offline sobre HTTPS/vacío.
-            cacheTrack({ ...(inCat || m), ...m, cover: m.cover });
-          }
-        });
-        // Refrescar cover del track actual: data: offline gana a HTTPS rota.
         setTrack(prev => {
           if (!prev || !prev.id) return prev;
           const c = trackById(prev.id);
           if (!c || !c.cover) return prev;
-          const prevData = typeof prev.cover === 'string' && prev.cover.startsWith('data:');
-          const catData = typeof c.cover === 'string' && c.cover.startsWith('data:');
+          const prevData = /^(data:|\/offline-artwork\/)/.test(prev.cover);
+          const catData = /^(data:|\/offline-artwork\/)/.test(c.cover);
           if (catData && !prevData) return { ...prev, cover: c.cover };
           if (!prev.cover && c.cover) return { ...prev, cover: c.cover };
           return prev;
@@ -429,7 +419,7 @@ export default function App() {
         });
         // Recover from local image variants even without a network connection.
         try {
-          const filled = await offline.backfillCovers({ coverFor: bestCoverFor });
+          const filled = await offline.scheduleCoverBackfill({ coverFor: bestCoverFor });
           if (filled && filled.length) {
             filled.forEach(m => cacheTrack({ ...(trackById(m.id) || m), cover: m.cover }));
             setTrack(prev => {
@@ -776,15 +766,15 @@ export default function App() {
 
   const playerProps = { track, playing, togglePlay, next, prev, dur, seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav, T, loadingAudio, nextCover, prevCover };
 
-  const TabContent = (
-    <>
-      {tab === 'home' && <HomeTab T={T} play={play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />}
-      {tab === 'search' && <SearchTab T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={addSearch} removeSearch={removeSearch} goArtist={goArtist} goAlbum={goAlbum} goPlaylist={goPlaylist} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} backendDown={backendDown} setTab={setTab} />}
-      {tab === 'library' && <LibraryTab T={T} play={play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={downloadMany} goAlbum={goAlbum} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={hydrateTracks} createPlaylist={createPlaylist} removeFromPlaylist={removeFromPlaylist} deletePlaylist={deletePlaylist} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} />}
-      {tab === 'profile' && <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={onLogout} installApp={installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={addPalette} updatePalette={updatePalette} deletePalette={deletePalette} displayName={displayName} saveProfileName={saveProfileName} deleteAccount={deleteAccount} avatar={avatar} saveAvatar={saveAvatar} removeDownload={removeDownload} clearDownloads={clearDownloads} getDownloads={getDownloads} retryDownload={download} dismissDownload={dismissDownload} />}
-    </>
-  );
-  const Content = view ? (view.type === 'wrapped' ? <WrappedView T={T} setView={setView} play={play} playStats={playStatsRef.current} /> : <DetailView view={view} T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} setView={setView} detailLoading={detailLoading} detailData={detailData} downloadMany={downloadMany} saveAlbum={saveAlbum} unsaveAlbum={unsaveAlbum} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} />) : TabContent;
+  const Content = <>
+    <TabHost tab={tab} hidden={!!view}>{{
+      home: <HomeTab T={T} play={play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
+      search: <SearchTab T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={addSearch} removeSearch={removeSearch} goArtist={goArtist} goAlbum={goAlbum} goPlaylist={goPlaylist} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} backendDown={backendDown} setTab={setTab} />,
+      library: <LibraryTab T={T} play={play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={downloadMany} goAlbum={goAlbum} goMix={goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={hydrateTracks} createPlaylist={createPlaylist} removeFromPlaylist={removeFromPlaylist} deletePlaylist={deletePlaylist} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} />,
+      profile: <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={onLogout} installApp={installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={addPalette} updatePalette={updatePalette} deletePalette={deletePalette} displayName={displayName} saveProfileName={saveProfileName} deleteAccount={deleteAccount} avatar={avatar} saveAvatar={saveAvatar} removeDownload={removeDownload} clearDownloads={clearDownloads} getDownloads={getDownloads} retryDownload={download} dismissDownload={dismissDownload} />,
+    }}</TabHost>
+    {view && (view.type === 'wrapped' ? <WrappedView T={T} setView={setView} play={play} playStats={playStatsRef.current} /> : <DetailView view={view} T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} setView={setView} detailLoading={detailLoading} detailData={detailData} downloadMany={downloadMany} saveAlbum={saveAlbum} unsaveAlbum={unsaveAlbum} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} />)}
+  </>;
 
   const audioEl = (
     <>
@@ -846,7 +836,7 @@ export default function App() {
         <div style={{ flex:1, display:'flex', overflow:'hidden', minWidth:0, minHeight:0, position:'relative', zIndex:1 }}>
           <Sidebar tab={tab} setTab={setTab} nav={NAV} T={T} playlists={playlists} setOpenPlaylist={setOpenPlaylist} setView={setView} />
           <main role="main" aria-label="Aplicación" style={{ flex:1, minWidth:0, overflowY:'auto', overflowX:'hidden' }}>
-            <div style={{ maxWidth:1080, width:'100%', minWidth:0, margin:'0 auto', padding:'clamp(16px, 2vw + 8px, 30px) var(--pad-page) clamp(24px, 3vw + 8px, 40px)' }}>{Content}</div>
+            <div style={{ maxWidth:1080, height:'100%', width:'100%', minWidth:0, margin:'0 auto', padding:'clamp(16px, 2vw + 8px, 30px) var(--pad-page) clamp(24px, 3vw + 8px, 40px)' }}>{Content}</div>
           </main>
         </div>
         <PlayerBar {...playerProps} onExpand={() => setExpanded(true)} onMenu={setMenuTarget} onQueue={() => setShowQueue(true)} />
@@ -874,7 +864,7 @@ export default function App() {
           {NAV.map(({ id, label, I }) => {
             const act = tab === id;
             return (
-              <button key={id} aria-label={label} onClick={() => { setTab(id); setExpanded(false); setView(null); if (id==='library') setOpenPlaylist(null); }} className="press" style={{ background:'none', border:'none', cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:5, padding:'4px clamp(8px, 2vw, 14px)', flex:1, minWidth:0, position:'relative' }}>
+              <button key={id} aria-label={label} onClick={() => { setTab(id); setExpanded(false); setView(null); if (id==='library' && tab==='library') setOpenPlaylist(null); }} className="press" style={{ background:'none', border:'none', cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:5, padding:'4px clamp(8px, 2vw, 14px)', flex:1, minWidth:0, position:'relative' }}>
                 {act && <div style={{ position:'absolute', top:-10, width:5, height:5, borderRadius:'50%', background:T.accent, boxShadow:`0 0 8px ${T.accent}` }} />}
                 <I c={act ? T.accent : 'var(--txt-3)'} sz={22} />
                 <span style={{ fontSize:10, fontWeight:700, color: act ? T.accent : 'var(--txt-3)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:'100%' }}>{label}</span>

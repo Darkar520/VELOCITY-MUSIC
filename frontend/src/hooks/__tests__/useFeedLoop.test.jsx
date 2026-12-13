@@ -1,9 +1,12 @@
 import {renderHook,cleanup} from '@testing-library/react';
-import {afterEach,it,expect} from 'vitest';
+import {afterEach,it,expect,vi} from 'vitest';
 import {useFeedLoop} from '../useFeedLoop.js';
-afterEach(()=>{cleanup();document.body.innerHTML='';});
+afterEach(()=>{vi.unstubAllGlobals();cleanup();document.body.innerHTML='';});
 it('crossing the visual bridge preserves the relative viewport position in the first cycle',()=>{
- const scroller=document.createElement('main');scroller.style.overflowY='auto';
+   let paint;
+  const raf=vi.fn(fn=>{paint=fn;return 1;});
+  vi.stubGlobal('requestAnimationFrame',raf);
+  const scroller=document.createElement('main');scroller.style.overflowY='auto';
  const first=document.createElement('div'),repeat=document.createElement('div');
  scroller.append(first,repeat);document.body.append(scroller);
  let bridgeTop=100;
@@ -15,6 +18,9 @@ it('crossing the visual bridge preserves the relative viewport position in the f
  scroller.scrollTop=950;scroller.dispatchEvent(new Event('scroll'));
  expect(scroller.scrollTop).toBe(950);
  bridgeTop=-25;scroller.scrollTop=1125;scroller.dispatchEvent(new Event('scroll'));
- expect(scroller.scrollTop).toBe(125);
+ expect(raf).toHaveBeenCalledTimes(1);
+  expect(scroller.scrollTop).toBe(1125);
+  paint();
+  expect(scroller.scrollTop).toBe(125);
  expect(scroller.children.length).toBe(2);
 });

@@ -67,7 +67,7 @@ function backfillExtras(ids) {
   if (!ids.length) return;
   scheduleLibraryOfflineSync(ids);
   // Optional extras never delay committing a complete audio file.
-  offline.backfillCovers?.({ coverFor: bestCoverFor }).then((metas) => { metas.forEach(promoteCover); saveMeta(); }).catch(() => {});
+  offline.scheduleCoverBackfill?.({ coverFor: bestCoverFor }).then((metas) => { metas.forEach(promoteCover); saveMeta(); }).catch(() => {});
 }
 
 function promoteCover(meta) {
@@ -99,17 +99,22 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
       try {
         const [ids, jobs] = await Promise.all([offline.listIds(), downloadJobs.list().catch(() => [])]);
         if (stopped) return;
-        const saved = new Set(ids);
         const state = usePlayerStore.getState();
         const newlySaved = ids.filter((id) => !state.downloaded.has(id));
         if (newlySaved.length) {
+          if (downloadsHydratedRef?.current) offline.invalidateMetadata();
           const metas = await offline.listMetas();
           if (stopped) return;
           metas.forEach(cacheTrack);
         }
         const running = jobs.filter(job => job.status === 'background');
-        state.setDownloaded(saved);
-        state.setDownloading(new Set([...downloadSession.preparing, ...activeDownloads.keys(), ...running.map((job) => job.id)]));
+        const saved = newlySaved.length || ids.length !== state.downloaded.size ? new Set(ids) : state.downloaded;
+        if (saved !== state.downloaded) state.setDownloaded(saved);
+        const inflight = [...downloadSession.preparing, ...activeDownloads.keys(), ...running.map(job => job.id)];
+        if (inflight.length !== state.downloading.size || inflight.some(id => !state.downloading.has(id))) {
+          const next = new Set(inflight);
+          if (next.size !== state.downloading.size || inflight.some(id => !state.downloading.has(id))) state.setDownloading(next);
+        }
         jobs.forEach((job) => { if (job.meta) cacheTrack(job.meta); });
         const current = options.current;
         for (const id of current.pendingRef?.current || []) {
@@ -118,19 +123,19 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
         current.savePending?.();
         if (!running.length) backfillExtras(newlySaved);
         if (!running.length && !newlySaved.length) {
-          offline.backfillCovers?.({ coverFor: bestCoverFor }).then(metas => metas.forEach(promoteCover)).catch(() => {});
+          offline.scheduleCoverBackfill?.({ coverFor: bestCoverFor }).then(metas => metas.forEach(promoteCover)).catch(() => {});
         }
       } catch { /* preserve last-known state on storage failure */ }
       finally { refreshing = false; }
     };
     const onMessage = (event) => {
       if (event.data?.type !== 'vm-downloads-changed') return;
+      offline.invalidateMetadata();
       const { artwork, failed, quotaHit } = event.data.summary || {};
       if (artwork?.length) {
         Promise.all(artwork.map(id => offline.getMeta(id))).then(metas => {
           if (stopped) return;
           metas.filter(Boolean).forEach(promoteCover);
-          usePlayerStore.getState().setDownloaded(current => new Set(current));
         }).catch(() => {});
         return;
       }

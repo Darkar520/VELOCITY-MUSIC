@@ -58,7 +58,7 @@ const resizeProxyCover = (url, size) => {
 export const hiResCover = (url, size = 512) => {
   if (!url || typeof url !== 'string') return url;
   // data: y blob: URLs van directo (no necesitan proxy ni resize)
-  if (url.startsWith('data:') || url.startsWith('blob:')) return url;
+  if (url.startsWith('/offline-artwork/') || url.startsWith('data:') || url.startsWith('blob:')) return url;
   const s = Math.max(64, Math.min(1200, Math.round(size)));
   const proxy = resizeProxyCover(url, s);
   if (proxy) return proxy;
@@ -97,7 +97,7 @@ export function slimTrack(t) {
   if (!t || !t.id) return null;
   // No incluir data:/blob: URLs en el cover: pueden pesar decenas de KB y
   // sobrecargarían la API de sincronización (bug detectado en los tests).
-  const cover = (typeof t.cover === 'string' && (t.cover.startsWith('data:') || t.cover.startsWith('blob:')))
+  const cover = (typeof t.cover === 'string' && (t.cover.startsWith('/offline-artwork/') || t.cover.startsWith('data:') || t.cover.startsWith('blob:')))
     ? '' : (t.cover || '');
   return {
     id: t.id, title: t.title || '', artist: t.artist || '', artistId: t.artistId || null,

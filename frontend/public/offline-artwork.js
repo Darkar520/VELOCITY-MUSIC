@@ -112,7 +112,7 @@
   async function readCover(cover, id) {
     let url = source(cover, id);
     if (!url) return null;
-    if (/^data:image\//i.test(url)) return url.length <= MAX_BYTES * 1.4 ? {cover:url} : null;
+    if (url.startsWith('data:image/')) return {blob:await legacyBlob(url)};
     try {
       const proxy = new URL(url, root.location?.origin || 'https://velocity.invalid');
       if (proxy.pathname === '/img') {
@@ -144,10 +144,7 @@
             if (!response?.ok || Number(response.headers?.get('content-length')) > MAX_BYTES) return null;
             const blob = await response.blob();
             if (!blob.size || blob.size > MAX_BYTES || !/^image\//i.test(blob.type)) return null;
-            const bytes = new Uint8Array(await blob.arrayBuffer());
-            let binary = '';
-            for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-            const result = {cover:`data:${blob.type};base64,${root.btoa(binary)}`};
+            const result = {blob};
             if (response.headers.get('X-Velocity-Artwork-Preview') === '1') result.artworkRetryUrl = url;
             return result;
           })(),
@@ -159,30 +156,48 @@
     pending.set(url, task);
     try { return await task; } finally { pending.delete(url); }
   }
-  async function toDataUrl(cover, id) {
-    return (await readCover(cover, id))?.cover || null;
-  }
-  async function prepare(meta, previous = null) {
-    const merged = { ...previous, ...meta };
-    for (const key of ['title', 'artist', 'album', 'artistId', 'albumId', 'genre', 'durationSeconds']) {
-      if (!meta?.[key] && previous?.[key]) merged[key] = previous[key];
-    }
-    const saved = /^data:image\//i.test(previous?.cover || '') ? previous : merged;
-    const art = /^data:image\//i.test(saved.cover || '') ? {cover:saved.cover}
-      : await readCover(merged.cover || merged.artworkUrl, merged.id);
-    return { ...merged, ...art, artworkStatus: art ? 'ready' : 'pending' };
-  }
-  // A stable same-origin URL lets the OS load artwork after page/blob lifetimes.
-  // Only the lightweight metadata store is read; the route never needs a server.
-  async function respond(id, store) {
-    const meta = await store.getSavedMeta(id);
-    if (!/^data:image\//i.test(meta?.cover || '')) return new Response(null, { status: 404 });
+  async function legacyBlob(value) {
+    if (!value?.startsWith?.('data:image/')) return null;
+    const match=/^data:(image\/[\w.+-]+);base64,([\s\S]+)$/i.exec(value);
     try {
-      const match = /^data:(image\/[\w.+-]+);base64,(.+)$/i.exec(meta.cover);
-      if (!match || match[2].length > MAX_BYTES * 1.4) return new Response(null, { status: 404 });
-      const bytes = Uint8Array.from(root.atob(match[2]), c => c.charCodeAt(0));
-      return new Response(bytes, { headers: { 'Content-Type': match[1], 'Cache-Control': 'no-store' } });
-    } catch { return new Response(null, { status: 404 }); }
+      if (match) {
+        const bytes=Uint8Array.fromBase64?.(match[2]) || root.Buffer?.from(match[2],'base64');
+        if (bytes?.length) return new Blob([bytes],{type:match[1]});
+      }
+      // Native data-URL decoding, including SVG and older browsers.
+      const blob=await (await root.fetch(value)).blob();
+      return blob.size ? blob : null;
+    } catch { return null; }
   }
-  root.VelocityOfflineArtwork = { CACHE, source, cached, remember, readCover, toDataUrl, prepare, respond };
+  async function toDataUrl(cover,id) {
+    const blob=(await readCover(cover,id))?.blob;
+    if (!blob) return null;
+    if (root.FileReader) return new Promise(resolve=>{
+      const reader=new root.FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    return 'data:'+blob.type+';base64,'+(bytes.toBase64?.() || root.Buffer.from(bytes).toString('base64'));
+  }
+  const local = value => /^(data:image\/|\/offline-artwork\/)/i.test(value || '');
+  async function prepare(meta, previous = null) {
+    const merged={...previous,...meta};
+    for (const key of ['title','artist','album','artistId','albumId','genre','durationSeconds']) {
+      if (!meta?.[key] && previous?.[key]) merged[key]=previous[key];
+    }
+    if (local(previous?.cover)) merged.cover=previous.cover;
+    if (local(merged.cover)) return {...merged,artworkStatus:'ready'};
+    const art=await readCover(merged.cover || merged.artworkUrl,merged.id);
+    if (!art) return {...merged,artworkStatus:'pending'};
+    return {...merged,artworkBlob:art.blob,cover:'/offline-artwork/'+encodeURIComponent(merged.id),
+      artworkRetryUrl:art.artworkRetryUrl,artworkStatus:'ready'};
+  }
+  async function respond(id,store) {
+    const blob=await store.getCover?.(id) || await legacyBlob((await store.getSavedMeta(id))?.cover);
+    if (!blob?.size || !/^image\//i.test(blob.type)) return new Response(null,{status:404});
+    return new Response(blob,{headers:{'Content-Type':blob.type,'Cache-Control':'no-store'}});
+  }
+  root.VelocityOfflineArtwork={CACHE,source,cached,remember,readCover,toDataUrl,prepare,respond,legacyBlob};
 })(globalThis);

@@ -15,8 +15,8 @@ const mixArtwork = tracks => {
   return bestCoverFor(track?.id, track?.cover);
 };
 
-export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,goMix,onMenu,onToggleFav,favs=[],loading,retry,onEditPrefs,offline=false}) {
-  const {firstRef,repeatRef}=useFeedLoop(rows.length);
+export function HomeDiscovery({active=true,rows,prefs,personalShelves=[],shelfKey='',play,goMix,onMenu,onToggleFav,favs=[],loading,retry,onEditPrefs,offline=false}) {
+  const {firstRef,repeatRef}=useFeedLoop(rows.length,active);
   const songSnapshot=useRef(null);
   const shelfSnapshot=useRef(null);
   const moreRef=useRef(null);
@@ -33,7 +33,7 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
   },[]);
   useEffect(()=>{
     const node=moreRef.current;
-    if(!node||!rows.some(row=>row.mixes?.some(m=>!m.pending&&m.tracks?.length))||loading||pending||offline||typeof IntersectionObserver==='undefined')return;
+    if(!active||!node||!rows.some(row=>row.mixes?.some(m=>!m.pending&&m.tracks?.length))||loading||pending||offline||typeof IntersectionObserver==='undefined')return;
     const observer=new IntersectionObserver(entries=>{
       if(entries.every(e=>!e.isIntersecting)){armedRef.current=true;return;}
       if(armedRef.current&&observedCount.current!==rowCountRef.current){
@@ -43,8 +43,11 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
         window.dispatchEvent(new Event('velocity:feed-more'));
       }
     },{rootMargin:'300px'});
-    observer.observe(node);return()=>observer.disconnect();
-  },[rows.length,loading,pending,offline]);
+    const toggle=visible=>visible ? observer.observe(node) : observer.disconnect();
+    const unsubscribe=active.subscribe?.(toggle);
+    if (!unsubscribe) toggle(true);
+    return()=>{unsubscribe?.();observer.disconnect();};
+  },[rows.length,loading,pending,offline,active]);
   const readyRows=rows.map(row=>({...row,mixes:(row.mixes||[])
     .filter(m=>!m.pending&&(!isFeaturedMix(row,m)||m.tracks?.length===50))
     .map(m=>isFeaturedMix(row,m)?{...m,featured:true}:m)})).filter(row=>row.mixes.length);
@@ -126,6 +129,6 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
     {!offline&&moreStatus==='loading'&&<p className="discovery-more-status" role="status">Buscando más música…</p>}
     {!offline&&moreStatus==='empty'&&<div className="discovery-more-status"><p>Por ahora no encontramos más selecciones nuevas.</p><button onClick={()=>{setMoreStatus('loading');window.dispatchEvent(new Event('velocity:feed-more'));}}>Intentar de nuevo</button></div>}
     </div>
-    <div className="discovery-cycle discovery-repeat" ref={repeatRef} aria-hidden="true" inert="">{content}</div>
+    <div ref={repeatRef} aria-hidden="true" style={{height:moreStatus==='empty'?'100dvh':1}}/>
   </div>;
 }

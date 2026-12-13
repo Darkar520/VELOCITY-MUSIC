@@ -15,7 +15,7 @@ import { usePersonalizedShelves } from '../hooks/usePersonalizedShelves.js';
 import { cacheIdentity } from '../favoriteOutbox.js';
 import { getToken } from '../api.js';
 
-export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMenu, onToggleFav, goMix, displayName, avatar, email, setTab, startAiDj, onboardPrefs, setOnboardPrefs, recentSearches = [], backendDown }) {
+export function HomeTab({ active=true, T, play, track: trackProp, playing: playingProp, onMenu, onToggleFav, goMix, displayName, avatar, email, setTab, startAiDj, onboardPrefs, setOnboardPrefs, recentSearches = [], backendDown }) {
   // Library store
   const favs = useLibraryStore((s) => s.favs);
   const recent = useLibraryStore((s) => s.recent);
@@ -62,7 +62,7 @@ export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMen
   const greet = hour < 6 ? 'Buenas noches' : hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
 
   return (
-    <div className="fade-up" style={{ paddingBottom:8 }}>
+    <div style={{ paddingBottom:8 }}>
       {showOnboarding && (
         <div style={{ padding:'20px 0 30px', textAlign:'center' }}>
           {/* Indicador de paso */}
@@ -234,7 +234,7 @@ export function HomeTab({ T, play, track: trackProp, playing: playingProp, onMen
         </>
       )}
 
-      {!showOnboarding && (onboardPrefs !== null || recent.length > 0 || favs.length > 0) && <HomeDiscovery onEditPrefs={editPrefs} rows={homeRows} prefs={onboardPrefs} personalShelves={personalShelves} shelfKey={JSON.stringify([personalAccount,recentSearches])} play={play} goMix={goMix} onMenu={onMenu} onToggleFav={toggleFav} favs={favs} loading={homeLoading} offline={backendDown} retry={() => useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce + 1)} />}
+      {!showOnboarding && (onboardPrefs !== null || recent.length > 0 || favs.length > 0) && <HomeDiscovery active={active} onEditPrefs={editPrefs} rows={homeRows} prefs={onboardPrefs} personalShelves={personalShelves} shelfKey={JSON.stringify([personalAccount,recentSearches])} play={play} goMix={goMix} onMenu={onMenu} onToggleFav={toggleFav} favs={favs} loading={homeLoading} offline={backendDown} retry={() => useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce + 1)} />}
     </div>
   );
 }

@@ -57,7 +57,7 @@ export function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, r
       addSearch?.(query,songs[0]);
     } catch { setActionError('No se pudo iniciar esta selección.'); }
   };
-  return <section className="vm-find fade-up" style={{'--find-accent':T.accent}}>
+  return <section className="vm-find" style={{'--find-accent':T.accent}}>
     <header><h1>Explorar</h1>{offline && <span role="status">Sin conexión · Biblioteca y descargas</span>}</header>
     <SearchField draft={draft} setDraft={value=>{setDraft(value);if (!value) submit('');}}
       submit={send} history={recentSearches} removeSearch={removeSearch} offline={offline}

@@ -1,5 +1,5 @@
 export const stripLocalImageUrl = value =>
-  typeof value === 'string' && /^\s*(data|blob):/i.test(value) ? '' : value;
+  typeof value === 'string' && /^\s*((data|blob):|\/offline-artwork\/)/i.test(value) ? '' : value;
 
 export function encodeLocal(value) {
   return JSON.stringify(value, (key, v) => stripLocalImageUrl(v));
@@ -42,7 +42,7 @@ export function cleanStorage(storage) {
         storage.setItem(key, '');
         continue;
       }
-      if (!/data:|blob:/i.test(raw) && key !== 'velocity.playStats') continue;
+      if (!/data:|blob:|\/offline-artwork\//i.test(raw) && key !== 'velocity.playStats') continue;
       let parsed;
       try { parsed = JSON.parse(raw); } catch { continue; }
       storage.setItem(key, encodeLocal(key === 'velocity.playStats' ? capStats(parsed || {}) : parsed));

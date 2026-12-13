@@ -1,3 +1,4 @@
+import {VirtualList} from '../components/VirtualList.jsx';
 import React, { useState, useEffect } from 'react';
 import { hex2rgba, grad } from '../helpers.js';
 import { trackById } from '../catalog.js';
@@ -61,7 +62,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
       ? list.filter(t => norm(t.title).includes(norm(plSearch)) || norm(t.artist).includes(norm(plSearch)))
       : list;
     return (
-      <div className="fade-up" style={{ paddingBottom:8 }}>
+      <div style={{ paddingBottom:8 }}>
         <button onClick={() => setOpenPlaylist(null)} className="press" style={{ display:'flex', alignItems:'center', gap:6, background:'none', border:'none', cursor:'pointer', color:'var(--txt-1)', marginBottom:16, paddingTop:4, fontSize:13, fontWeight:700 }}>
           <Icon.ChevL c="var(--txt-1)" sz={18} /> Biblioteca
         </button>
@@ -88,14 +89,14 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
           <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{plSearch}”.</div>
         ) : (
           <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-            {filtered.map(t => (
+            <VirtualList key={openPlaylist} items={filtered}>{t => (
               <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T}
                 onClick={() => play(t, pl.trackIds, { from: fromForOpenPlaylist(openPlaylist) })}
                 onFav={toggleFav} faved={favs.includes(t.id)} onMenu={onMenu}
                 downloaded={downloaded.has(t.id)} downloading={downloading.has(t.id)}
                 selecting={selecting} selected={selection.has(t.id)} onSelect={toggleSelect}
                 onRemove={isLiked || isSaved ? undefined : (id => removeFromPlaylist(pl.id, id))} onSwipeQueue={addToQueue} onSwipeRemove={removeFromQueue} />
-            ))}
+            )}</VirtualList>
           </div>
         )}
       </div>
@@ -103,7 +104,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
   }
 
   return (
-    <div className="fade-up" style={{ paddingBottom:8 }}>
+    <div style={{ paddingBottom:8 }}>
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', paddingTop:4 }}>
         <div style={{ fontSize:24, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6 }}>Tu Biblioteca</div>
         <div style={{ display:'flex', gap:10 }}>

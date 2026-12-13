@@ -1,3 +1,4 @@
+import {VirtualList} from '../components/VirtualList.jsx';
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../api.js';
 import { FALLBACK_COVER } from '../constants.js';
@@ -105,7 +106,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
     // Origen para el botón "Ir a la playlist" del menú de 3 puntitos
     const mixFrom = remote ? {kind:'ytm-playlist',playlistId:view.playlistId, title:view.label,cover:view.cover,tracks:songs}
       : { kind:'mix', label: view.label, tracks: view.tracks };
-    let covers = [...new Set(songs.map(s => s.cover).filter(c => c && !c.startsWith('data:')))].slice(0, 4);
+    let covers = [...new Set(songs.map(s => s.cover).filter(c => c && c !== FALLBACK_COVER))].slice(0, 4);
     if (!covers.length) covers = [FALLBACK_COVER];
     while (covers.length < 4) covers.push(covers[covers.length - 1]);
     return (
@@ -142,7 +143,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
           <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
         ) : (
           <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-            {filteredSongs.map((t,index) => <TrackRow key={t.id+':'+index} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, ids, { mixLabel: view.label, from: mixFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+            <VirtualList items={filteredSongs}>{(t,index) => <TrackRow key={t.id+':'+index} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, ids, { mixLabel: view.label, from: mixFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />}</VirtualList>
           </div>
         )}
       </div>
@@ -199,7 +200,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
               <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
             ) : (
               <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-                {songs.map(t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, all.map(s=>s.id), { from: artistFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+                <VirtualList items={songs}>{t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, all.map(s=>s.id), { from: artistFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />}</VirtualList>
               </div>
             )}
             {!showAll && filteredAll.length > 25 && (
@@ -262,7 +263,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
             <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
           ) : (
             <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-              {songs.map((t, i) => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, allSongs.map(s=>s.id), { from: albumFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+              <VirtualList items={songs}>{(t, i) => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, allSongs.map(s=>s.id), { from: albumFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />}</VirtualList>
             </div>
           )}
         </>

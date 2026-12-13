@@ -51,7 +51,7 @@ export function PlayerBar({
   const coverSrc = track
     ? (bestCoverFor(track.id, track.cover || track.artworkUrl || '') || FALLBACK_COVER)
     : FALLBACK_COVER;
-  const coverDisplay = (typeof coverSrc === 'string' && (coverSrc.startsWith('data:') || coverSrc.startsWith('blob:')))
+  const coverDisplay = (typeof coverSrc === 'string' && (coverSrc.startsWith('/offline-artwork/') || coverSrc.startsWith('data:') || coverSrc.startsWith('blob:')))
     ? coverSrc
     : hiResCover(coverSrc, 128);
 

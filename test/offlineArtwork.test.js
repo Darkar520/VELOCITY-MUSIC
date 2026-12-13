@@ -73,7 +73,7 @@ test('concurrent copies of one cover share a request and keep original image byt
     globalThis.fetch = async () => { count++; return new Response(Buffer.from('hello'), { headers: { 'content-type': 'image/png' } }); };
     const metas = await Promise.all(Array.from({ length: 8 }, (_, i) => art.prepare({ id: 'same-' + i, cover: '/shared-art.png' })));
     assert.equal(count, 1);
-    assert.ok(metas.every(meta => meta.cover === image && meta.artworkStatus === 'ready'));
+    assert.ok(metas.every(meta => meta.cover === '/offline-artwork/'+meta.id && meta.artworkBlob.size === 5 && meta.artworkStatus === 'ready'));
   } finally { globalThis.fetch = fetcher; }
 });
 
@@ -111,7 +111,8 @@ test('a network failure still repairs original-size metadata using cached artwor
       open: async () => ({ keys: async () => [cached], match: async request => (request.url || request) === cached.url ? new Response('hello', { headers: { 'content-type': 'image/png' } }) : undefined }),
     };
     const meta = await art.prepare({ id: 'saved', cover: original });
-    assert.equal(meta.cover, image);
+    assert.equal(meta.cover, '/offline-artwork/saved');
+    assert.equal(await meta.artworkBlob.text(),'hello');
     assert.equal(meta.artworkStatus, 'ready');
     assert.equal(new URL(meta.artworkRetryUrl, 'https://velocity.invalid').searchParams.get('u'),
       'https://lh3.googleusercontent.com/album=w1200-h1200-l90-rj');

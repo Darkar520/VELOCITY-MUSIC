@@ -175,7 +175,7 @@ describe('lecturas de mantenimiento sin cargar todos los blobs', () => {
 function makeIDBStubV3(records, metaRecords = [], opts = {}) {
   const tracks = new Map(records.map((r) => [r.id, r]));
   const meta = new Map(metaRecords.map((r) => [r.id, r]));
-  const maps = { tracks, meta };
+  const maps = { tracks, meta, covers:new Map() };
   const req = (resultFn, tx) => {
     if (tx) tx.pending++;
     const r = { onsuccess: null, onerror: null, result: undefined };
@@ -207,7 +207,7 @@ function makeIDBStubV3(records, metaRecords = [], opts = {}) {
     },
   });
   const db = {
-    objectStoreNames: { contains: (n) => n === 'tracks' || n === 'meta' || n === 'lyrics' },
+    objectStoreNames: { contains: (n) => n === 'tracks' || n === 'meta' || n === 'lyrics' || n === 'covers' },
     transaction: () => {
       let timer;
       const tx = { pending: 0, objectStore: (n) => mkStore(n, tx), oncomplete: null, onerror: null, onabort: null, error: opts.quota ? { name: 'QuotaExceededError' } : null,
@@ -230,7 +230,7 @@ function makeIDBStubV3(records, metaRecords = [], opts = {}) {
       return r;
     },
     __tracks: tracks,
-    __meta: meta,
+    __meta: meta, __covers: maps.covers,
   };
 }
 
@@ -309,6 +309,33 @@ describe('cuota agotada', () => {
 describe('store de metadatos separado (v3)', () => {
   beforeEach(() => { vi.resetModules(); });
 
+  it('moves legacy artwork to binary v4 storage without replacing audio and shares metadata reads', async () => {
+    const meta = {id:'old', cover:'data:image/png;base64,aGVsbG8='};
+    const song = {id:meta.id, meta, blob:new Blob(['unchanged']), size:9, at:1};
+    const db = makeIDBStubV3([song], [{id:meta.id, meta, size:9, at:1}]);
+    vi.stubGlobal('indexedDB', db);
+    const offline = await import('../offline.js');
+    const [a,b] = await Promise.all([offline.listMetas(), offline.listMetas()]);
+    expect(a).toBe(b);
+    expect(a[0].cover).toBe('/offline-artwork/old');
+    await vi.waitFor(() => expect(db.__covers.get('old')?.blob.size).toBe(5));
+    expect(db.__covers.get('old').type).toBe('image/png');
+    expect(JSON.stringify([...db.__meta.values()])).not.toContain('data:image/');
+    expect(db.__tracks.get('old')).toBe(song);
+    expect(await offline.getBlob('old')).toBe(song.blob);
+    expect(await offline.listMetas()).toBe(a);
+    await offline.saveTrack({id:'new',cover:meta.cover}, new Blob(['new']));
+    expect(db.__covers.get('new').blob).toBeInstanceOf(Blob);
+    expect(JSON.stringify([...db.__meta.values()])).not.toContain('data:image/');
+    expect((await offline.downloadsInfo()).bytes).toBe(12);
+    await offline.deleteTrack('old');
+    expect(db.__covers.has('old')).toBe(false);
+    expect(await offline.listMetas()).toHaveLength(1);
+    await offline.deleteAll();
+    expect(db.__covers.size).toBe(0);
+    expect(await offline.listMetas()).toHaveLength(0);
+  });
+
   it('repairs a legacy download from its list-size HTTP cache while offline in a 354-song library', async () => {
     const original = '/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/album=w1200-h1200-l90-rj') + '&id=legacy';
     const cachedUrl = new URL('/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/album=w512-h512-l90-rj') + '&id=legacy', location.origin).href;
@@ -328,7 +355,8 @@ describe('store de metadatos separado (v3)', () => {
       const repaired = await offline.backfillCovers();
       expect(repaired).toHaveLength(1);
       expect(repaired[0].id).toBe('legacy');
-      expect(repaired[0].cover).toMatch(/^data:image\/png;base64,/);
+      expect(repaired[0].cover).toBe('/offline-artwork/legacy');
+      expect(stub.__covers.get('legacy').blob.type).toBe('image/png');
       expect(stub.__meta.get('legacy').meta.cover).toBe(repaired[0].cover);
       expect(fetcher).not.toHaveBeenCalled();
       for (const record of records) expect(stub.__tracks.get(record.id).blob).toBe(record.blob);
@@ -352,7 +380,8 @@ describe('store de metadatos separado (v3)', () => {
       const offline = await import('../offline.js');
       const small = await offline.saveCover(meta.id,meta.cover);
       expect(small.artworkRetryUrl).toContain('w1200-h1200');
-      expect(small.cover).toBe('data:image/jpeg;base64,cHJldmlldw==');
+      expect(small.cover).toBe('/offline-artwork/reconnect');
+      expect(await stub.__covers.get(meta.id).blob.text()).toBe('preview');
       const options = {coverFor: () => small.cover};
       vi.stubGlobal('navigator',{onLine:false});
       expect(await offline.backfillCovers(options)).toEqual([]);
@@ -362,7 +391,8 @@ describe('store de metadatos separado (v3)', () => {
       expect((await offline.getMeta(meta.id)).cover).toBe(small.cover);
       const repaired = await offline.backfillCovers(options);
       expect(repaired).toHaveLength(1);
-      expect(repaired[0].cover).toBe('data:image/jpeg;base64,ZnVsbA==');
+      expect(repaired[0].cover).toBe(small.cover);
+      expect(await stub.__covers.get(meta.id).blob.text()).toBe('full');
       expect(repaired[0].title).toBe(meta.title);
       expect(repaired[0].artworkRetryUrl).toBeUndefined();
       expect(stub.__tracks.get(meta.id).blob).toBe(blob);
@@ -383,7 +413,8 @@ describe('store de metadatos separado (v3)', () => {
     const offline = await import('../offline.js');
     const repaired = await offline.backfillCovers({ coverFor: id => id === meta.id ? '/known-image.png' : '' });
     expect(repaired).toHaveLength(1);
-    expect(stub.__meta.get(meta.id).meta.cover).toMatch(/^data:image\/png;base64,/);
+    expect(stub.__meta.get(meta.id).meta.cover).toBe('/offline-artwork/'+meta.id);
+    expect(stub.__covers.get(meta.id).blob.type).toBe('image/png');
     expect(stub.__tracks.get(meta.id).blob).toBe(blob);
   });
 
@@ -395,7 +426,8 @@ describe('store de metadatos separado (v3)', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new NativeBlob(['image'], { type: 'image/png' }))));
     const offline = await import('../offline.js');
     const saved = await offline.saveCover(meta.id, '/actual-image.png');
-    expect(saved.cover).toMatch(/^data:image\/png;base64,/);
+    expect(saved.cover).toBe('/offline-artwork/'+meta.id);
+    expect(stub.__covers.get(meta.id).blob.type).toBe('image/png');
     expect(stub.__meta.get(meta.id).meta.cover).toBe(saved.cover);
   });
 
@@ -440,7 +472,8 @@ describe('store de metadatos separado (v3)', () => {
     const saved = await offline.saveTrack(meta, new Blob(['audio'], { type: 'audio/mp4' }));
     expect(fetchCover.mock.calls[0][0]).toContain('/img?u=https%3A%2F%2Fcdn.test%2Fart.png&id=local-art');
     expect(fetchCover.mock.calls[0][0]).not.toContain('%2Fimg%3F');
-    expect(saved.cover).toMatch(/^data:image\/png;base64,/);
+    expect(saved.cover).toBe('/offline-artwork/'+meta.id);
+    expect(stub.__covers.get(meta.id).blob.type).toBe('image/png');
     expect(stub.__meta.get(meta.id).meta).toEqual(saved);
     expect(stub.__tracks.get(meta.id).meta).toEqual(saved);
     expect(saved).toMatchObject({ title: 'Title', artist: 'Artist', album: 'Album', durationSeconds: 123 });
@@ -457,7 +490,8 @@ describe('store de metadatos separado (v3)', () => {
     const offline = await import('../offline.js');
     const fixed = await offline.backfillCovers();
     expect(fetchCover.mock.calls[0][0]).not.toContain('%2Fimg%3F');
-    expect(fixed[0].cover).toMatch(/^data:image\/png;base64,/);
+    expect(fixed[0].cover).toBe('/offline-artwork/'+meta.id);
+    expect(stub.__covers.get(meta.id).blob.type).toBe('image/png');
     expect(stub.__tracks.get(meta.id).blob).toBe(blob);
     expect(stub.__meta.get(meta.id).meta.cover).toBe(fixed[0].cover);
   });

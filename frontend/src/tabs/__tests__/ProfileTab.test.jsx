@@ -245,6 +245,16 @@ describe('ProfileTab', () => {
     expect(removeDownload).not.toHaveBeenCalled();
   });
 
+  it('acota las filas y los nodos del administrador con 638 descargas', async () => {
+    const items=Array.from({length:638},(_,i)=>({id:String(i),size:100,meta:{title:'Pista '+i,artist:'Artista'}}));
+    setup({getDownloads:async()=>({count:638,items,bytes:63800})});
+    fireEvent.click(screen.getByText(/Administrar descargas/i));
+    const rows=await screen.findAllByLabelText('Eliminar descarga');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(40);
+    expect(rows[0].closest('[data-window-size]').querySelectorAll('*').length).toBeLessThan(600);
+  });
+
   it('abrir el administrador de descargas consulta el listado', async () => {
     const { getDownloads } = setup();
     fireEvent.click(screen.getByText(/Administrar descargas/i));

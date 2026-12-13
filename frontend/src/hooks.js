@@ -89,7 +89,7 @@ export function useViewport() {
 export function useDominantColor(src) {
   const [color, setColor] = useState(null);
   useEffect(() => {
-    if (isManualOffline() || !src || src.startsWith('data:')) { setColor(null); return; }
+    if (isManualOffline() || !src || src.startsWith('/offline-artwork/') || src.startsWith('data:')) { setColor(null); return; }
     let cancelled = false;
     const img = new Image();
     // Servimos por nuestro proxy (mismo origen) → el canvas no queda "tainted"

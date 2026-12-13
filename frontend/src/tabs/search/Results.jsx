@@ -1,3 +1,4 @@
+import {VirtualList} from '../../components/VirtualList.jsx';
 import {useEffect,useRef} from 'react';
 import {CoverImg,Spinner,TrackRow} from '../../components.jsx';
 import {usePlayerStore} from '../../store/playerStore.js';
@@ -63,7 +64,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
     </p>}
     {loading && !offline && <div role="status" className="vm-loading"><Spinner c={T.accent} sz={19}/> Buscando…</div>}
     {!selecting && startSelection && data.blocks.some(item=>item.id) && <button className="vm-select" onClick={()=>startSelection()}>Seleccionar</button>}
-    {data.blocks.map((block,index)=>{
+    {offline ? <VirtualList items={data.blocks}>{row}</VirtualList> : data.blocks.map((block,index)=>{
       if (block.type==='top') {
         const item=block.entity;
         return <section key={index} className="vm-top" aria-label="Resultado principal">

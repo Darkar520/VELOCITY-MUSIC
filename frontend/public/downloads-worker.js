@@ -29,8 +29,8 @@
           if (!/^(audio\/|video\/webm)/i.test(blob.type)) throw new Error('invalid_audio');
           const previous = await store.getSavedMeta?.(job.id);
           const meta = { ...previous, ...job.meta };
-          if (/^data:image\//i.test(previous?.cover)) meta.cover = previous.cover;
-          meta.artworkStatus = /^data:image\//i.test(meta.cover) ? 'ready' : 'pending';
+          if (/^(data:image\/|\/offline-artwork\/)/i.test(previous?.cover)) meta.cover = previous.cover;
+          meta.artworkStatus = /^(data:image\/|\/offline-artwork\/)/i.test(meta.cover) ? 'ready' : 'pending';
           const current = await store.get(job.id);
           if (current?.batchId !== registration.id || current.status !== 'background') return;
           const writing = store.saveAudio(meta, blob);
@@ -76,7 +76,7 @@
             try {
               const art = await root.VelocityOfflineArtwork.prepare(meta);
               if (art.artworkStatus === 'ready') {
-                await store.saveCoverIfPending(meta.id, art.cover, art.artworkRetryUrl);
+                await store.saveCoverIfPending(meta.id, art.artworkBlob, art.artworkRetryUrl);
                 artwork.push(meta.id);
               }
             } catch { /* optional artwork */ }

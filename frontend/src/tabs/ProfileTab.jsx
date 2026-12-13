@@ -1,3 +1,4 @@
+import {VirtualList} from '../components/VirtualList.jsx';
 import { ConnectionSettings } from '../components/Connection.jsx';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -55,7 +56,7 @@ function DownloadsModal({T,onClose,removeDownload,clearDownloads,getDownloads,re
                 <button onClick={delAll} className="press" style={{ background:hex2rgba('#fb7185',.12), border:`1px solid ${hex2rgba('#fb7185',.3)}`, borderRadius:99, padding:'6px 13px', cursor:'pointer', color:'#fb7185', fontSize:11, fontWeight:800 }}>Borrar todas</button>
               </div>
               <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-                {dlInfo.items.map(it => (
+                <VirtualList items={dlInfo.items} rowHeight={64}>{it => (
                   <div key={it.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'8px 6px' }}>
                     <CoverImg src={it.meta.cover} alt="" radius={10} size={96} style={{ width:44, height:44, flexShrink:0 }} />
                     <div style={{ flex:1, minWidth:0 }}>
@@ -64,7 +65,7 @@ function DownloadsModal({T,onClose,removeDownload,clearDownloads,getDownloads,re
                     </div>
                     <button aria-label="Eliminar descarga" onClick={() => delOne(it.id)} className="press" style={{ background:'none', border:'none', cursor:'pointer', padding:6, flexShrink:0 }}><Icon.Trash c="#fb7185" sz={17} /></button>
                   </div>
-                ))}
+                )}</VirtualList>
               </div>
             </>)}
           </div>
@@ -103,7 +104,7 @@ export function ProfileTab({
   };
 
   return (
-    <div className="fade-up" style={{ paddingBottom:8 }}>
+    <div style={{ paddingBottom:8 }}>
       <div style={{ fontSize:24, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6, marginBottom:20, paddingTop:4 }}>Perfil</div>
 
       <div style={{ position:'relative', background:`linear-gradient(135deg, ${hex2rgba(T.accent,.18)}, ${hex2rgba(T.accent2,.05)}), var(--surf-0)`, border:`1px solid ${hex2rgba(T.accent,.24)}`, borderRadius:22, padding:19, marginBottom:14, display:'flex', alignItems:'center', gap:15, overflow:'hidden', boxShadow:`0 12px 30px ${hex2rgba(T.accent,.14)}` }}>

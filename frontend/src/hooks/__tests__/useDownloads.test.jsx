@@ -32,6 +32,8 @@ const offlineMock = vi.hoisted(() => {
     downloadsInfo: vi.fn(async () => ({ count: 0, bytes: 0, items: [] })),
     ensurePersistentStorage: vi.fn(async () => true),
     backfillCovers: vi.fn(async () => []),
+  scheduleCoverBackfill: vi.fn(async () => []),
+  invalidateMetadata: vi.fn(),
     saveCover: vi.fn(async () => null),
     QuotaError,
   };

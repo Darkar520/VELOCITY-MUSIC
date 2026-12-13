@@ -260,7 +260,7 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
       return;
     }
     const rawCover = mix.cover || mix.tracks?.[0]?.cover || '';
-    const cover = (typeof rawCover === 'string' && (rawCover.startsWith('data:') || rawCover.startsWith('blob:'))) ? '' : rawCover;
+    const cover = (typeof rawCover === 'string' && (rawCover.startsWith('/offline-artwork/') || rawCover.startsWith('data:') || rawCover.startsWith('blob:'))) ? '' : rawCover;
     const entry = { playlistId: pid, name: mix.label || 'Mix', cover, trackIds: (mix.tracks || []).map(t => t.id).filter(Boolean) };
     store.savePlaylist(entry);
     // Mezcla guardada → offline de todas sus pistas (letra + audio)

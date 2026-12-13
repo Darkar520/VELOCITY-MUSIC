@@ -25,7 +25,7 @@ export function subscribeTrack(id, listener) {
 }
 
 export const hasCover = (c) => !!c && c !== FALLBACK_COVER;
-const isDataUrl = (c) => typeof c === 'string' && c.startsWith('data:');
+const isDataUrl = (c) => typeof c === 'string' && (c.startsWith('data:') || c.startsWith('/offline-artwork/'));
 const GOOGLE_ARTWORK_HOST = /(^|\.)googleusercontent\.com$/i;
 
 // El CDN de artwork de Google puede devolver 400 para algunas URLs que
@@ -33,7 +33,7 @@ const GOOGLE_ARTWORK_HOST = /(^|\.)googleusercontent\.com$/i;
 // permite conservar la portada oficial y activar un respaldo por videoId si
 // el upstream falla. Las URLs de otras fuentes quedan intactas.
 function resilientArtworkUrl(url, id) {
-  if (!url || typeof url !== 'string' || !id || url.startsWith('data:') || url.startsWith('blob:')) return url;
+  if (!url || typeof url !== 'string' || !id || isDataUrl(url) || url.startsWith('blob:')) return url;
   // Solo migrar URLs con el formato de artwork de YTM. Esto deja intactas
   // URLs genéricas de Google usadas por integraciones o fixtures antiguos.
   if (!/=w\d+-h\d+|=s\d+/.test(url)) return url;
@@ -68,7 +68,7 @@ export function cacheTrack(t) {
       if (isDataUrl(t.cover)) {
         // keep t.cover
       } else if (isDataUrl(prev.cover) && !isDataUrl(t.cover)) {
-        // 2. No degradar data: offline a HTTPS remota.
+        // 2. No degradar portada offline a HTTPS remota.
         t = { ...t, cover: prev.cover };
       } else if (hasCover(prev.cover) && !hasCover(t.cover)) {
         // 3. Nunca degradar una carátula real ya conocida a vacío.
