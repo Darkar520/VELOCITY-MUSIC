@@ -4,6 +4,21 @@ import '../frontend/public/offline-artwork.js';
 const art = globalThis.VelocityOfflineArtwork;
 const image = 'data:image/png;base64,aGVsbG8=';
 
+test('lock screen artwork in manual offline mode does not issue any fetch', async () => {
+  const previousFetch = globalThis.fetch, previousMode = globalThis.velocityManualOffline;
+  let calls = 0;
+  try {
+    globalThis.fetch = async () => { calls++; throw Error('no network'); };
+    globalThis.velocityManualOffline = async () => true;
+    const store = {getSavedMeta:async id => ({cover:id === 'a' ? image : 'https://example.org'})};
+    const response = await art.respond('a',store);
+    assert.equal(response.headers.get('content-type'),'image/png');
+    assert.equal(await response.text(),'hello');
+    assert.equal((await art.respond('b',store)).status,404);
+    assert.equal(calls,0);
+  } finally { globalThis.fetch = previousFetch; globalThis.velocityManualOffline = previousMode; }
+});
+
 test('new offline artwork requests at least 900 pixels without recompressing image bytes', async () => {
   const previousFetch = globalThis.fetch;
   let requested;

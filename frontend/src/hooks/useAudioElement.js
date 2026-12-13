@@ -250,7 +250,7 @@ export function useAudioElement({
   };
 
   const onEnded = () => {
-    if (!ownsResource(audioRef.current) || !audioRef.current.ended) return;
+    if (!canStartPlayback(getMachine()) || !ownsResource(audioRef.current) || !audioRef.current.ended) return;
     dispatchAudio({ type: 'ENDED' });
     onTrackEnded();
   };

@@ -63,16 +63,21 @@
       // An interrupted repair remains pending for the next foreground backfill.
       if (!quotaHit && root.VelocityOfflineArtwork && store.saveCoverIfPending) {
         let index = 0;
+        const artwork = [];
         async function repair() {
           while (index < extras.length) {
             const meta = extras[index++];
             try {
               const art = await root.VelocityOfflineArtwork.prepare(meta);
-              if (art.artworkStatus === 'ready') await store.saveCoverIfPending(meta.id, art.cover);
+              if (art.artworkStatus === 'ready') {
+                await store.saveCoverIfPending(meta.id, art.cover);
+                artwork.push(meta.id);
+              }
             } catch { /* optional artwork */ }
           }
         }
         await Promise.all([repair(), repair()]);
+        if (artwork.length) await notify({ artwork });
       }
     }
     async function abort(event) {
@@ -94,7 +99,7 @@
       if (!owned(batchId)) return;
       // Detach jobs BEFORE aborting: the native abort event must not turn an
       // automatic fallback into a user-requested pause.
-      await store.putMany((await store.list()).filter((job) => job.batchId === batchId)
+      await store.putMany((await store.list()).filter((job) => job.batchId === batchId && job.status === 'background')
         .map((job) => ({ ...job, batchId: null, status: 'failed', error: 'no_progress' })));
       await (await manager?.get(batchId))?.abort();
       await notify();

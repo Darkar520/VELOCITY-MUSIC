@@ -87,13 +87,13 @@ export function CoverImg({ src, alt = '', radius = 12, className = '', style = {
   useEffect(() => {
     if (!manual || !src || /^(data:|blob:)/.test(src)) return;
     let disposed = false, url;
-    globalThis.VelocityOfflineArtwork?.cached?.(src).then(r => r?.blob()).then(blob => {
+    globalThis.VelocityOfflineArtwork?.cached?.(hiResCover(src, size)).then(r => r?.blob()).then(blob => {
       if (disposed || !blob) return;
       url = URL.createObjectURL(blob);
       setCached({src, url});
     }).catch(() => {});
     return () => { disposed = true; if (url) URL.revokeObjectURL(url); setCached(null); };
-  }, [manual, src]);
+  }, [manual, src, size]);
   const real = manual && !/^(data:|blob:)/.test(src)
     ? (cached?.src === src && cached?.url || FALLBACK_COVER)
     : step >= 2 || !src
@@ -208,7 +208,7 @@ export function TrackRow({ track, active, playing, T, onClick, onFav, faved, onA
         </div>
       )}
       <div style={{ position:'relative', flexShrink:0 }}>
-        <CoverImg src={bestCoverFor(track.id,track.cover)} alt="" radius={12} size={128} eager={false} style={{ width:'var(--thumb)', height:'var(--thumb)' }} />
+        <CoverImg src={bestCoverFor(track.id,track.cover)} alt="" radius={12} size={192} eager={false} style={{ width:'var(--thumb)', height:'var(--thumb)' }} />
         {active && playing && (
           <div className="glass" style={{ position:'absolute', inset:0, background:'#00000066', borderRadius:12, display:'flex', alignItems:'center', justifyContent:'center' }}>
             <EQViz color={T.accent} color2={T.accent2} playing={playing} bars={5} h={18} gap={2} />
@@ -234,7 +234,7 @@ export function MediaCard({ cover, title, subtitle, T, onClick, onPlay, onFav, o
   return (
     <div className="card-hover media-card" style={{ flexShrink:0, width:'var(--card-w)' }}>
       <div onClick={onClick} style={{ position:'relative', width:'100%', aspectRatio:'1', borderRadius:18, marginBottom:9, cursor:'pointer', boxShadow:'0 8px 22px #0007' }}>
-        <CoverImg src={cover} alt={title} radius={18} size={256} style={{ width:'100%', height:'100%' }} />
+        <CoverImg src={cover} alt={title} radius={18} size={384} style={{ width:'100%', height:'100%' }} />
         <div style={{ position:'absolute', inset:0, borderRadius:18, background:'linear-gradient(180deg, transparent 45%, #000b)', pointerEvents:'none' }} />
         <div className="media-actions" style={{ position:'absolute', inset:0, borderRadius:18 }}>
           {(onFav || onMenu) && (

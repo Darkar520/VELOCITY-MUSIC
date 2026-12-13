@@ -7,6 +7,7 @@ import { connectCatalog } from './catalog.js';
 import { usePlayerStore } from './store/playerStore.js';
 import { useLibraryStore } from './store/libraryStore.js';
 import { restoreMirror } from './playerSnapshot.js';
+import './registerWorker.js';
 
 connectCatalog(() => {
   const { recent, favs, playlists, savedAlbums, savedPlaylists } = useLibraryStore.getState();
