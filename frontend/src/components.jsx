@@ -3,7 +3,7 @@ import { progressLabel, subscribeProgress } from './downloadProgress.js';
 // ═══════════════════════════════════════════════════════════════
 // Componentes presentacionales reutilizables.
 // ═══════════════════════════════════════════════════════════════
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
 import { Icon } from './Icons.jsx';
 import { hex2rgba, grad, hiResCover } from './helpers.js';
 import { FALLBACK_COVER } from './constants.js';
@@ -297,23 +297,26 @@ export function RangeSlider({ value, min, max, onChange, accent, step=1, ariaLab
 export function SettingCard({ title, children, badge, accent }) {
   return (
     <div style={{ background:'var(--surf-0)', border:'1px solid var(--line-soft)', borderRadius:18, padding:17, marginBottom:11, boxShadow:'0 4px 14px #0003' }}>
-      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:13 }}>
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8, marginBottom:13 }}>
         <div style={{ fontSize:10, fontWeight:900, letterSpacing:2, color:'var(--txt-1)', textTransform:'uppercase' }}>{title}</div>
-        {badge && <span style={{ fontSize:12, fontWeight:800, fontFamily:'monospace', color:accent }}>{badge}</span>}
+        {badge && (React.isValidElement(badge)
+          ? badge
+          : <span style={{ fontSize:12, fontWeight:800, fontFamily:'monospace', color:accent }}>{badge}</span>)}
       </div>
       {children}
     </div>
   );
 }
 
-export function ToggleRow({ label, desc, on, onToggle, T }) {
+export function ToggleRow({ label, desc, on, onToggle, T, descLive }) {
+  const descId = useId();
   return (
     <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:12, padding:'7px 0' }}>
       <div style={{ minWidth:0 }}>
         <div style={{ fontSize:12.5, fontWeight:700, color:'var(--txt-0)' }}>{label}</div>
-        {desc && <div style={{ fontSize:10, color:'var(--txt-2)', marginTop:2 }}>{desc}</div>}
+        {desc && <div id={descId} aria-live={descLive} style={{ fontSize:10, color:'var(--txt-2)', marginTop:2 }}>{desc}</div>}
       </div>
-      <button aria-label={label} role="switch" aria-checked={on} onClick={onToggle} className="press" style={{ width:46, height:26, borderRadius:99, flexShrink:0, cursor:'pointer', position:'relative', background: on ? grad(T) : 'var(--surf-2)', border:'none', boxShadow: on ? `0 0 12px ${hex2rgba(T.accent,.5)}` : 'none', transition:'background .25s' }}>
+      <button type="button" aria-label={label} aria-describedby={desc ? descId : undefined} role="switch" aria-checked={on} onClick={onToggle} className="press" style={{ width:46, height:26, borderRadius:99, flexShrink:0, cursor:'pointer', position:'relative', background: on ? grad(T) : 'var(--surf-2)', border:'none', boxShadow: on ? `0 0 12px ${hex2rgba(T.accent,.5)}` : 'none', transition:'background .25s' }}>
         <div style={{ position:'absolute', top:3, left: on ? 23 : 3, width:20, height:20, borderRadius:'50%', background:'#fff', transition:'left .25s cubic-bezier(.22,1,.36,1)', boxShadow:'0 2px 5px #0007' }} />
       </button>
     </div>
