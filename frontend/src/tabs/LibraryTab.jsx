@@ -1,4 +1,5 @@
 import {useTabSelector} from './TabHost.jsx';
+import {CardRail} from '../components/FeedSlot.jsx';
 import {VirtualList} from '../components/VirtualList.jsx';
 import React, { useState, useEffect } from 'react';
 import { hex2rgba, grad } from '../helpers.js';
@@ -9,12 +10,15 @@ import { SearchBar } from './SearchBar.jsx';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
+const byName = new Intl.Collator('es', {sensitivity:'base'});
+
 export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget, onMenu, onToggleFav, downloadMany, goAlbum, goMix, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue, setShowImport, hydrateTracks, createPlaylist, removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist }) {
   useTabSelector(useLibraryStore, s => s.catVer);
   const favs = useTabSelector(useLibraryStore, (s) => s.favs);
   const favSet = React.useMemo(() => new Set(favs), [favs]);
   const playlists = useTabSelector(useLibraryStore, (s) => s.playlists);
   const savedAlbums = useTabSelector(useLibraryStore, (s) => s.savedAlbums);
+  const albums = React.useMemo(() => [...(savedAlbums || [])].sort((a,b) => byName.compare(a.name || '', b.name || '')), [savedAlbums]);
   const savedPlaylists = useTabSelector(useLibraryStore, (s) => s.savedPlaylists);
   // Player store
   const track = useTabSelector(usePlayerStore, (s) => s.track);
@@ -144,12 +148,12 @@ export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist
         </div>
       ))}
 
-      {savedAlbums && savedAlbums.length > 0 && (
+      {albums.length > 0 && (
         <>
           <SectionHeader label="Álbumes Guardados" accent={T.accent} />
-          <div className="carousel" style={{ gap:15, paddingBottom:6 }}>
-            {[...savedAlbums].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })).map(a => <MediaCard key={a.albumId} cover={a.cover} title={a.name} subtitle={a.artist || 'Álbum'} T={T} onClick={() => goAlbum(a.albumId, a.name, a.artist, null, a.cover)} />)}
-          </div>
+          <CardRail>
+            {albums.map(a => <MediaCard key={a.albumId} cover={a.cover} title={a.name} subtitle={a.artist || 'Álbum'} T={T} onClick={() => goAlbum(a.albumId, a.name, a.artist, null, a.cover)} />)}
+          </CardRail>
         </>
       )}
 

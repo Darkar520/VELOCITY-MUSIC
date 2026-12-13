@@ -269,58 +269,60 @@ export const ProfileTab = React.memo(function ProfileTab({
         </div>
       </SettingCard>
 
-      <SectionHeader label="Red" accent={T.accent} />
-      <ConnectionSettings T={T} />
+      <div style={{contentVisibility:'auto',containIntrinsicSize:'auto 740px'}}>
+        <SectionHeader label="Red" accent={T.accent} />
+        <ConnectionSettings T={T} />
 
-      <SectionHeader label="Descargas" accent={T.accent} />
-      <SettingCard title="Descargas (offline)">
-        <div style={{ fontSize:11.5, color:'var(--txt-2)', lineHeight:1.5, marginBottom:12 }}>Tus descargas se guardan en este dispositivo y no se pierden al actualizar la app ni al cerrar sesión.</div>
-        <button onClick={() => setDlOpen(true)} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:9, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'12px 0', cursor:'pointer', color:'var(--txt-0)', fontSize:13, fontWeight:800 }}>
-          <Icon.Down c={T.accent} sz={17} /> Administrar descargas
-        </button>
-      </SettingCard>
-
-      {!isStandalone && (
-        <>
-        <SectionHeader label="Cuenta" accent={T.accent} />
-        <SettingCard title="Aplicación">
-          {canInstall ? (
-            <button onClick={installApp} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:grad(T), border:'none', borderRadius:14, padding:'13px 0', cursor:'pointer', color:'#04060a', fontSize:13, fontWeight:800, boxShadow:`0 6px 18px ${hex2rgba(T.accent,.4)}` }}>
-              <Icon.Down c="#04060a" sz={18} /> Instalar en pantalla de inicio
-            </button>
-          ) : isIOS ? (
-            <div style={{ fontSize:12, color:'var(--txt-1)', lineHeight:1.6 }}>
-              Para instalar en tu iPhone: toca el botón <b>Compartir</b> de Safari y luego <b>“Agregar a inicio”</b>. La app aparecerá con su ícono en la pantalla de inicio.
-            </div>
-          ) : (
-            <div style={{ fontSize:12, color:'var(--txt-2)', lineHeight:1.6 }}>
-              Abre esta página en Chrome y usa el menú <b>⋮ → “Instalar app”</b> (o “Agregar a pantalla de inicio”) para instalarla como aplicación.
-            </div>
-          )}
+        <SectionHeader label="Descargas" accent={T.accent} />
+        <SettingCard title="Descargas (offline)">
+          <div style={{ fontSize:11.5, color:'var(--txt-2)', lineHeight:1.5, marginBottom:12 }}>Tus descargas se guardan en este dispositivo y no se pierden al actualizar la app ni al cerrar sesión.</div>
+          <button onClick={() => setDlOpen(true)} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:9, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'12px 0', cursor:'pointer', color:'var(--txt-0)', fontSize:13, fontWeight:800 }}>
+            <Icon.Down c={T.accent} sz={17} /> Administrar descargas
+          </button>
         </SettingCard>
-        </>
-      )}
 
-      {isStandalone && <SectionHeader label="Cuenta" accent={T.accent} />}
+        {!isStandalone && (
+          <>
+          <SectionHeader label="Cuenta" accent={T.accent} />
+          <SettingCard title="Aplicación">
+            {canInstall ? (
+              <button onClick={installApp} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:grad(T), border:'none', borderRadius:14, padding:'13px 0', cursor:'pointer', color:'#04060a', fontSize:13, fontWeight:800, boxShadow:`0 6px 18px ${hex2rgba(T.accent,.4)}` }}>
+                <Icon.Down c="#04060a" sz={18} /> Instalar en pantalla de inicio
+              </button>
+            ) : isIOS ? (
+              <div style={{ fontSize:12, color:'var(--txt-1)', lineHeight:1.6 }}>
+                Para instalar en tu iPhone: toca el botón <b>Compartir</b> de Safari y luego <b>“Agregar a inicio”</b>. La app aparecerá con su ícono en la pantalla de inicio.
+              </div>
+            ) : (
+              <div style={{ fontSize:12, color:'var(--txt-2)', lineHeight:1.6 }}>
+                Abre el menú de tres puntos del navegador y elige <b>“Instalar app”</b> o “Agregar a pantalla de inicio”.
+              </div>
+            )}
+          </SettingCard>
+          </>
+        )}
 
-      <button onClick={onLogout} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:'var(--surf-0)', border:'1px solid var(--line)', borderRadius:16, padding:'14px 0', cursor:'pointer', color:'#fb7185', fontSize:13, fontWeight:800, marginTop:6 }}>
-        <Icon.Out c="#fb7185" sz={17} /> Cerrar sesión
-      </button>
+        {isStandalone && <SectionHeader label="Cuenta" accent={T.accent} />}
 
-      {!confirmDelete ? (
-        <button onClick={() => setConfirmDelete(true)} className="press" style={{ width:'100%', background:'none', border:'none', cursor:'pointer', color:'var(--txt-3)', fontSize:11.5, fontWeight:700, marginTop:14, padding:'8px 0' }}>Eliminar mi cuenta</button>
-      ) : (
-        <div style={{ marginTop:14, background:hex2rgba('#fb7185',.08), border:`1px solid ${hex2rgba('#fb7185',.3)}`, borderRadius:16, padding:16 }}>
-          <div style={{ fontSize:12.5, fontWeight:800, color:'#fb7185', marginBottom:6 }}>¿Eliminar tu cuenta?</div>
-          <div style={{ fontSize:11, color:'var(--txt-2)', lineHeight:1.5, marginBottom:12 }}>Se borrarán tu perfil, playlists, favoritos e historial de forma permanente. Esta acción no se puede deshacer.</div>
-          <div style={{ display:'flex', gap:8 }}>
-            <button onClick={() => setConfirmDelete(false)} disabled={deleting} className="btn-tap" style={{ flex:1, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:12, padding:'11px 0', cursor:'pointer', color:'var(--txt-0)', fontSize:12.5, fontWeight:800 }}>Cancelar</button>
-            <button onClick={doDelete} disabled={deleting} className="btn-tap" style={{ flex:1, background:'#fb7185', border:'none', borderRadius:12, padding:'11px 0', cursor:'pointer', color:'#04060a', fontSize:12.5, fontWeight:800, display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}>{deleting && <Spinner c="#04060a" sz={15} />}Eliminar</button>
+        <button onClick={onLogout} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:'var(--surf-0)', border:'1px solid var(--line)', borderRadius:16, padding:'14px 0', cursor:'pointer', color:'#fb7185', fontSize:13, fontWeight:800, marginTop:6 }}>
+          <Icon.Out c="#fb7185" sz={17} /> Cerrar sesión
+        </button>
+
+        {!confirmDelete ? (
+          <button onClick={() => setConfirmDelete(true)} className="press" style={{ width:'100%', background:'none', border:'none', cursor:'pointer', color:'var(--txt-3)', fontSize:11.5, fontWeight:700, marginTop:14, padding:'8px 0' }}>Eliminar mi cuenta</button>
+        ) : (
+          <div style={{ marginTop:14, background:hex2rgba('#fb7185',.08), border:`1px solid ${hex2rgba('#fb7185',.3)}`, borderRadius:16, padding:16 }}>
+            <div style={{ fontSize:12.5, fontWeight:800, color:'#fb7185', marginBottom:6 }}>¿Eliminar tu cuenta?</div>
+            <div style={{ fontSize:11, color:'var(--txt-2)', lineHeight:1.5, marginBottom:12 }}>Se borrarán tu perfil, playlists, favoritos e historial de forma permanente. Esta acción no se puede deshacer.</div>
+            <div style={{ display:'flex', gap:8 }}>
+              <button onClick={() => setConfirmDelete(false)} disabled={deleting} className="btn-tap" style={{ flex:1, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:12, padding:'11px 0', cursor:'pointer', color:'var(--txt-0)', fontSize:12.5, fontWeight:800 }}>Cancelar</button>
+              <button onClick={doDelete} disabled={deleting} className="btn-tap" style={{ flex:1, background:'#fb7185', border:'none', borderRadius:12, padding:'11px 0', cursor:'pointer', color:'#04060a', fontSize:12.5, fontWeight:800, display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}>{deleting && <Spinner c="#04060a" sz={15} />}Eliminar</button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <div style={{ textAlign:'center', fontSize:9.5, color:'var(--txt-3)', marginTop:16 }}>VELOCITY MUSIC · v{APP_VERSION}</div>
+        <div style={{ textAlign:'center', fontSize:9.5, color:'var(--txt-3)', marginTop:16 }}>VELOCITY MUSIC · v{APP_VERSION}</div>
+      </div>
     </div>
   );
 });
