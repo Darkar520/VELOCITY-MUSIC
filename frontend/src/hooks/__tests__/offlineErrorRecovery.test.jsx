@@ -45,6 +45,26 @@ it('replaces a failed direct URL with the signed proxy once and preserves positi
   vi.useRealTimers();
 });
 
+it('requests a different extraction path on a proxy stall and resumes at the interrupted second', async () => {
+  vi.useFakeTimers();
+  const track = {id:'stalled',artist:'Artist',title:'Song'};
+  const audio = {getAttribute:()=>'/api/stream-proxy',currentTime:25,duration:170};
+  const dispatchAudio = vi.fn();
+  api.ensureStreamUrl.mockResolvedValueOnce('/api/stream-proxy?fresh=1');
+  const {result} = renderHook(()=>useAudioErrorRecovery({
+    audioRef:{current:audio}, effectCtxRef:{current:{}}, selfPauseRef:{current:false},
+    playingRef:{current:true}, trackRef:{current:track}, playErrorRef:{current:{id:null,n:0}},
+    consecutiveFailsRef:{current:0}, track, queue:[track.id], quality:'high',
+    getMachine:()=>({trackId:track.id,intent:'play',focus:'own'}), dispatchAudio,
+    setTrack:vi.fn(), setLoadingAudio:vi.fn(), setPlaying:vi.fn(), showToast:vi.fn(), next:vi.fn(),
+  }));
+  result.current.handleAudioError({kind:'stall',position:25});
+  await vi.advanceTimersByTimeAsync(190);
+  expect(api.ensureStreamUrl).toHaveBeenCalledWith(expect.objectContaining({id:'stalled'}),
+    expect.objectContaining({forceRefresh:true,playbackMode:'proxy',purpose:'recovery'}));
+  expect(dispatchAudio).toHaveBeenCalledWith(expect.objectContaining({type:'STREAM_READY',resumeAt:25}));
+});
+
 it('does not start proxy fallback after another app has received audio focus', async () => {
   vi.useFakeTimers();
   const directUrl = 'https://rr1.googlevideo.com/videoplayback?expire=1900000000';

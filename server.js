@@ -220,11 +220,15 @@ export async function bootstrap() {
     searchVideos: createYTMusicVideoSearch(),
   });
   const audioTiers = createTieredAudio(baseExtractor, {
+    exactFallback: createYtDlpExtractor(),
     observe:process.env.VELOCITY_STAGING === '1'
       ? sample => console.log('[staging-tier]', JSON.stringify(sample)) : undefined,
   });
   audioTiers.warm();
   const extractorImpl = (args = {}, options = {}) => {
+    if (options.preferComplete && /^[\w-]{11}$/.test(args.videoId || '')) {
+      return audioTiers.complete(args, {...options, refreshMetadata:true});
+    }
     const q = args.quality ? `#${args.quality}` : '';
     const key = args.videoId
       ? `yt:${args.videoId}${q}`
@@ -270,7 +274,7 @@ export async function bootstrap() {
     firstBlock: {
       ...createFirstAudioBlock(),
       // Exact ID only. Alternate uploads cannot resume a byte range.
-      complete: createMediaContinuation({extract:createYtDlpExtractor()}),
+      complete: createMediaContinuation({extract:audioTiers.complete, streamCache:cache}),
     },
     cache,
     playbackMetrics: process.env.VELOCITY_STAGING === '1' ? createPlaybackMetrics() : null,

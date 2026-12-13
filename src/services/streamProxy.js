@@ -2,6 +2,7 @@ import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { MAX_REDIRECTS, isRedirectStatus, resolveRedirect } from '../lib/redirectPolicy.js';
+import { CONTINUATION_TIMEOUT_MS } from './mediaContinuation.js';
 
 /**
  * Stream_Proxy — reenvía audio upstream al cliente con soporte de HTTP Range y
@@ -221,7 +222,11 @@ export function createStreamProxyHandler({
     // Un único presupuesto de arranque cubre resolución, conexión upstream y
     // primer byte. Antes solo se acotaba el fetch, así que yt-dlp podía dejar
     // la petición abierta durante resolveTimeoutMs (30 s en la app).
-    const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : timeoutMs);
+    // Only the second consecutive block may wait for renewed metadata.
+    // The first block and arbitrary seeks keep their original deadline.
+    const secondBlock = firstBlock?.complete && plan.range?.startsWith('bytes=' + RANGE_CHUNK_BYTES + '-');
+    const rangeBudget = secondBlock && timeoutMs === PROXY_TIMEOUT_MS ? CONTINUATION_TIMEOUT_MS : timeoutMs;
+    const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : rangeBudget);
     const remainingStartupMs = () => Math.max(0, startupDeadline - Date.now());
 
     // Fetch upstream con redirects manuales (misma política que antes: cada
@@ -579,7 +584,8 @@ export function createStreamProxyHandler({
         const resolved = await raceWithTimeout(
           resolveUrl(
             { artist: v.artist, title: v.title, stream, videoId, quality },
-            { forceRefresh, background: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
+            { forceRefresh, preferComplete:forceRefresh && /^bytes=0-/i.test(plan.range || ''),
+              background: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
           ),
           resolveTimeout,
           abortResolve,

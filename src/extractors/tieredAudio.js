@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { audioFormatSelector } from '../services/audioFormat.js';
-import { withAbortableTimeout } from '../lib/concurrency.js';
+import { createCancellableInflight, withAbortableTimeout } from '../lib/concurrency.js';
 import { createNativeAudio, playableUrl } from './nativeAudio.js';
 
 export function pythonPool(size = 2) {
@@ -32,7 +32,7 @@ export function pythonPool(size = 2) {
     });
     return worker;
   }
-  function resolve({videoId, quality}, signal) {
+  function resolve({videoId, quality, formatId, refreshMetadata}, signal) {
     if (signal.aborted || !/^[\w-]{11}$/.test(videoId)) return null;
     const worker = [...workers].find(w => !w.finish) || start();
     if (!worker) return null;
@@ -48,23 +48,45 @@ export function pythonPool(size = 2) {
         done(playableUrl(url) ? url : null);
       };
       signal.addEventListener('abort',abort,{once:true});
-      worker.child.stdin.write(JSON.stringify({videoId, selector:audioFormatSelector(quality)}) + '\n');
+      const selector = /^\d{1,5}$/.test(formatId) ? formatId + '[protocol=https]' : audioFormatSelector(quality);
+      worker.child.stdin.write(JSON.stringify({videoId, selector, refreshMetadata}) + '\n');
     });
   }
   return {resolve, warm:start, stop:() => { for (const w of workers) w.child.kill(); }};
 }
 
-export function createTieredAudio(fallback, { native = createNativeAudio(), python = pythonPool(), observe } = {}) {
+export function createTieredAudio(fallback, { native = createNativeAudio(), python = pythonPool(), observe, exactFallback = fallback } = {}) {
+  // A prefix can play while the worker resolves a seekable source. A retry
+  // must not start another executable for the same representation.
+  const share = createCancellableInflight();
+  const complete = (args, {signal, timeoutMs = 9000, formatId, refreshMetadata} = {}) => {
+    const key = JSON.stringify([args.videoId, args.quality, formatId, !!refreshMetadata]);
+    return share(key, async shared => {
+      const end = Date.now() + timeoutMs;
+      const started = performance.now();
+      const request = {...args, formatId};
+      if (refreshMetadata) request.refreshMetadata = true;
+      const url = await withAbortableTimeout(s => python.resolve(request, s),
+        Math.min(12500, timeoutMs), null, shared);
+      observe?.({tier:'continuation',ms:performance.now()-started,success:!!url});
+      if (shared.aborted) return null;
+      if (playableUrl(url)) return url;
+      const remaining = end - Date.now();
+      if (remaining < 500) return null;
+      return exactFallback(args, {signal:shared, timeoutMs:remaining});
+    }, signal);
+  };
   async function extract(args, { signal, timeoutMs = 18000 } = {}) {
     const end = Date.now() + timeoutMs;
     if (/^[\w-]{11}$/.test(args.videoId || '')) {
-      for (const [tier, engine, limit] of [[0,native,1800],[1,python,12500]]) {
+      for (const [tier, engine, limit] of [[0,native,1400],[1,python,12500]]) {
         const remaining = end - Date.now();
         if (signal?.aborted) return null;
         if (remaining < 3000) break;
         const start = performance.now();
+        const budget = tier === 0 ? remaining * 0.4 : remaining;
         const url = await withAbortableTimeout(s => engine.resolve(args,s),
-          Math.min(limit, Math.floor(remaining * (tier === 0 ? 0.4 : 0.72))), null, signal);
+          Math.min(limit, Math.floor(budget)), null, signal);
         observe?.({tier, ms:performance.now()-start, success:!!url});
         if (url && playableUrl(url)) return url;
       }
@@ -78,7 +100,7 @@ export function createTieredAudio(fallback, { native = createNativeAudio(), pyth
     } finally { observe?.({tier:2,ms:performance.now()-start,success:!!url}); }
   }
   return {
-    extract,
+    extract, complete,
     warm() { native.warm().catch(() => {}); python.warm(); },
     stop() { native.stop(); python.stop(); },
   };

@@ -10,6 +10,48 @@ const opts = {priority:createAudioPriority(),background:true};
 const ok = () => new Response('x',{status:206,headers:{'content-range':'bytes 749999-749999/750000'}});
 const reject = () => new Response(null,{status:403});
 
+test('a stale matching URL refreshes the extractor once and only promotes verified audio', async () => {
+  for (const succeeds of [true,false]) {
+    const fresh = alternate + '&version=2';
+    const attempts = [], writes = [];
+    const complete = createMediaContinuation({
+      fetchImpl:async url=>url===fresh && succeeds ? ok() : reject(),
+      extract:async (args,{refreshMetadata,formatId})=>{
+        assert.deepEqual(args,params);
+        assert.equal(formatId,'251');
+        attempts.push(refreshMetadata);
+        return refreshMetadata ? fresh : alternate;
+      },
+      streamCache:{getEntry:()=>({value:initial,expiresAt:Date.now()+60000}),set:(_,value)=>writes.push(value)},
+    });
+    const read = () => complete(initial,params,opts);
+    assert.deepEqual(await Promise.all([read(),read()]),Array(2).fill(succeeds ? fresh : null));
+    assert.deepEqual(attempts,[false,true]);
+    assert.deepEqual(writes,succeeds ? [fresh] : []);
+  }
+});
+
+test('only a verified, matching continuation replaces its own prefix and preserves the shorter TTL', async () => {
+  for (const current of [initial, 'newer', null]) {
+    const writes = [];
+    const complete = createMediaContinuation({
+      now:()=>1000,
+      streamCache:{
+        getEntry:key=>{assert.equal(key,'yt:abcdefghijk#high'); return current && {value:current,expiresAt:121000};},
+        set:(...args)=>writes.push(args),
+      },
+      fetchImpl:async url=>url===initial ? reject() : ok(),
+      extract:async (args,options)=>{
+        assert.equal(options.formatId,'251');
+        assert.equal(args.videoId,params.videoId);
+        return alternate;
+      },
+    });
+    assert.equal(await complete(initial,params,opts),alternate);
+    assert.deepEqual(writes,current===initial ? [['yt:abcdefghijk#high',alternate,120]] : []);
+  }
+});
+
 test('Music continuation checks the last byte, shares work and expires validated sources', async () => {
   let time = 1000;
   const events = [];

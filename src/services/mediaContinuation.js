@@ -1,6 +1,8 @@
 import { createCancellableInflight, withAbortableTimeout } from '../lib/concurrency.js';
 import { playableUrl } from '../extractors/nativeAudio.js';
 
+export const CONTINUATION_TIMEOUT_MS = 22000;
+
 // Some Music responses serve the first range without serving the entire
 // track. Never join fragments of two encodings, even for the same ID.
 function representation(url) {
@@ -12,11 +14,11 @@ function representation(url) {
   if (!Number.isSafeInteger(total) || total < 1 || !/^audio\/(webm|mp4)$/.test(p.get('mime'))) return null;
   return {
     key: [p.get('itag'), total, p.get('lmt'), p.get('mime')].join('/'),
-    client: p.get('c'), total, expires: Number(p.get('expire')) * 1000,
+    client: p.get('c'), formatId: p.get('itag'), total, expires: Number(p.get('expire')) * 1000,
   };
 }
 
-export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.now}) {
+export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.now, streamCache}) {
   const cache = new Map();
   const share = createCancellableInflight();
   let active = 0;
@@ -46,16 +48,33 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
       active++;
       try {
         const candidate = await withAbortableTimeout(async budget => {
-          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 2300, false, budget);
+          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 1200, false, budget);
           if (await probe(url)) return url;
-          const alternate = await priority('resolve', background, budget,
-            () => extract({videoId,quality}, {signal:budget,timeoutMs:17000}));
-          if (representation(alternate)?.key !== ref.key || !(await probe(alternate))) return null;
-          return alternate;
-        }, 22000, null, shared);
+          // The worker can return an exact match with stale media metadata.
+          // Refresh once only on a failed range, within the shared deadline.
+          for (const refreshMetadata of [false, true]) {
+            if (budget.aborted) return null;
+            const alternate = await priority('resolve', background, budget,
+              () => extract({videoId,quality}, {signal:budget,timeoutMs:17000,formatId:ref.formatId,refreshMetadata}));
+            const info = representation(alternate);
+            if (info?.key !== ref.key || !(info.expires > now() + 15000)) return null;
+            if (await probe(alternate)) return alternate;
+          }
+          return null;
+        }, CONTINUATION_TIMEOUT_MS, null, shared);
         if (candidate) {
-          const until = Math.min(representation(candidate).expires - 15000, now() + 5 * 60000);
+          const expires = representation(candidate).expires - 15000;
+          const until = Math.min(expires, now() + 5 * 60000);
           if (!(until > now())) return null;
+          // Keep a verified continuation across the five-minute in-memory
+          // lookup window and server restarts. A late prefetch must not
+          // replace a newer resolution of this quality or extend its TTL.
+          const streamKey = 'yt:' + videoId + (quality ? '#' + quality : '');
+          if (candidate !== url && streamCache && !shared.aborted) {
+            const current = streamCache.getEntry(streamKey);
+            const ttl = Math.floor((Math.min(current?.expiresAt, expires) - now()) / 1000);
+            if (current?.value === url && ttl > 0) streamCache.set(streamKey, candidate, ttl);
+          }
           cache.set(key, {url:candidate, until});
           if (cache.size > 128) cache.delete(cache.keys().next().value);
         }

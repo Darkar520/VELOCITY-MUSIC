@@ -138,7 +138,7 @@ describe('api.ensureStreamUrl playback preflight', () => {
     });
   });
 
-  it('acepta una respuesta válida después de 28 s sin cancelar la preparación', async () => {
+  it('permite preparar descargas en segundo plano durante 28 s', async () => {
     vi.useFakeTimers();
     try {
       let requestSignal;
@@ -149,7 +149,7 @@ describe('api.ensureStreamUrl playback preflight', () => {
           text: async () => JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, sig: 'late' }),
         }), 28000));
       });
-      const pending = api.ensureStreamUrl({ artist: 'A', title: 'B', id: 'late-response' });
+      const pending = api.ensureStreamUrl({ artist: 'A', title: 'B', id: 'late-response' }, {purpose:'download'});
       await vi.advanceTimersByTimeAsync(28000);
       await expect(pending).resolves.toContain('sig=late');
       expect(requestSignal.aborted).toBe(false);
@@ -158,7 +158,7 @@ describe('api.ensureStreamUrl playback preflight', () => {
     }
   });
 
-  it('abandona una preparación colgada a los 45 s, cancela fetch y libera inflight', async () => {
+  it('abandona una preparación interactiva colgada a los 10 s, cancela fetch y libera inflight', async () => {
     vi.useFakeTimers();
     try {
       let requestSignal;
@@ -172,7 +172,7 @@ describe('api.ensureStreamUrl playback preflight', () => {
         code: 'PLAYBACK_PREPARE_NETWORK_TIMEOUT', retryable: true,
       });
 
-      await vi.advanceTimersByTimeAsync(44999);
+      await vi.advanceTimersByTimeAsync(9999);
       expect(requestSignal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(2);
       await rejected;
@@ -189,6 +189,21 @@ describe('api.ensureStreamUrl playback preflight', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('separa el toque del usuario de una precarga lenta de la misma pista', async () => {
+    vi.useFakeTimers();
+    try {
+      const params = {artist:'A',title:'B',id:'slow-prefetch'};
+      mockFetch.mockImplementationOnce(() => new Promise(() => {}));
+      const background = api.ensureStreamUrl(params,{purpose:'prefetch'});
+      const cancelled = expect(background).rejects.toMatchObject({code:'PLAYBACK_PREPARE_NETWORK_TIMEOUT'});
+      mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({exp:Math.floor(Date.now()/1000)+3600,sig:'play'})));
+      await expect(api.ensureStreamUrl(params)).resolves.toContain('sig=play');
+      await vi.advanceTimersByTimeAsync(45001);
+      await cancelled;
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
   });
 
   it('respeta la cancelación de una pista sustituida y no cachea la respuesta tardía', async () => {

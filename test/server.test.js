@@ -245,7 +245,7 @@ test('GET /api/playback/prepare autentica, resuelve y firma antes de devolver la
     .query(params)
     .expect(200);
   assert.equal(typeof receivedOptions.timeoutMs, 'number');
-  assert.ok(receivedOptions.timeoutMs <= 18000);
+  assert.ok(receivedOptions.timeoutMs <= 9000);
   assert.ok(receivedOptions.signal instanceof AbortSignal);
   assert.equal(receivedParams.videoId, 'v1');
   assert.equal(res.body.provider, 'youtube');
@@ -303,6 +303,11 @@ test('GET /api/playback/prepare exposes a trusted direct URL only in experimenta
     .query({ ...params, playbackMode: 'direct-experimental' })
     .expect(200);
   assert.equal(experimental.body.directUrl, sourceUrl);
+  const sameIP = await request(app).get('/api/playback/prepare')
+    .set('Authorization', 'Bearer ' + token)
+    .query({ ...params, playbackMode:'auto' }).expect(200);
+  assert.equal(sameIP.body.directUrl, undefined);
+  assert.match(sameIP.body.proxyUrl, /^\/api\/stream-proxy\?/);
   const mobile = await request(app).get('/api/playback/prepare')
     .set('Authorization', 'Bearer ' + token).set('CF-Connecting-IP', '192.0.2.30')
     .query({ ...params, playbackMode:'auto' }).expect(200);
@@ -313,6 +318,22 @@ test('GET /api/playback/prepare exposes a trusted direct URL only in experimenta
   assert.equal(verifyStreamParams({ ...params, ...experimental.body }, JWT_SECRET), true);
   const proxyParams = Object.fromEntries(new URLSearchParams(experimental.body.proxyUrl.split('?')[1]));
   assert.equal(verifyStreamParams(proxyParams, JWT_SECRET), true);
+});
+
+test('recovery bypasses the prefix cache and requests a complete source for the same track', async () => {
+  const calls = [];
+  const app = buildTestApp({extractorImpl:async (args,opts) => {
+    calls.push([args.videoId,opts.preferComplete === true]);
+    return opts.preferComplete ? 'https://cdn.example.com/full' : 'https://cdn.example.com/prefix';
+  }});
+  const token = await loginToken(app,'recovery@example.com');
+  const prepare = purpose => request(app).get('/api/playback/prepare')
+    .set('Authorization','Bearer ' + token)
+    .query({artist:'A',title:'B',id:'abcdefghijk',purpose}).expect(200);
+  await prepare('playback');
+  await prepare('playback');
+  await prepare('recovery');
+  assert.deepEqual(calls,[['abcdefghijk',false],['abcdefghijk',true]]);
 });
 
 test('GET /api/playback/prepare omits untrusted direct hosts and rejects invalid modes before resolving', async () => {
