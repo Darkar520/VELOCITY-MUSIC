@@ -350,3 +350,15 @@ transacción de sustitución, o si la persona elimina la descarga. Conservar
 el orden de los IDs guardados del álbum al reconstruirlo desde el catálogo
 o desde el almacenamiento local. El orden de lectura no determina la pista
 inicial.
+
+### Cola en línea cuando la siguiente fuente falla antes de empezar
+
+Con A, B y C remotas, finalizar A en segundo plano y devolver un error de
+disponibilidad o un tiempo de espera al preparar B. Debe iniciarse C una
+sola vez, conservarse la cola y registrarse el motivo del salto. La búsqueda
+se limita a tres saltos por transición. No regresa al tema que terminó ni
+reintenta las pistas fallidas dentro de esa transición. Si no hay candidata,
+la sesión se pausa. Si B fue elegida manualmente, se muestra el error.
+Comprobar una pausa durante la espera, un 401 y la matriz de foco cedido.
+Un cambio automático correcto no demuestra continuidad ante un corte de
+red a mitad de archivo.

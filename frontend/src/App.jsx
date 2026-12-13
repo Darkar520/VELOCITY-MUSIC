@@ -629,7 +629,7 @@ export default function App() {
     const continuationKey = `${currentTrack?.id || ''}:${ids.length}`;
     const addIds = prepared.key === continuationKey ? prepared.ids : [];
     const nxt = trackById(addIds[0]);
-    if (nxt) { play(nxt, [...ids, ...addIds], { keepMix: true }); return; }
+    if (nxt) { play(nxt, [...ids, ...addIds], { keepMix:true, automatic:true, trail:[currentTrack.id] }); return; }
 
     // Sin radio (o sin red), volver al principio sin perder la cola.
     if (i >= 0) { next({ automatic: true }); return; }

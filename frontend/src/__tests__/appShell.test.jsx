@@ -618,6 +618,54 @@ describe('App shell — flujos críticos', () => {
     }
   });
 
+  it.each(['YT_PREMIUM_REQUIRED','YT_EXTRACTOR_TIMEOUT','PLAYBACK_PREPARE_NETWORK_TIMEOUT','all','auth','pause'])(
+    'al terminar online con la pantalla oculta, acota los fallos de preparación (%s)', async scenario => {
+      const {a,b} = seedTracks();
+      const c = makeTrack({id:'t3-remote',title:'Tercera'});
+      cacheTrack(c);
+      const ids = [a.id,b.id,c.id];
+      const attempts = [];
+      let release;
+      apiMock.ensureStreamUrl.mockImplementation(async ({id}) => {
+        attempts.push(id);
+        if (id === a.id || (id === c.id && scenario !== 'all')) return SIGNED;
+        if (scenario === 'pause') await new Promise(r=>{release=r;});
+        throw Object.assign(new Error('Pista no disponible'), {
+          status:scenario === 'auth' ? 401 : 503,
+          code:['pause','all'].includes(scenario) ? 'YT_EXTRACTOR_TIMEOUT' : scenario,
+        });
+      });
+      const {container,unmount} = render(<App />);
+      const audio = mainAudio(container);
+      try {
+        await act(async()=>{
+          usePlayerStore.setState({track:a,queue:ids});
+          usePlayerStore.getState().dispatchPolicy({type:'TRACK_SET',trackId:a.id,intent:'play'});
+        });
+        await waitFor(()=>expect(audio.getAttribute('src')).toContain('sig='));
+        Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+        Object.defineProperties(audio,{readyState:{value:4,configurable:true},ended:{value:true,configurable:true}});
+        await act(async()=>fireEvent.ended(audio));
+        if (scenario === 'pause') {
+          await waitFor(()=>expect(release).toBeTypeOf('function'));
+          await act(async()=>{usePlayerStore.getState().dispatchPolicy({type:'USER_PAUSE'});release();});
+        }
+        const stop = ['pause','auth','all'].includes(scenario);
+        const last = ['pause','auth'].includes(scenario) ? b : c;
+        await waitFor(()=>expect(usePlayerStore.getState().getMachineState()).toMatchObject({
+          trackId:last.id,intent:stop?'pause':'play',...(!stop && {srcStatus:'ready'}),
+        }));
+        expect(attempts).toEqual(last === b ? ids.slice(0,2) : ids);
+        expect(usePlayerStore.getState().queue).toEqual(ids);
+      } finally {
+        release?.();
+        unmount();
+        delete document.visibilityState;
+        apiMock.ensureStreamUrl.mockResolvedValue(SIGNED);
+      }
+    },
+  );
+
   it('vuelve al principio si la radio no responde y solo existe una canción', async () => {
     const { a } = seedTracks();
     apiMock.radio.mockImplementation(() => new Promise(() => {}));

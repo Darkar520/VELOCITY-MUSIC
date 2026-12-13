@@ -26,6 +26,7 @@ const offlineMock = vi.hoisted(() => {
     saveTrack: vi.fn(async () => {}),
     listIds: vi.fn(async () => []),
     listMetas: vi.fn(async () => []),
+    getBlob: vi.fn(async () => null),
     deleteTrack: vi.fn(async () => true),
     deleteAll: vi.fn(async () => true),
     downloadsInfo: vi.fn(async () => ({ count: 0, bytes: 0, items: [] })),
@@ -41,6 +42,7 @@ vi.mock('../../offline.js', () => offlineMock);
 vi.mock('../../offlineLibrary.js', () => ({ scheduleLibraryOfflineSync: vi.fn() }));
 
 import { useDownloads } from '../useDownloads.js';
+import { downloadJobs } from '../../downloads.js';
 import { progressLabel } from '../../downloadProgress.js';
 import { requestRepair, clearRepairs, finishRepair } from '../../downloadRepair.js';
 import { useConnectionStore } from '../../store/connectionStore.js';
@@ -100,6 +102,23 @@ describe('useDownloads', () => {
     expect(offlineMock.saveTrack).toHaveBeenCalled();
     expect(offlineMock.saveTrack.mock.calls[0][2]).toEqual({ cacheCover: false });
     expect(usePlayerStore.getState().downloaded.has('x1')).toBe(true);
+  });
+
+  it('reconcilia tareas residuales solo con audio legible y respeta tareas pausadas', async () => {
+    const ids = ['legible', 'corrupta', 'pausada'];
+    usePlayerStore.setState({ downloaded:new Set(ids) });
+    const jobs = ids.map((id,i) => ({ id, meta:makeTrack({id}), status:['foreground','failed','paused'][i] }));
+    vi.spyOn(downloadJobs,'list').mockResolvedValue(jobs);
+    const remove = vi.spyOn(downloadJobs,'remove').mockResolvedValue();
+    offlineMock.getBlob.mockResolvedValueOnce({size:8000}).mockRejectedValueOnce(new Error('read failed'));
+    const pendingRef = {current:new Set(ids)};
+    const {unmount} = renderHook(()=>useDownloads({quality:'high',pendingRef,authed:true}));
+    try {
+      await act(async()=>{ await vi.waitFor(()=>expect(remove).toHaveBeenCalledWith('legible')); });
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect([...pendingRef.current]).toEqual(['corrupta']);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { unmount(); }
   });
 
   it('repara solo la pista ilegible cuando vuelve la conexión', async () => {
