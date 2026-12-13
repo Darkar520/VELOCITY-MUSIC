@@ -2,6 +2,7 @@ import { createCancellableInflight, withAbortableTimeout } from '../lib/concurre
 import { playableUrl } from '../extractors/nativeAudio.js';
 
 export const CONTINUATION_TIMEOUT_MS = 22000;
+const PROBE_MS = 1200;
 
 // Some Music responses serve the first range without serving the entire
 // track. Never join fragments of two encodings, even for the same ID.
@@ -48,14 +49,20 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
       active++;
       try {
         const candidate = await withAbortableTimeout(async budget => {
-          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), 1200, false, budget);
+          const deadline = now() + CONTINUATION_TIMEOUT_MS;
+          const probe = target => withAbortableTimeout(s => check(target, ref.total, s), PROBE_MS, false, budget);
           if (await probe(url)) return url;
           // The worker can return an exact match with stale media metadata.
-          // Refresh once only on a failed range, within the shared deadline.
+          // A transient empty response may also be renewed once. Reserve
+          // the final range check and never restart the clock on a retry.
           for (const refreshMetadata of [false, true]) {
             if (budget.aborted) return null;
-            const alternate = await priority('resolve', background, budget,
-              () => extract({videoId,quality}, {signal:budget,timeoutMs:17000,formatId:ref.formatId,refreshMetadata}));
+            const alternate = await priority('resolve', background, budget, () => {
+              const timeoutMs = deadline - now() - PROBE_MS;
+              if (timeoutMs < 500 || budget.aborted) return null;
+              return extract({videoId,quality}, {signal:budget,timeoutMs,formatId:ref.formatId,refreshMetadata});
+            });
+            if (!alternate) continue;
             const info = representation(alternate);
             if (info?.key !== ref.key || !(info.expires > now() + 15000)) return null;
             if (await probe(alternate)) return alternate;

@@ -5,6 +5,19 @@ import { createTieredAudio } from '../src/extractors/tieredAudio.js';
 
 const args = { videoId:'aqz-KE-bpKQ', quality:'high' };
 const url = 'https://rr1.googlevideo.com/videoplayback?expire=9999999999';
+test('exact continuations can use the supplied budget without killing a healthy worker at 12.5 s', async t => {
+  const timer = globalThis.setTimeout;
+  const delays = [];
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+    delays.push(ms);
+    return timer(fn,ms,...args);
+  });
+  const chain = createTieredAudio(async()=>null,{python:{resolve:async()=>url}});
+  assert.equal(await chain.complete(args,{formatId:'140',timeoutMs:19800}),url);
+  assert.ok(delays.includes(19800));
+  assert.ok(!delays.includes(12500));
+});
+
 test('metadata refresh cannot join an outstanding stale resolution', async () => {
   const calls = [];
   const chain = createTieredAudio(async()=>null,{
