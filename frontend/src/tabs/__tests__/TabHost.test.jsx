@@ -6,9 +6,62 @@ import {useLibraryStore} from '../../store/libraryStore.js';
 import {LibraryTab} from '../LibraryTab.jsx';
 import {HomeTab} from '../HomeTab.jsx';
 import {TabHost} from '../TabHost.jsx';
+import {CardRail, FeedSlot} from '../../components/FeedSlot.jsx';
 
 beforeEach(resetStores);
 afterEach(cleanup);
+
+it('defers distant cards and sections and ignores intersection events in a hidden tab', () => {
+  const watchers=[];
+  vi.stubGlobal('IntersectionObserver',class {
+    constructor(callback,options) {
+      this.callback=callback;
+      this.root=options.root;
+      this.targets=new Set();
+      watchers.push(this);
+    }
+    observe(node) { this.targets.add(node); }
+    disconnect() { this.targets.clear(); }
+  });
+  try {
+    const Feed=()=> <>
+        <CardRail>{Array.from({length:20},(_,i)=><button key={i}>{i}</button>)}</CardRail>
+        <FeedSlot><article>More music</article></FeedSlot>
+      </>;
+    const show=tab=><TabHost tab={tab}>{{
+      home:<Feed/>,
+      library:<div>Library</div>,
+    }}</TabHost>;
+    const {container,rerender}=render(show('home'));
+    const rail=watchers.find(w=>w.root);
+    const section=watchers.find(w=>!w.root);
+    const last=container.querySelector('[data-index="19"]');
+    const intersect=()=>act(()=>{
+      rail.callback([{target:last,isIntersecting:true}]);
+      section.callback([{isIntersecting:true}]);
+    });
+    expect(rail.targets.size).toBe(20);
+    expect(container.querySelectorAll('button')).toHaveLength(4);
+    rerender(show('library'));
+    expect(rail.targets.size+section.targets.size).toBe(0);
+    intersect();
+    expect(last.childElementCount).toBe(0);
+    expect(container.querySelector('article')).toBeNull();
+    rerender(show('home'));
+    expect(rail.targets.has(last)).toBe(true);
+    intersect();
+    expect(last.textContent).toBe('19');
+    const article=container.querySelector('article');
+    expect(article.textContent).toBe('More music');
+    act(()=>rail.callback([{target:last,isIntersecting:false}]));
+    expect(container.querySelectorAll('button')).toHaveLength(4);
+    rerender(show('library'));
+    rerender(show('home'));
+    expect(container.querySelector('article')).toBe(article);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it('home → library (500 liked) → profile → library restores the visible window after display:none', async () => {
   const tracks = Array.from({length:500},(_,i) => makeTrack({id:'t'+i, title:'Song '+i}));

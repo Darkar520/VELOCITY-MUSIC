@@ -1,8 +1,8 @@
 .discovery{--home-accent:#b6f3d5;max-width:1440px;margin:auto;color:var(--txt-0)}
 .discovery-cycle{display:flow-root}
-.discovery-cycle>.discovery-section{content-visibility:auto;contain-intrinsic-size:auto 720px}
-.discovery-cycle>.discovery-songs{content-visibility:auto;contain-intrinsic-size:auto 1320px}
-@media(max-width:680px){.discovery-cycle>.discovery-songs{contain-intrinsic-size:auto 2550px}}
+.feed-slot{display:flow-root}
+.discovery-cycle .discovery-section{content-visibility:auto;contain-intrinsic-size:auto 720px}
+.discovery-cycle .discovery-songs{content-visibility:auto;contain-intrinsic-size:auto 440px}
 .discovery button{font:inherit;cursor:pointer}.discovery button:focus-visible,.discovery-empty button:focus-visible{outline:2px solid var(--home-accent,#b6f3d5);outline-offset:4px}.discovery button:active{transform:scale(.98)}
 .discovery-eyebrow{font-size:10px;font-weight:800;letter-spacing:2px;color:var(--home-accent,#b6f3d5)}
 .discovery-hero{display:grid;grid-template-columns:1.2fr 1fr;gap:28px;background:#13231f;border:1px solid #b6f3d51c;border-radius:24px;overflow:hidden;margin:12px 0 36px}
