@@ -86,6 +86,8 @@ export const usePlayerStore = create((set, get) => {
    * Si no hay policyEffectCtx, cae a dispatch() (effectHandler / pending).
    */
   function dispatchPolicy(event) {
+    // Media Session and native controls can dispatch without the React wrapper.
+    if (['USER_PAUSE','USER_PLAY','PLAYING'].includes(event.type)) policyEffectCtx?.resetAutomatic?.();
     const { state: nextMachine, effects } = audioReduce(machineState, event);
     machineState = nextMachine;
     applySyncReact(effects);

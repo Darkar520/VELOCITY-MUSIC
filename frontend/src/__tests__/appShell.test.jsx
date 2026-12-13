@@ -618,21 +618,27 @@ describe('App shell — flujos críticos', () => {
     }
   });
 
-  it.each(['YT_PREMIUM_REQUIRED','YT_EXTRACTOR_TIMEOUT','PLAYBACK_PREPARE_NETWORK_TIMEOUT','all','auth','pause'])(
+  it.each(['YT_PREMIUM_REQUIRED','YT_EXTRACTOR_TIMEOUT','YT_FORMAT_UNAVAILABLE','YT_EXTRACTOR_UNKNOWN',
+    'PLAYBACK_PREPARE_NETWORK_TIMEOUT','PLAYBACK_NETWORK_ERROR','YT_RESOLUTION_CANCELLED','all','auth','pause','yield','manual'])(
     'al terminar online con la pantalla oculta, acota los fallos de preparación (%s)', async scenario => {
       const {a,b} = seedTracks();
       const c = makeTrack({id:'t3-remote',title:'Tercera'});
       cacheTrack(c);
-      const ids = [a.id,b.id,c.id];
+      const more = ['4','5','6'].map(id=>makeTrack({id:'remote-'+id,title:'Remote '+id}));
+      more.forEach(t=>cacheTrack(t));
+      const ids = [a.id,b.id,c.id,...(scenario === 'all' ? more.map(t=>t.id) : [])];
       const attempts = [];
       let release;
       apiMock.ensureStreamUrl.mockImplementation(async ({id}) => {
         attempts.push(id);
         if (id === a.id || (id === c.id && scenario !== 'all')) return SIGNED;
-        if (scenario === 'pause') await new Promise(r=>{release=r;});
+        if (scenario === 'manual' && attempts.length === 2) return SIGNED;
+        if (['pause','yield'].includes(scenario)) await new Promise(r=>{release=r;});
         throw Object.assign(new Error('Pista no disponible'), {
           status:scenario === 'auth' ? 401 : 503,
-          code:['pause','all'].includes(scenario) ? 'YT_EXTRACTOR_TIMEOUT' : scenario,
+          code:scenario === 'all'
+            ? ['YT_NO_PLAYABLE_SOURCE','YT_AUTH_REQUIRED','YT_UPSTREAM_FORBIDDEN','YT_EXTRACTOR_UNKNOWN'][attempts.length-2]
+            : ['pause','auth','manual','yield'].includes(scenario) ? 'YT_EXTRACTOR_TIMEOUT' : scenario,
         });
       });
       const {container,unmount} = render(<App />);
@@ -645,17 +651,28 @@ describe('App shell — flujos críticos', () => {
         await waitFor(()=>expect(audio.getAttribute('src')).toContain('sig='));
         Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
         Object.defineProperties(audio,{readyState:{value:4,configurable:true},ended:{value:true,configurable:true}});
+        playSpy.mockClear();
         await act(async()=>fireEvent.ended(audio));
-        if (scenario === 'pause') {
+        const policy = event => usePlayerStore.getState().dispatchPolicy(event);
+        if (['pause','yield'].includes(scenario)) {
           await waitFor(()=>expect(release).toBeTypeOf('function'));
-          await act(async()=>{usePlayerStore.getState().dispatchPolicy({type:'USER_PAUSE'});release();});
+          await act(async()=>{policy(scenario==='yield'?{type:'PIPELINE_DEAD',hidden:true}:{type:'USER_PAUSE'});release();});
         }
-        const stop = ['pause','auth','all'].includes(scenario);
-        const last = ['pause','auth'].includes(scenario) ? b : c;
+        if (scenario === 'manual') {
+          await waitFor(()=>expect(playSpy).toHaveBeenCalled());
+          await act(async()=>{
+            policy({type:'USER_PAUSE'});
+            policy({type:'STREAM_STALE',position:12});
+            policy({type:'USER_PLAY'});
+          });
+        }
+        const stop = ['pause','auth','all','manual','PLAYBACK_PREPARE_NETWORK_TIMEOUT','PLAYBACK_NETWORK_ERROR','YT_RESOLUTION_CANCELLED'].includes(scenario);
+        const last = scenario === 'all' ? more[1] : stop || scenario === 'yield' ? b : c;
         await waitFor(()=>expect(usePlayerStore.getState().getMachineState()).toMatchObject({
-          trackId:last.id,intent:stop?'pause':'play',...(!stop && {srcStatus:'ready'}),
+          trackId:last.id,intent:stop?'pause':'play',...(scenario==='yield'?{focus:'yielded'}:!stop && {srcStatus:'ready'}),
         }));
-        expect(attempts).toEqual(last === b ? ids.slice(0,2) : ids);
+        expect(attempts).toEqual(scenario==='manual'?[a.id,b.id,b.id]:ids.slice(0,ids.indexOf(last.id)+1));
+        if ((stop && scenario!=='manual') || scenario==='yield') expect(playSpy).not.toHaveBeenCalled();
         expect(usePlayerStore.getState().queue).toEqual(ids);
       } finally {
         release?.();
