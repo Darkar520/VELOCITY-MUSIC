@@ -212,20 +212,22 @@ export const ProfileTab = React.memo(function ProfileTab({
 
       {dlOpen && <DownloadsModal {...{T,removeDownload,clearDownloads,getDownloads,retryDownload,dismissDownload}} onClose={() => setDlOpen(false)} />}
 
-      <SectionHeader label="Audio" accent={T.accent} />
-      <SettingCard title="Calidad de Audio">
-        <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>
-          {[['high','Alta','Opus ~160k'],['medium','Media','objetivo ~128k'],['low','Baja','hasta ~96k']].map(([val,label,desc]) => (
-            <button key={val} onClick={() => setQuality(val)} aria-pressed={val===quality} className="btn-tap" style={{ padding:'9px 0', borderRadius:13, fontSize:11.5, fontWeight:800, background: val===quality ? grad(T) : 'var(--surf-1)', color: val===quality ? '#04060a' : 'var(--txt-2)', border: `1px solid ${val===quality ? 'transparent' : 'var(--line-soft)'}`, cursor:'pointer', boxShadow: val===quality ? `0 4px 14px ${hex2rgba(T.accent,.4)}` : 'none', display:'flex', flexDirection:'column', alignItems:'center', gap:3 }}>
-              {label}<span style={{ fontSize:8.5, fontWeight:700, opacity:.8 }}>{desc}</span>
-            </button>
-          ))}
-        </div>
-        <div style={{ fontSize:10, color:'var(--txt-3)', marginTop:8, lineHeight:1.45 }}>
-          El bitrate final depende del formato disponible en la fuente y de la compatibilidad del navegador.
-        </div>
-      </SettingCard>
+      <FeedSlot estimate={206}>
+        <SectionHeader label="Audio" accent={T.accent} />
+        <SettingCard title="Calidad de Audio">
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>
+            {[['high','Alta','Opus ~160k'],['medium','Media','objetivo ~128k'],['low','Baja','hasta ~96k']].map(([val,label,desc]) => (
+              <button key={val} onClick={() => setQuality(val)} aria-pressed={val===quality} className="btn-tap" style={{ padding:'9px 0', borderRadius:13, fontSize:11.5, fontWeight:800, background: val===quality ? grad(T) : 'var(--surf-1)', color: val===quality ? '#04060a' : 'var(--txt-2)', border: `1px solid ${val===quality ? 'transparent' : 'var(--line-soft)'}`, cursor:'pointer', boxShadow: val===quality ? `0 4px 14px ${hex2rgba(T.accent,.4)}` : 'none', display:'flex', flexDirection:'column', alignItems:'center', gap:3 }}>
+                {label}<span style={{ fontSize:8.5, fontWeight:700, opacity:.8 }}>{desc}</span>
+              </button>
+            ))}
+          </div>
+          <div style={{ fontSize:10, color:'var(--txt-3)', marginTop:8, lineHeight:1.45 }}>
+            El bitrate final depende del formato disponible en la fuente y de la compatibilidad del navegador.
+          </div>
+        </SettingCard>
 
+      </FeedSlot>
       <FeedSlot estimate={690}>
         <SettingCard title="Ruta de reproducción">
           <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>

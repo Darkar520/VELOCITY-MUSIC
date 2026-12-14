@@ -1,7 +1,7 @@
 import {useEffect,useRef} from 'react';
 
-// A single cycle plus a spacer the size of the viewport lets the last row
-// leave the viewport without mounting a duplicate, focusable feed.
+// Use the end marker to measure the cycle. Rebase only if it fully exits
+// at the top while a scroll owner has more content below the feed.
 export function useFeedLoop(contentKey,active=true){
   const firstRef=useRef(null),repeatRef=useRef(null);
   useEffect(()=>{

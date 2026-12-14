@@ -5,6 +5,8 @@ import {T, makeTrack, resetStores, seedCatalog} from '../../__tests__/uiFixtures
 import {useLibraryStore} from '../../store/libraryStore.js';
 import {LibraryTab} from '../LibraryTab.jsx';
 import {HomeTab} from '../HomeTab.jsx';
+import {SearchTab} from '../SearchTab.jsx';
+import {ProfileTab} from '../ProfileTab.jsx';
 import {TabHost} from '../TabHost.jsx';
 import {CardRail, FeedSlot} from '../../components/FeedSlot.jsx';
 
@@ -120,3 +122,46 @@ function HomeProbe({active,commits}) {
     <HomeTab active={active} T={T} displayName="Test" avatar="" email="" onboardPrefs={[]} backendDown recentSearches={[]}/>
   </Profiler>;
 }
+
+function PanelProbe({active, name, sample}) {
+  const children={
+    home:<HomeTab active={active} T={T} displayName="Test" avatar="" email="" onboardPrefs={[]} backendDown recentSearches={[]}/>,
+    search:<SearchTab T={T} recentSearches={[]} backendDown/>,
+    library:<LibraryTab T={T} selection={new Set()}/>,
+    profile:<ProfileTab T={T} displayName="Test" email="" themeKey="emerald" settings={{autoplay:true}} customPalettes={[]} activePalette={{}} />,
+  };
+  return <Profiler id={name} onRender={sample}>{children[name]}</Profiler>;
+}
+
+it('only commits the selected real panel and never remounts a hidden tab',async()=>{
+  const names=['home','library','profile','search'];
+  let current='home';
+  const entries=[];
+  const sample=(name,phase)=>entries.push({name,phase,current});
+  function show(selected) {
+    current=selected;
+    return <TabHost tab={selected} hidden={selected==='detail'}>{
+      Object.fromEntries(names.map(name=>[name,<PanelProbe name={name} sample={sample}/>]))
+    }</TabHost>;
+  }
+  const {rerender,container}=render(show('home'));
+  const visited=new Map();
+  for(const tab of ['home','library','profile','search','home','detail','home','library','profile','search','home']) {
+    rerender(show(tab));
+    await act(async()=>{});
+    if(tab==='profile')act(()=>useLibraryStore.setState({catVer:43}));
+    if(tab!=='detail'){
+      const panel=container.querySelector('[data-tab='+tab+']');
+      expect(panel.hidden).toBe(false);
+      if(visited.has(tab)) expect(panel.firstElementChild).toBe(visited.get(tab));
+      visited.set(tab,panel.firstElementChild);
+    }
+    for(const el of container.querySelectorAll('[data-tab][hidden]')){
+      expect(el.getAttribute('aria-hidden')).toBe('true');
+      expect(el.hasAttribute('inert')).toBe(true);
+      expect(el.style.display).toBe('none');
+    }
+  }
+  expect(entries.filter(e=>e.phase==='mount').map(e=>e.name)).toEqual(names);
+  expect(entries.filter(e=>e.name!==e.current)).toEqual([]);
+});

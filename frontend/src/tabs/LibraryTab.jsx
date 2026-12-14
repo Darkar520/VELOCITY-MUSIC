@@ -109,6 +109,17 @@ export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist
     );
   }
 
+  const playlistCard = p => (
+    <div key={p.id} onClick={() => setOpenPlaylist(p.id)} className="card-hover" style={{ display:'flex', alignItems:'center', gap:13, padding:'10px 12px', borderRadius:16, cursor:'pointer', border:'1px solid transparent', marginBottom:2 }}>
+      <div style={{ width:46, height:46, borderRadius:12, background:'var(--surf-1)', border:'1px solid var(--line-soft)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}><Icon.List c={T.accent} sz={20} /></div>
+      <div style={{ flex:1, minWidth:0 }}>
+        <div style={{ fontSize:13.5, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{p.name}</div>
+        <div style={{ fontSize:10.5, color:'var(--txt-2)', marginTop:3 }}>Playlist · {p.trackIds.length} canciones</div>
+      </div>
+      <Icon.ChevL c="var(--txt-3)" sz={18} />
+    </div>
+  );
+
   return (
     <div style={{ paddingBottom:8 }}>
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', paddingTop:4 }}>
@@ -137,16 +148,10 @@ export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist
         <Icon.ChevL c="var(--txt-3)" sz={18} />
       </div>
 
-      {playlists.map(p => (
-        <div key={p.id} onClick={() => setOpenPlaylist(p.id)} className="card-hover" style={{ display:'flex', alignItems:'center', gap:13, padding:'10px 12px', borderRadius:16, cursor:'pointer', border:'1px solid transparent', marginBottom:2 }}>
-          <div style={{ width:46, height:46, borderRadius:12, background:'var(--surf-1)', border:'1px solid var(--line-soft)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}><Icon.List c={T.accent} sz={20} /></div>
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:13.5, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{p.name}</div>
-            <div style={{ fontSize:10.5, color:'var(--txt-2)', marginTop:3 }}>Playlist · {p.trackIds.length} canciones</div>
-          </div>
-          <Icon.ChevL c="var(--txt-3)" sz={18} />
-        </div>
-      ))}
+      {playlists.slice(0,10).map(playlistCard)}
+      {playlists.length>10 && <FeedSlot estimate={(playlists.length-10)*70}>
+        {playlists.slice(10).map(playlistCard)}
+      </FeedSlot>}
 
       {albums.length > 0 && (
         <FeedSlot estimate={240}>

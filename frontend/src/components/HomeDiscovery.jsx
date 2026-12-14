@@ -36,6 +36,7 @@ export const HomeDiscovery = React.memo(function HomeDiscovery({active=true,rows
     const node=moreRef.current;
     if(!active||!node||!rows.some(row=>row.mixes?.some(m=>!m.pending&&m.tracks?.length))||loading||pending||offline||typeof IntersectionObserver==='undefined')return;
     const observer=new IntersectionObserver(entries=>{
+      if(active.visible===false)return;
       if(entries.every(e=>!e.isIntersecting)){armedRef.current=true;return;}
       if(armedRef.current&&observedCount.current!==rowCountRef.current){
         armedRef.current=false;

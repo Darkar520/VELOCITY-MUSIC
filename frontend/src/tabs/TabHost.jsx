@@ -38,7 +38,7 @@ function Panel({name,visible,children}) {
   return (
     <section ref={ref} data-tab={name} hidden={!visible} aria-hidden={!visible} inert={visible?undefined:''}
       onScroll={e=>{ if (visible) offset.current=e.currentTarget.scrollTop; }}
-      style={{height:'100%',display:visible?'block':'none',overflowY:'auto',overflowX:'hidden',overflowAnchor:'none'}}>
+      style={{height:'100%',display:visible?'block':'none',overflowY:'auto',overflowX:'hidden',overflowAnchor:'none',contain:'layout style'}}>
       <Activity.Provider value={activity}>
         <Contents visible={visible}>{name==='home' ? React.cloneElement(children,{active:activity}) : children}</Contents>
       </Activity.Provider>

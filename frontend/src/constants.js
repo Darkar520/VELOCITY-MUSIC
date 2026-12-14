@@ -85,6 +85,10 @@ export const CSS = `
   .btn-tap:active { transform:scale(.9); }
   .glass { backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
   @media (hover: none) { .glass { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } }
+  @media (hover: none) {
+    .media-actions .glass { backdrop-filter:none; -webkit-backdrop-filter:none; }
+    .media-card .media-actions button { box-shadow:none !important; }
+  }
   .press { transition: transform .12s ease; }
   .press:active { transform: scale(.97); }
   .media-card { position:relative; }

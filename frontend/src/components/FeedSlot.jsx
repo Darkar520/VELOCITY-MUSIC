@@ -12,7 +12,7 @@ function useProximity(ref, enabled, onEntries, rail=false) {
     const element = ref.current;
     const observer = new IntersectionObserver(entries=>{
       if (activity.visible) latest.current(entries);
-    }, rail ? {root:element, rootMargin:'0px 240px'} : {rootMargin:'160px 0px'});
+    }, rail ? {root:element, rootMargin:'0px 100px'} : {rootMargin:'160px 0px'});
     const detach = activity.subscribe(visible=>{
       observer.disconnect();
       if (!visible) return;
