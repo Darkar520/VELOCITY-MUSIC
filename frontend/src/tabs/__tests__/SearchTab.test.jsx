@@ -277,6 +277,80 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
   expect(container.querySelector('.vm-video')).toBeNull();
 });
 
+const mixedPage = {
+  chips:noisyRealWorldResult.chips,
+  blocks:[
+    song,
+    {type:'artist',artistId:'UC123',title:'Artista invitado'},
+    {type:'album',albumId:'AL123',title:'Álbum invitado'},
+    playlist,
+  ],
+};
+
+it.each([
+  ['Canciones','songs',null],
+  ['Artistas','artists','Artista invitado'],
+  ['Álbumes','albums','Álbum invitado'],
+  ['Listas','playlists',playlist.title],
+])('routes heterogeneous %s results by identity and keeps controls on tracks only',async(label,kind,card)=>{
+  api.searchYtm.mockResolvedValue(mixedPage);
+  const {container}=render(<SearchTab {...props}/>);
+  type('Kanye West'); key('Enter');
+  const nav=await screen.findByRole('navigation',{name:'Filtros de búsqueda'});
+  fireEvent.click(within(nav).getByText(label));
+  await waitFor(()=>expect(container.querySelector('.vm-filtered-'+kind)).toBeTruthy());
+  const section=container.querySelector('.vm-filtered-'+kind);
+  expect(section.querySelectorAll('.vm-recording')).toHaveLength(1);
+  expect(section.querySelectorAll('.vm-entity')).toHaveLength(card?2:3);
+  const cards=section.querySelectorAll('.vm-artist-card,.vm-media-card');
+  expect(cards).toHaveLength(card?1:0);
+  if(card) expect(cards[0].textContent).toContain(card);
+  const controls=within(section).getAllByLabelText('Añadir a Me gusta');
+  expect(controls).toHaveLength(1);
+  fireEvent.click(controls[0]);
+  expect(props.onToggleFav).toHaveBeenCalledWith(song.id);
+  for(const item of mixedPage.blocks.slice(1)) fireEvent.click(within(section).getByText(item.title));
+  expect(props.goArtist).toHaveBeenCalledWith('UC123','Artista invitado');
+  expect(props.goAlbum).toHaveBeenCalledWith('AL123','Álbum invitado',undefined,null,undefined);
+  expect(props.goPlaylist).toHaveBeenCalledWith(playlist);
+  expect(props.play).not.toHaveBeenCalled();
+  fireEvent.click(within(section).getByText(song.title));
+  expect(props.play).toHaveBeenCalledOnce();
+});
+
+it('ignores repeat chips, preserves playlist variants and allows an identical failed request to retry',async()=>{
+  api.searchYtm.mockResolvedValue(mixedPage);
+  render(<SearchTab {...props}/>);
+  type('Kanye West'); key('Enter');
+  const nav=await screen.findByRole('navigation',{name:'Filtros de búsqueda'});
+  const chip=label=>fireEvent.click(within(nav).getByText(label));
+  chip('Todo');
+  expect(api.searchYtm).toHaveBeenCalledTimes(1);
+  chip('Listas');
+  await screen.findByText('Comunidad');
+  fireEvent.click(screen.getByText('Comunidad'));
+  chip('Listas');
+  expect(api.searchYtm).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByText('Destacadas'));
+  await screen.findByText('Destacadas');
+  chip('Listas');
+  fireEvent.click(screen.getByText('Destacadas'));
+  expect(api.searchYtm.mock.calls.map(c=>c[1])).toEqual(['',PARAMS.community,PARAMS.featured]);
+  fireEvent.click(screen.getByText('Comunidad'));
+  await screen.findByText('Comunidad');
+  expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.community);
+  api.searchYtm.mockRejectedValueOnce(new Error('offline'));
+  chip('Canciones');
+  chip('Canciones');
+  await screen.findByRole('alert');
+  expect(api.searchYtm).toHaveBeenCalledTimes(5);
+  chip('Canciones');
+  await screen.findByRole('button',{name:'Seleccionar'});
+  chip('Canciones');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(api.searchYtm).toHaveBeenCalledTimes(6);
+});
+
 it('automatically requests the next page only once while pending',async()=>{
   let intersect;
   vi.stubGlobal('IntersectionObserver',class {

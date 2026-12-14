@@ -515,6 +515,12 @@
   gap:14px;
 }
 
+/* A mixed response can include a row with playback controls among cards. */
+:is(.vm-card-grid,.vm-artist-grid) > :is(.vm-recording,.vm-entity) {
+  grid-column:1 / -1;
+  min-width:0;
+}
+
 .vm-find .vm-media-card {
   display:flex;
   flex-direction:column;

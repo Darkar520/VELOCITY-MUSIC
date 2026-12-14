@@ -118,7 +118,9 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const downloading = useTabSelector(usePlayerStore, s=>s.downloading);
   const {params,submittedQuery,submit,loading,loadedMore} = search;
   const correction = data.correction;
-  const filter = value => submit(submittedQuery, value);
+  const filter = value => {
+    if (value !== params || search.error) submit(submittedQuery, value);
+  };
 
   const chips = useMemo(() => normalizeMusicChips(data.chips || []), [data.chips]);
   const activeKind = useMemo(
@@ -174,9 +176,20 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
     </button>
   );
 
-  const renderOfflineRow = (item, index) => (
+  const renderRow = (item, index) => (
     item.id ? renderTrack(item, index) : renderEntityRow(item, index)
   );
+
+  const renderCard = (item, index) => {
+    if (activeKind === 'artists' && item.type === 'artist') {
+      return <ArtistCard key={item.artistId || item.title} item={item} onClick={() => choose(item)} />;
+    }
+    if ((activeKind === 'albums' && item.type === 'album') ||
+        (activeKind === 'playlists' && item.type === 'playlist')) {
+      return <VisualCard key={item.albumId || item.playlistId || item.title} item={item} onClick={() => choose(item)} />;
+    }
+    return renderRow(item, index);
+  };
 
   const hasExactChipParam = Boolean(params) && chips.some(
     chip => chip.params === params || Boolean(chip.variants?.some(v => v.params === params)),
@@ -201,7 +214,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
             key={chip.kind}
             type="button"
             aria-pressed={isChipActive(chip)}
-            onClick={() => filter(chip.params || params)}
+            onClick={() => filter(chip.variants?.some(v => v.params === params) ? params : chip.params || params)}
           >
             {chip.label}
           </button>
@@ -236,7 +249,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
             )}
           />
         )}
-        <VirtualList items={data.blocks}>{renderOfflineRow}</VirtualList>
+        <VirtualList items={data.blocks}>{renderRow}</VirtualList>
       </section>
     ) : activeKind === 'all' && organized ? (
       <div className="vm-all-sections">
@@ -408,7 +421,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
               )}
             />
             <div className="vm-song-list">
-              <VirtualList items={filteredItems}>{renderTrack}</VirtualList>
+              <VirtualList items={filteredItems}>{renderRow}</VirtualList>
             </div>
           </>
         )}
@@ -417,9 +430,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
           <>
             <SectionHeader label="Artistas" accent={T.accent} />
             <div className="vm-artist-grid">
-              {filteredItems.map(artist => (
-                <ArtistCard key={artist.artistId || artist.title} item={artist} onClick={() => choose(artist)} />
-              ))}
+              {filteredItems.map(renderCard)}
             </div>
           </>
         )}
@@ -428,9 +439,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
           <>
             <SectionHeader label="Álbumes" accent={T.accent} />
             <div className="vm-card-grid">
-              {filteredItems.map(album => (
-                <VisualCard key={album.albumId || album.title} item={album} onClick={() => choose(album)} />
-              ))}
+              {filteredItems.map(renderCard)}
             </div>
           </>
         )}
@@ -460,9 +469,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
               )}
             />
             <div className="vm-card-grid">
-              {filteredItems.map(pl => (
-                <VisualCard key={pl.playlistId || pl.title} item={pl} onClick={() => choose(pl)} />
-              ))}
+              {filteredItems.map(renderCard)}
             </div>
           </>
         )}
@@ -480,9 +487,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
                 )}
               />
             )}
-            <VirtualList items={filteredItems}>
-              {(item, idx) => (item.id ? renderTrack(item, idx) : renderEntityRow(item, idx))}
-            </VirtualList>
+            <VirtualList items={filteredItems}>{renderRow}</VirtualList>
           </>
         )}
       </section>
