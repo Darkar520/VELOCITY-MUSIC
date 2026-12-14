@@ -226,11 +226,12 @@ export function organizeAllView(rawData, { expanded = false } = {}) {
 
   for (const block of data.blocks) {
     if (block.type === 'top') {
-      if (!top && isMusicEntity(block.entity)) {
+      if (!top && isMusicEntity(block.entity) && block.entity.type !== 'playlist') {
         const subItems = [];
         const subSeen = new Set([itemKey(block.entity)]);
         for (const sub of block.items || []) {
-          if (isMusicEntity(sub)) pushUnique(subItems, subSeen, sub);
+          if (sub.type === 'playlist') pushUnique(playlists, seen, sub);
+          else if (isMusicEntity(sub)) pushUnique(subItems, subSeen, sub);
         }
         top = { ...block, items: subItems };
       } else {

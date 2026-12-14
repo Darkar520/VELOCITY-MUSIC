@@ -6,6 +6,7 @@ import {Icon} from '../../Icons.jsx';
 import {usePlayerStore} from '../../store/playerStore.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
 import {normalizeMusicChips} from '../../../../shared/musicSearchFilter.js';
+import {FEATURED_TITLE,visibleChips,useFeaturedPlaylists} from './featuredPlaylists.js';
 import {
   artistInitials,
   cleanEntitySubtitle,
@@ -122,7 +123,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
     if (value !== params || search.error) submit(submittedQuery, value);
   };
 
-  const chips = useMemo(() => normalizeMusicChips(data.chips || []), [data.chips]);
+  const chips = useMemo(() => visibleChips(normalizeMusicChips(data.chips)), [data.chips]);
   const activeKind = useMemo(
     () => (offline ? 'offline' : resolveActiveFilterKind(params, chips, data.blocks)),
     [offline, params, chips, data.blocks],
@@ -203,6 +204,9 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   };
 
   const playlistsChip = chips.find(c => c.kind === 'playlists');
+  const candidates = useMemo(() => organized?.playlists ||
+    (activeKind === 'playlists' ? filteredItems : []), [organized,activeKind,filteredItems]);
+  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery);
   const offlineHasSongs = offline && data.blocks.some(item => item.id);
 
   return <>
@@ -214,7 +218,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
             key={chip.kind}
             type="button"
             aria-pressed={isChipActive(chip)}
-            onClick={() => filter(chip.variants?.some(v => v.params === params) ? params : chip.params || params)}
+            onClick={() => filter(chip.params || params)}
           >
             {chip.label}
           </button>
@@ -382,19 +386,19 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
           </section>
         )}
 
-        {organized.playlists.length > 0 && (
-          <section className="vm-section vm-section-playlists" aria-label="Listas" data-section="playlists">
+        {playlists.length > 0 && (
+          <section className="vm-section vm-section-playlists" aria-label={FEATURED_TITLE} data-section="playlists">
             <SectionHeader
-              label="Listas"
+              label={FEATURED_TITLE}
               accent={T.accent}
-              action={organized.sectionLinks.playlists && (
-                <button type="button" className="vm-action-link" onClick={() => openSection(organized.sectionLinks.playlists)}>
+              action={playlistsChip && (
+                <button type="button" className="vm-action-link" onClick={() => filter(playlistsChip.params)}>
                   Ver todo
                 </button>
               )}
             />
             <div className="vm-card-rail">
-              {organized.playlists.map(pl => (
+              {playlists.map(pl => (
                 <VisualCard key={pl.playlistId || pl.title} item={pl} onClick={() => choose(pl)} />
               ))}
             </div>
@@ -406,7 +410,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
         activeKind === 'artists' ? 'Artistas'
           : activeKind === 'songs' ? 'Canciones'
           : activeKind === 'albums' ? 'Álbumes'
-          : activeKind === 'playlists' ? 'Listas'
+          : activeKind === 'playlists' ? FEATURED_TITLE
           : 'Resultados'
       }>
         {activeKind === 'songs' && (
@@ -446,30 +450,12 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
 
         {activeKind === 'playlists' && (
           <>
-            <SectionHeader
-              label="Listas"
-              accent={T.accent}
-              action={playlistsChip?.variants?.length > 1 && (
-                <div className="vm-subtoggle" role="group" aria-label="Tipo de listas">
-                  {playlistsChip.variants.map(variant => {
-                    const active = variant.params === params
-                      || (variant.selected && !playlistsChip.variants.some(v => v.params === params));
-                    return (
-                      <button
-                        key={variant.variant}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => filter(variant.params)}
-                      >
-                        {variant.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            />
+            <SectionHeader label={FEATURED_TITLE} accent={T.accent} />
+            {!playlists.length && <p role="status">{pending ? 'Comprobando canciones…'
+              : 'No encontramos listas destacadas relacionadas con esta búsqueda.'}</p>}
             <div className="vm-card-grid">
-              {filteredItems.map(renderCard)}
+              {playlists.map(renderCard)}
+              {filteredItems.filter(item => item.type !== 'playlist').map(renderRow)}
             </div>
           </>
         )}

@@ -47,7 +47,7 @@
   font-weight:700;
 }
 
-:where(.vm-find) :where(.vm-find-field,.vm-top,.vm-genres,.vm-chips,.vm-entity,.vm-correction,.vm-more,.vm-section-actions,.vm-top-items-head,.vm-subtoggle,.vm-artist-card,.vm-artist-featured,.vm-media-card) button,
+:where(.vm-find) :where(.vm-find-field,.vm-top,.vm-genres,.vm-chips,.vm-entity,.vm-correction,.vm-more,.vm-section-actions,.vm-top-items-head,.vm-artist-card,.vm-artist-featured,.vm-media-card) button,
 :where(.vm-find .vm-entity,.vm-find .vm-top-main,.vm-find .vm-artist-card,.vm-find .vm-artist-featured,.vm-find .vm-media-card,.vm-find .vm-action-link) {
   font:inherit;
   color:inherit;
@@ -567,33 +567,6 @@
 .vm-card-sub {
   width:100%;
   margin-top:3px;
-}
-
-/* ── Playlists Sub-toggle (Comunidad / Destacadas) ── */
-.vm-subtoggle {
-  display:inline-flex;
-  align-items:center;
-  gap:2px;
-  padding:3px;
-  border-radius:999px;
-  background:var(--surf-1);
-  border:1px solid var(--line);
-}
-
-.vm-find .vm-subtoggle button {
-  min-height:28px;
-  padding:4px 11px;
-  border-radius:999px;
-  font-size:11.5px;
-  font-weight:700;
-  color:var(--txt-2);
-  text-align:center;
-}
-
-.vm-find .vm-subtoggle button[aria-pressed=true] {
-  background:var(--find-accent);
-  color:var(--find-accent-ink,#04060a);
-  font-weight:800;
 }
 
 /* ── Compact Entity Row (Offline / Fallback) ── */

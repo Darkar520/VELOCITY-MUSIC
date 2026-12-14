@@ -60,7 +60,8 @@ const noisyRealWorldResult = {
     {type:'song',id:'song-fml',title:'FML',artist:'Kanye West',subtitle:'Canción • Kanye West • 20 M reproducciones'},
     {type:'song',id:'song-heart',title:'Heartless',artist:'Kanye West',subtitle:'Canción • Kanye West • 545 M reproducciones'},
     {type:'album',albumId:'MPREb_TLOP',title:'The Life Of Pablo',artist:'Kanye West',subtitle:'Álbum • Kanye West • 2016'},
-    {type:'playlist',playlistId:'PLhiphop',title:'Hip-Hop Classics',subtitle:'Lista de reproducción • YouTube Music • 92 canciones'},
+    {type:'playlist',playlistId:'RDCLAKhiphop',title:'Kanye West · Out of My Mind',subtitle:'Lista de reproducción • YouTube Music • 92 canciones'},
+    {type:'playlist',playlistId:'PLcommunity',title:'Kanye West Out of My Mind fan mix',artist:'Fan'},
     {type:'artist',artistId:'UCRY5dYsbIN5TylSbd7gVnZg',title:'Kanye West',cover:'',subtitle:'Artista • 349 M usuarios mensuales'},
     {type:'artist',artistId:'UCbJG1HvzgzaMe_15xfiUyWw',title:'JAY-Z',cover:'https://cdn.test/jayz-broken.jpg',subtitle:'Artista • 126 M usuarios mensuales'},
     {type:'episode',id:'ep-rogan',title:'Comentarios de Kanye West sobre Harriet Tubman'},
@@ -217,7 +218,9 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
   const artistsSec = screen.getByRole('region',{name:'Artistas'});
   const songsSec = screen.getByRole('region',{name:'Canciones'});
   const albumsSec = screen.getByRole('region',{name:'Álbumes'});
-  const playlistsSec = screen.getByRole('region',{name:'Listas'});
+  const playlistsSec = screen.getByRole('region',{name:'Listas de reproducción destacadas'});
+  expect(within(playlistsSec).getByText('Kanye West · Out of My Mind')).toBeTruthy();
+  expect(screen.queryByText(/fan mix/)).toBeNull();
   expect(artistsSec.compareDocumentPosition(songsSec) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(songsSec.compareDocumentPosition(albumsSec) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(albumsSec.compareDocumentPosition(playlistsSec) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -253,7 +256,7 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
   const filteredSongs = screen.getByRole('region',{name:'Canciones'});
   expect(within(filteredSongs).getByRole('button',{name:'Seleccionar'})).toBeTruthy();
 
-  // 9. Filtered Listas view has 0 Seleccionar buttons, keeps only ONE chip pressed while loading, and offers Comunidad/Destacadas sub-toggle.
+  // 9. Listas goes straight to the editorial results, even if community comes first.
   let resolveListas;
   api.searchYtm.mockReturnValueOnce(new Promise(r => { resolveListas = r; }));
   fireEvent.click(within(nav).getByText('Listas'));
@@ -261,29 +264,27 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
   expect(pressedWhileLoading.map(b => b.textContent)).toEqual(['Listas']);
   await act(async () => {
     resolveListas({
-      chips: noisyRealWorldResult.chips.map(c => ({...c, selected: c.params === PARAMS.community})),
-      blocks: [{type:'playlist',playlistId:'PL1',title:'Kanye Mix',subtitle:'Lista de reproducción • Dripill'}],
+      chips: noisyRealWorldResult.chips.map(c => ({...c, selected: c.params === PARAMS.featured})),
+      blocks: [{type:'playlist',playlistId:'PL1',title:'Kanye Mix',subtitle:'Lista de reproducción • Dripill'},
+        {type:'playlist',playlistId:'RDCLAK42',title:'Kanye West · Out of My Mind'}],
     });
   });
-  await waitFor(()=>expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.community));
   expect(screen.queryByRole('button',{name:'Seleccionar'})).toBeNull();
-  const subtoggle = screen.getByRole('group',{name:'Tipo de listas'});
-  api.searchYtm.mockResolvedValueOnce({
-    chips: noisyRealWorldResult.chips.map(c => ({...c, selected: c.params === PARAMS.featured})),
-    blocks: [{type:'playlist',playlistId:'PL2',title:'Hip-Hop Classics',subtitle:'Lista de reproducción • YouTube Music'}],
-  });
-  fireEvent.click(within(subtoggle).getByText('Destacadas'));
+  expect(screen.queryByRole('group',{name:'Tipo de listas'})).toBeNull();
+  expect(screen.queryByText('Kanye Mix')).toBeNull();
+  expect(screen.getByText('Kanye West · Out of My Mind')).toBeTruthy();
   await waitFor(()=>expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.featured));
   expect(container.querySelector('.vm-video')).toBeNull();
 });
 
+const featured = {type:'playlist',playlistId:'RDCLAK123',title:'Kanye West esenciales'};
 const mixedPage = {
   chips:noisyRealWorldResult.chips,
   blocks:[
     song,
     {type:'artist',artistId:'UC123',title:'Artista invitado'},
     {type:'album',albumId:'AL123',title:'Álbum invitado'},
-    playlist,
+    featured,
   ],
 };
 
@@ -291,7 +292,7 @@ it.each([
   ['Canciones','songs',null],
   ['Artistas','artists','Artista invitado'],
   ['Álbumes','albums','Álbum invitado'],
-  ['Listas','playlists',playlist.title],
+  ['Listas','playlists',featured.title],
 ])('routes heterogeneous %s results by identity and keeps controls on tracks only',async(label,kind,card)=>{
   api.searchYtm.mockResolvedValue(mixedPage);
   const {container}=render(<SearchTab {...props}/>);
@@ -312,13 +313,13 @@ it.each([
   for(const item of mixedPage.blocks.slice(1)) fireEvent.click(within(section).getByText(item.title));
   expect(props.goArtist).toHaveBeenCalledWith('UC123','Artista invitado');
   expect(props.goAlbum).toHaveBeenCalledWith('AL123','Álbum invitado',undefined,null,undefined);
-  expect(props.goPlaylist).toHaveBeenCalledWith(playlist);
+  expect(props.goPlaylist).toHaveBeenCalledWith(featured);
   expect(props.play).not.toHaveBeenCalled();
   fireEvent.click(within(section).getByText(song.title));
   expect(props.play).toHaveBeenCalledOnce();
 });
 
-it('ignores repeat chips, preserves playlist variants and allows an identical failed request to retry',async()=>{
+it('ignores repeat chips and allows an identical failed request to retry',async()=>{
   api.searchYtm.mockResolvedValue(mixedPage);
   render(<SearchTab {...props}/>);
   type('Kanye West'); key('Enter');
@@ -327,28 +328,39 @@ it('ignores repeat chips, preserves playlist variants and allows an identical fa
   chip('Todo');
   expect(api.searchYtm).toHaveBeenCalledTimes(1);
   chip('Listas');
-  await screen.findByText('Comunidad');
-  fireEvent.click(screen.getByText('Comunidad'));
+  await screen.findByText(featured.title);
   chip('Listas');
   expect(api.searchYtm).toHaveBeenCalledTimes(2);
-  fireEvent.click(screen.getByText('Destacadas'));
-  await screen.findByText('Destacadas');
-  chip('Listas');
-  fireEvent.click(screen.getByText('Destacadas'));
-  expect(api.searchYtm.mock.calls.map(c=>c[1])).toEqual(['',PARAMS.community,PARAMS.featured]);
-  fireEvent.click(screen.getByText('Comunidad'));
-  await screen.findByText('Comunidad');
-  expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.community);
+  expect(api.searchYtm.mock.calls.map(c=>c[1])).toEqual(['',PARAMS.featured]);
   api.searchYtm.mockRejectedValueOnce(new Error('offline'));
   chip('Canciones');
   chip('Canciones');
   await screen.findByRole('alert');
-  expect(api.searchYtm).toHaveBeenCalledTimes(5);
+  expect(api.searchYtm).toHaveBeenCalledTimes(3);
   chip('Canciones');
   await screen.findByRole('button',{name:'Seleccionar'});
   chip('Canciones');
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(api.searchYtm).toHaveBeenCalledTimes(6);
+  expect(api.searchYtm).toHaveBeenCalledTimes(4);
+});
+
+it('checks editorial track membership, ignores unrelated lists and uses the featured token for Ver todo',async()=>{
+  api.searchYtm.mockResolvedValue({chips:noisyRealWorldResult.chips,blocks:[
+    {type:'top',entity:{type:'playlist',playlistId:'PLfan',title:'Soda Stereo fan'},items:[]},
+    {type:'playlist',playlistId:'RDCLAK1',title:'Éxitos de los 80'},
+    {type:'playlist',playlistId:'RDCLAK2',title:'Soda Stereophonics'},
+    {type:'playlist',playlistId:'RDCLAK3',title:'Sin datos'},
+    {type:'playlist',playlistId:'RDCLAK4',title:'Otra lista'},
+  ]});
+  api.ytmPlaylist.mockResolvedValueOnce({tracks:[{artist:'Soda Stéreo',title:'Persiana americana'}]})
+    .mockResolvedValueOnce({tracks:[song]}).mockRejectedValueOnce(new Error('timeout'));
+  render(<SearchTab {...props}/>);
+  type('Soda Stereo'); key('Enter');
+  await screen.findByText('Éxitos de los 80');
+  expect(api.ytmPlaylist).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText(/Stereophonics|fan|Sin datos|Otra lista/)).toBeNull();
+  fireEvent.click(screen.getByText('Ver todo'));
+  await waitFor(()=>expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.featured));
 });
 
 it('automatically requests the next page only once while pending',async()=>{
