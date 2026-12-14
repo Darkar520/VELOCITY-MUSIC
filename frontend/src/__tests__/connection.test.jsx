@@ -15,17 +15,21 @@ afterEach(() => {
 });
 
 it('manual mode blocks application fetches and dismissal lasts until a new offline episode', async () => {
+  const height = vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(78);
   const spy = vi.fn();
   vi.stubGlobal('fetch',spy);
   render(<><ConnectionSettings T={{accent:'#fff'}}/><OfflineBanner/></>);
   fireEvent.click(screen.getByRole('switch'));
   expect(localStorage.getItem('velocity.manualOffline')).toBe('true');
   expect(isEffectivelyOffline()).toBe(true);
+  height.mockRestore();
+  expect(document.documentElement.style.getPropertyValue('--offline-banner-height')).toBe('78px');
   await Promise.allSettled([api.pingBackend(),api.history(),api.search('local'),api.lyrics({title:'t'}),
     api.radio('id', 20), api.me(), api.recordHistory('song'), api.updateNowPlaying({}), request('/img')]);
   expect(spy).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText('Ocultar aviso offline'));
   expect(screen.queryByLabelText('Estado de conexión')).toBeNull();
+  expect(document.documentElement.style.getPropertyValue('--offline-banner-height')).toBe('');
   act(() => { state().setNetworkDown(true); state().setManualOffline(false); });
   expect(state().offlineReason).toBe('network');
   expect(state().bannerDismissed).toBe(true);

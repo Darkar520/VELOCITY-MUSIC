@@ -50,6 +50,17 @@ for (const hl of ['es','en']) {
 test('a display label alone is never sufficient to infer a recording',()=>{
   assert.equal(parseEntity({musicTwoRowItemRenderer:{title:{runs:[{text:'Song'}]}}}),null);
 });
+test('an empty suggestion response can recover immediately and the recovered result is cached',async()=>{
+  const app=express();
+  let calls=0;
+  const items=[{type:'query',title:'kanye west'}];
+  registerMusicSearch(app,async()=>({items:++calls===1?[]:items}));
+  const get=()=>request(app).get('/api/search/suggestions?q=kanye').expect(200).then(r=>r.body.items);
+  assert.deepEqual(await get(),[]);
+  assert.deepEqual(await get(),items);
+  assert.deepEqual(await get(),items);
+  assert.equal(calls,2);
+});
 test('catalog routes coalesce in-flight requests and partition by filters, country and language',async()=>{
   const app=express();
   let calls=0, now=0;

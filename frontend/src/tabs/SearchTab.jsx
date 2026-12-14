@@ -1,10 +1,12 @@
 import React from 'react';
 import {useState} from 'react';
 import {api} from '../api.js';
+import {SectionHeader} from '../components.jsx';
 import {GENRES} from '../constants.js';
 import {useConnectionStore} from '../store/connectionStore.js';
 import {SearchField} from './search/SearchField.jsx';
 import {Results} from './search/Results.jsx';
+import {accentInk} from './search/organizeResults.js';
 import {useMusicSearch,prepareRow} from './search/useMusicSearch.js';
 import './search/search.css';
 
@@ -58,8 +60,8 @@ export const SearchTab = React.memo(function SearchTab({T, play, onToggleFav, re
       addSearch?.(query,songs[0]);
     } catch { setActionError('No se pudo iniciar esta selección.'); }
   };
-  return <section className="vm-find" style={{'--find-accent':T.accent}}>
-    <header><h1>Explorar</h1>{offline && <span role="status">Sin conexión · Biblioteca y descargas</span>}</header>
+  return <section className="vm-find" style={{'--find-accent':T.accent,'--find-accent2':T.accent2 || T.accent,'--find-accent-ink':accentInk(T.accent)}}>
+    <header className="vm-find-head"><h1>Explorar</h1>{offline && <span role="status">Sin conexión · Biblioteca y descargas</span>}</header>
     <SearchField draft={draft} setDraft={value=>{setDraft(value);if (!value) submit('');}}
       submit={send} history={recentSearches} removeSearch={removeSearch} offline={offline}
       choose={row=>choose(row,true)}/>
@@ -70,7 +72,7 @@ export const SearchTab = React.memo(function SearchTab({T, play, onToggleFav, re
         heroPlay={heroPlay} toggleFav={toggleFav} send={send} goPlaylist={goPlaylist}/>
       {!loading && !error && !data.blocks.length && <p role="status">Sin resultados para «{query}».</p>}
     </> : offline ? <p>Busca por canción, artista, álbum o lista guardada.</p> : <>
-      <h2>Explorar géneros</h2>
+      <SectionHeader label="Explorar géneros" accent={T.accent} />
       <div className="vm-genres">{GENRES.map(g=><button key={g.label} onClick={()=>send(g.q)}
         style={{'--genre':g.color}}>{g.label}</button>)}</div>
     </>}

@@ -12,6 +12,7 @@
 
 import YTMusic from 'ytmusic-api';
 import { parseYtmSearch, parseSuggestions, parsePlaylistPage } from '../lib/ytmSearchParser.js';
+import { filterMusicSearchResult, filterMusicSuggestions } from '../../shared/musicSearchFilter.js';
 import { verifiedArtistProfile } from '../lib/artistRelations.js';
 import { artistDiscographyCards, artistDiscographyEndpoints, artistTopSongsEndpoint, artistTopSongsItems, mapArtistDiscographyItems, mapArtistTopSongs } from '../lib/artistDiscography.js';
 import { belongsToArtist, exactArtistMatch, rankAlbumsByTopSongs, rankArtistResults } from '../lib/catalogSearchRanking.js';
@@ -1043,7 +1044,7 @@ export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal
     return response.json();
   }
   if (kind === 'suggestions') {
-    return {items:parseSuggestions(await request('music/get_search_suggestions', {input:q}))};
+    return {items:filterMusicSuggestions(parseSuggestions(await request('music/get_search_suggestions', {input:q})))};
   }
   if (kind === 'playlist') {
     const playlistId = id.replace(/^VL/, '');
@@ -1062,7 +1063,7 @@ export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal
     return {playlistId,name:first.name,cover:first.cover,tracks:first.tracks};
   }
   const body = kind === 'more' ? {} : {query:q, ...(params ? {params} : {})};
-  return parseYtmSearch(await request('search',body,continuation));
+  return filterMusicSearchResult(parseYtmSearch(await request('search',body,continuation)));
 }
 
 // Eager initialization on module load.

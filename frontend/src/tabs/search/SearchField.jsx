@@ -2,6 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {api} from '../../api.js';
 import {CoverImg} from '../../components.jsx';
 import {Icon} from '../../Icons.jsx';
+import {filterMusicSuggestions} from '../../../../shared/musicSearchFilter.js';
+import {artistInitials,cleanEntitySubtitle} from './organizeResults.js';
 
 function Completion({title,term}) {
   const length = title.toLowerCase().startsWith(term.toLowerCase()) ? term.length : 0;
@@ -23,7 +25,7 @@ export function SearchField({draft,setDraft,submit,history,removeSearch,choose,o
     const controller = new AbortController();
     const timer = setTimeout(()=>{
       api.searchSuggestions(term,controller.signal).then(suggestions=>{
-        if (!controller.signal.aborted) setItems(suggestions || []);
+        if (!controller.signal.aborted) setItems(filterMusicSuggestions(suggestions || []));
       }).catch(()=>{});
     },150);
     return ()=>{ clearTimeout(timer); controller.abort(); };
@@ -59,16 +61,23 @@ export function SearchField({draft,setDraft,submit,history,removeSearch,choose,o
     </div>
     {show && <div className="vm-choices" role="listbox" id="vm-suggestions" aria-label={term?'Sugerencias':'Búsquedas recientes'}
       onMouseDown={e=>e.preventDefault()}>
-      {rows.map((row,i)=><div key={i} className="vm-choice" role="option" aria-selected={active===i} id={'vm-choice-'+i}>
+      {rows.map((row,i)=>{
+        const isArtist = row.type === 'artist';
+        const initials = isArtist ? artistInitials(row.title) : '';
+        const subtitle = row.subtitle ? cleanEntitySubtitle(row, {stripKind:false}) : '';
+        return <div key={i} className="vm-choice" role="option" aria-selected={active===i} id={'vm-choice-'+i}>
         <button className="vm-choice-main" onClick={()=>pick(row)}>
-          {row.cover ? <CoverImg src={row.cover} radius={row.type==='artist'?50:6} alt="" style={{width:38,height:38}}/>
+          {row.cover || isArtist ? <CoverImg src={row.cover || ''} radius={isArtist?999:8} size={128} alt=""
+              className={isArtist ? 'vm-artist-img' : ''}
+              fallback={isArtist ? <span className="vm-artist-fallback vm-artist-fallback-sm" aria-hidden="true">{initials || <Icon.User c="var(--txt-1)" sz={16}/>}</span> : null}
+              style={{width:38,height:38}}/>
             : row.type==='history' ? <Icon.Clock c="var(--txt-2)" sz={17}/> : <Icon.Search c="var(--txt-2)" sz={17}/>}
           <span>{row.type==='query'?<Completion title={row.title} term={term}/>:row.title}
-            {row.subtitle && <small>{row.subtitle}</small>}</span>
+            {subtitle && <small>{subtitle}</small>}</span>
         </button>
         {row.type==='history' && <button aria-label={'Quitar '+row.title} onClick={()=>removeSearch(row.title)}><Icon.X c="var(--txt-2)" sz={16}/></button>}
         <button aria-label={'Completar con '+row.title} onClick={()=>complete(row.title)}>↖</button>
-      </div>)}
+      </div>;})}
     </div>}
   </div>;
 }
