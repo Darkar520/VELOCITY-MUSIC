@@ -229,7 +229,11 @@ export function createStreamProxyHandler({
       else if (secondBlock) rangeBudget = CONTINUATION_TIMEOUT_MS;
     }
     const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : rangeBudget);
-    const remainingStartupMs = () => Math.max(0, startupDeadline - Date.now());
+    // A timer may fire before Date.now() advances to the next millisecond.
+    // Once it fires, no retry can reclaim the apparent remainder.
+    let startupExpired = false;
+    const expireStartup = () => { startupExpired = true; };
+    const remainingStartupMs = () => startupExpired ? 0 : Math.max(0, startupDeadline - Date.now());
 
     // Fetch upstream con redirects manuales (misma política que antes: cada
     // salto se valida con redirectPolicy para evitar SSRF vía open-redirect).
@@ -263,7 +267,8 @@ export function createStreamProxyHandler({
       try {
         const readTimeout = res.headersSent ? timeoutMs : remainingStartupMs();
         if (readTimeout <= 0) throw new Error('startup timeout');
-        return { reader, first: await readWithTimeout(reader, readTimeout, controller), bytesRead: 0 };
+        const first = await readWithTimeout(reader, readTimeout, controller, res.headersSent ? undefined : expireStartup);
+        return { reader, first, bytesRead: 0 };
       } catch {
         try { reader.cancel().catch(() => {}); } catch { /* ignore */ }
         return null;
@@ -649,7 +654,10 @@ export function createStreamProxyHandler({
           controller.abort();
           return;
         }
-        timer = setTimeout(() => controller.abort(), remaining);
+        timer = setTimeout(() => {
+          if (!res.headersSent) expireStartup();
+          controller.abort();
+        }, remaining);
       };
       const clearDeadline = () => {
         clearTimeout(timer);
@@ -702,7 +710,7 @@ export function createStreamProxyHandler({
     // 1er intento con caché. Si el upstream falla (URL de audio expirada/403) o
     // hay error de red, se reintenta UNA vez re-resolviendo con URL fresca.
     let r = await attempt(false);
-    if (!res.destroyed && (r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
+    if (!res.destroyed && remainingStartupMs() > 0 && (r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
       r = await attempt(true);
     }
 
@@ -752,12 +760,13 @@ function watchResponseClose(res, controller) {
   if (res.destroyed && !res.writableEnded) onClose();
 }
 
-function readWithTimeout(reader, timeoutMs, controller) {
+function readWithTimeout(reader, timeoutMs, controller, onTimeout) {
   let timer;
   return Promise.race([
     reader.read(),
     new Promise((_, reject) => {
       timer = setTimeout(() => {
+        onTimeout?.();
         controller?.abort();
         reject(Object.assign(new Error('upstream idle timeout'), { code: 'STREAM_UPSTREAM_IDLE_TIMEOUT' }));
       }, timeoutMs);

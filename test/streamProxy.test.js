@@ -750,7 +750,12 @@ test('Handler: sin Range con upstream 200 espera y entrega el body completo', as
   assert.deepEqual(Buffer.concat(res.chunks), expected);
 });
 
-test('Handler: deadline total de arranque incluye resolver, conexión y primer byte', async () => {
+for (const frozenClock of [false, true]) {
+test('Handler: deadline total de arranque incluye resolver, conexión y primer byte' + (frozenClock ? ' con reloj de pared detenido' : ''), async t => {
+  if (frozenClock) {
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+  }
   let resolves = 0;
   let fetches = 0;
   // A short 15 ms budget can expire before a mocked fetch is scheduled on Windows.
@@ -785,6 +790,7 @@ test('Handler: deadline total de arranque incluye resolver, conexión y primer b
   assert.equal(res.statusCode, 504);
   assert.equal(res.body.error, 'La fuente de audio no está disponible.');
 });
+}
 
 test('Handler: la resolución del extractor también expira dentro del deadline del proxy', async () => {
   let receivedTimeout = null;
