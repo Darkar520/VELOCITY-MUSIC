@@ -211,6 +211,11 @@
   letter-spacing:.01em;
 }
 
+.vm-find .vm-action-link {
+  flex:none;
+  white-space:nowrap;
+}
+
 .vm-find .vm-action-link:hover {
   opacity:.85;
 }
@@ -567,6 +572,11 @@
 .vm-card-sub {
   width:100%;
   margin-top:3px;
+}
+
+:is(.vm-section-playlists,.vm-filtered-playlists) .vm-card-sub {
+  white-space:normal;
+  overflow-wrap:anywhere;
 }
 
 /* ── Compact Entity Row (Offline / Fallback) ── */
