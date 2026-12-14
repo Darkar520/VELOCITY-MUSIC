@@ -59,7 +59,9 @@
       const current=req.result;
       if (current?.meta?.cover!==old.meta.cover || current.at!==old.at) return;
       tx.objectStore('covers').put(cover);
-      records.put({...current,meta:{...current.meta,cover:meta.cover,artworkStatus:'ready'}});
+      const updated={...current.meta,cover:meta.cover,artworkStatus:'ready'};
+      if (typeof updated.artworkUrl==='string' && updated.artworkUrl.startsWith('data:')) delete updated.artworkUrl;
+      records.put({...current,meta:updated});
     };
     await done;
   }

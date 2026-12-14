@@ -852,7 +852,7 @@ export default function App() {
         <div style={{ flex:1, display:'flex', overflow:'hidden', minWidth:0, minHeight:0, position:'relative', zIndex:1 }}>
           <Sidebar tab={tab} setTab={setTab} nav={NAV} T={T} playlists={playlists} setOpenPlaylist={setOpenPlaylist} setView={setView} />
           <main role="main" aria-label="Aplicación" style={{ flex:1, minWidth:0, overflowY:'auto', overflowX:'hidden' }}>
-            <div style={{ maxWidth:1080, height:'100%', width:'100%', minWidth:0, margin:'0 auto', padding:'clamp(16px, 2vw + 8px, 30px) var(--pad-page) clamp(24px, 3vw + 8px, 40px)' }}>{Content}</div>
+            <div style={{ maxWidth:1080, height:'100%', width:'100%', minWidth:0, margin:'0 auto', paddingInline:'var(--pad-page)', '--panel-spacing':'clamp(16px, 2vw + 8px, 30px) clamp(24px, 3vw + 8px, 40px)', paddingBlock:view?'var(--panel-spacing)':0 }}>{Content}</div>
           </main>
         </div>
         <PlayerBar {...playerProps} onExpand={events.expand} onMenu={setMenuTarget} onQueue={events.queue} />

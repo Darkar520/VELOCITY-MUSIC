@@ -23,6 +23,7 @@ it.each(['mini','bar','desktop','mobile'])('isolates %s clock updates and preser
   expect(fill.style.width).toBe('100%');
   expect(paint).toHaveBeenCalledTimes(1);
   if(variant!=='mini'){
+    expect(container.querySelector('input').style.opacity).toBe(variant==='desktop'?'0':'1');
     fireEvent.change(container.querySelector('input'),{target:{value:'50'}});
     expect(seek).toHaveBeenCalledWith(50);
   }

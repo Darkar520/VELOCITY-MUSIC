@@ -26,7 +26,7 @@ export const ProgressBar = React.memo(function ProgressBar({T, variant='bar', ti
     <div style={{position:'absolute',left:0,right:0,height,background:'var(--surf-2)',borderRadius:99}} />
     {fill}
     <input type="range" min="0" max={duration||100} step="0.1" value={time} aria-label="Progreso"
-      onChange={e=>seek(+e.target.value)} style={{position:'absolute',inset:0,width:'100%',height:'100%',margin:0,opacity:0,cursor:'pointer'}}/>
+      onChange={e=>seek(+e.target.value)} style={{position:'absolute',inset:0,width:'100%',height:'100%',margin:0,opacity:variant==='desktop'?0:1,cursor:'pointer'}}/>
   </div>;
   const labels = {fontSize:small?9.5:mobile?10:11,color:'var(--txt-2)',fontWeight:700,fontFamily:'monospace'};
   if (mobile) return <div style={{marginBottom:20,flexShrink:0}}>

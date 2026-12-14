@@ -310,7 +310,7 @@ describe('store de metadatos separado (v3)', () => {
   beforeEach(() => { vi.resetModules(); });
 
   it('moves legacy artwork to binary v4 storage without replacing audio and shares metadata reads', async () => {
-    const meta = {id:'old', cover:'data:image/png;base64,aGVsbG8='};
+    const meta = {id:'old', cover:'data:image/png;base64,aGVsbG8=', artworkUrl:'data:image/png;base64,aGVsbG8='};
     const song = {id:meta.id, meta, blob:new Blob(['unchanged']), size:9, at:1};
     const db = makeIDBStubV3([song], [{id:meta.id, meta, size:9, at:1}]);
     vi.stubGlobal('indexedDB', db);

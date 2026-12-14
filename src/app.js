@@ -236,7 +236,7 @@ export function createApp(deps = {}) {
       if (/\/assets\/.+\.(js|css|woff2?|png|jpe?g|svg|gif|webp)$/i.test(p)) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       // App shell y service worker → siempre revalidar para recibir versiones nuevas.
-      } else if (/\/(index\.html|sw\.js|manifest\.webmanifest)$/i.test(p)) {
+      } else if (/\/(index\.html|sw\.js|manifest\.webmanifest|downloads-db\.js|downloads-worker\.js|offline-artwork\.js)$/i.test(p)) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       }
     },

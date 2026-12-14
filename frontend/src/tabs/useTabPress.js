@@ -40,13 +40,15 @@ export function useTabPress(tab, enabled, activate) {
       if (!current || current.pointerId !== e.pointerId) return;
       const moved = Math.hypot(current.x-e.clientX,current.y-e.clientY);
       // A stationary touch needs no forced layout or hit test.
-      if (moved>12 || (moved>0 && !e.currentTarget.contains(document.elementFromPoint(e.clientX,e.clientY)))) {
-        cancel();
-        return;
+      if (moved>12) return cancel();
+      if (moved>0) {
+        const {left,right,top,bottom} = e.currentTarget.getBoundingClientRect();
+        const inside = e.clientX>left && e.clientX<right && e.clientY>top && e.clientY<bottom;
+        if (!inside && !e.currentTarget.contains(document.elementFromPoint(e.clientX,e.clientY))) return cancel();
       }
       if (e.type==='pointerup') {
         current.released=true;
-        current.timer=setTimeout(cancel,450);
+        current.timer=setTimeout(()=>finish(false),450);
       }
     };
     return {

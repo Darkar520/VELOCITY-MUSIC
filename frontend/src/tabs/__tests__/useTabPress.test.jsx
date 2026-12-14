@@ -40,6 +40,32 @@ it('shows the destination on primary touch, commits once on click and keeps nati
   expect(activate).toHaveBeenCalledTimes(2);
 });
 
+it.each(['tap','drag','outside','pointerCancel'])('accepts a late click only for a clean touch (%s)',gesture=>{
+  const {output,button,activate,start}=setup();
+  button.getBoundingClientRect=()=>({left:95,right:150,top:390,bottom:420});
+  const hit=vi.fn(()=>document.body);
+  const previous=document.elementFromPoint;
+  document.elementFromPoint=hit;
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerDown(button,start);
+    fireEvent.pointerMove(button,{...start,clientX:102});
+    expect(hit).not.toHaveBeenCalled();
+    if (gesture==='pointerCancel') fireEvent.pointerCancel(button,start);
+    if (gesture==='drag') fireEvent.pointerMove(button,{...start,clientX:115});
+    if (gesture==='outside') fireEvent.pointerMove(button,{...start,clientX:94});
+    fireEvent.pointerUp(button,start);
+    act(()=>vi.advanceTimersByTime(550));
+    expect(output.textContent).toBe('home');
+    fireEvent.click(button,{detail:1});
+    expect(activate).toHaveBeenCalledTimes(gesture==='tap'?1:0);
+    expect(output.dataset.selected).toBe(gesture==='tap'?'library':'home');
+  } finally {
+    document.elementFromPoint=previous;
+    vi.useRealTimers();
+  }
+});
+
 it.each(['pointerCancel','pointerMove','contextMenu','blur','lostPointerCapture','secondTouch'])(
   'rolls the preview back on %s, without swallowing keyboard activation',event=>{
     const {output,button,activate,start}=setup();

@@ -43,8 +43,15 @@ describe('Sidebar', () => {
     expect(p.setView).toHaveBeenCalledWith(null);
   });
 
-  it('ir a Biblioteca cierra la playlist abierta', () => {
+  it('volver a Biblioteca conserva la playlist abierta', () => {
     const p = setup();
+    fireEvent.click(screen.getByText('Biblioteca'));
+    expect(p.setTab).toHaveBeenCalledWith('library');
+    expect(p.setOpenPlaylist).not.toHaveBeenCalled();
+  });
+
+  it('volver a pulsar Biblioteca cierra la playlist abierta', () => {
+    const p = setup({tab:'library'});
     fireEvent.click(screen.getByText('Biblioteca'));
     expect(p.setTab).toHaveBeenCalledWith('library');
     expect(p.setOpenPlaylist).toHaveBeenCalledWith(null);

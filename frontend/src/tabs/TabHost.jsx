@@ -49,7 +49,7 @@ function Panel({name,visible,children,screen}) {
   return (
     <section ref={ref} data-tab={name} hidden={!visible} aria-hidden={!visible} inert={visible?undefined:''}
       onScroll={e=>{ if (visible) position.current.top=e.currentTarget.scrollTop; }}
-      style={{height:'100%',display:visible?'block':'none',overflowY:'auto',overflowX:'hidden',overflowAnchor:'none',contain:'layout style'}}>
+      style={{height:'100%',boxSizing:'border-box',paddingBlock:'var(--panel-spacing, 0px)',display:visible?'block':'none',overflowY:'auto',overflowX:'hidden',overflowAnchor:'none',contain:'layout style'}}>
       <Activity.Provider value={activity}>
         <Contents visible={visible}>{name==='home' ? React.cloneElement(children,{active:activity}) : children}</Contents>
       </Activity.Provider>

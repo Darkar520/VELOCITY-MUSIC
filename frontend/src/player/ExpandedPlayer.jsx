@@ -30,6 +30,20 @@ function AmbientColor({track,onColor}) {
 export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
   const {open,track,desktop,compact,glow,T,onClose} = props;
   const [art, setArt] = useState(null);
+  const [lyricsCache] = useState(() => new Map());
+  const [retained,setRetained] = useState(open);
+  React.useLayoutEffect(() => {
+    if (open) { setRetained(true); return; }
+    if (!retained) return;
+    // Fallback when reduced motion or an interrupted transition suppresses transitionend.
+    const timer = setTimeout(() => setRetained(false), desktop ? 380 : 460);
+    return () => clearTimeout(timer);
+  }, [open,retained,desktop]);
+  function finishClose(event) {
+    if (!open && event.target===event.currentTarget && event.propertyName===(desktop?'opacity':'transform')) {
+      setRetained(false);
+    }
+  }
   // Deslizar hacia abajo para minimizar (solo móvil, si el panel está arriba del todo).
   const swipeStartY = useRef(null);
   const swipeScrollTop = useRef(0);
@@ -57,22 +71,24 @@ export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
     boxSizing:'border-box', touchAction:'pan-y',
   };
   return (
-      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
-        {open && <><AmbientColor track={track} onColor={setArt} />
-          <PlayerContent {...props} glowF={glowF} ambientRgba={ambientRgba} /></>}
+      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
+        {(open || retained) && <><AmbientColor track={track} onColor={setArt} />
+          <PlayerContent key={track.id} lyricsCache={lyricsCache} {...props} glowF={glowF} ambientRgba={ambientRgba} /></>}
       </div>
   );
 });
 
-function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
+function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
   vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
   const [showLyrics, setShowLyrics] = useState(false);
   const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
-  const [translationState, setTranslationState] = useState({ status: 'idle' });
+  const cachedLyrics = lyricsCache.get(track.id);
+  const [translationState, setTranslationState] = useState(() =>
+    cachedLyrics?.translations.get(cachedLyrics.language) ?? { status:'idle' });
   const pageVisible = usePageVisible();
   // iOS no permite controlar el volumen por software (solo botones físicos).
   const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
-  const [lyricState, setLyricState] = useState({ status:'idle', synced:[], plain:[] });
+  const [lyricState, setLyricState] = useState(() => cachedLyrics?.lyrics ?? { status:'idle', synced:[], plain:[] });
   const lyricBoxRef = useRef(null);
   const [lyricViewportHeight, setLyricViewportHeight] = useState(0);
   // Only changes to the current line should repaint lyrics or album art.
@@ -86,18 +102,17 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
     }
     return low - 1;
   }, [lyricState.synced, lyricOffset]);
-  const followAudio = showLyrics && playing && !!audioRef?.current && timeProp == null;
-  const [liveLine,setLiveLine] = useState(-1);
+  const followAudio = open && pageVisible && showLyrics && playing && !!audioRef?.current && timeProp == null;
   const storeLine = usePlayerStore(s =>
     (desktop || showLyrics) && pageVisible && !followAudio ? lineAt(timeProp ?? s.time) : -1);
-  useEffect(() => {
-    if (!pageVisible || !followAudio) return;
-    const read = () => setLiveLine(lineAt(audioRef.current?.currentTime || 0));
-    read();
-    const timer = setInterval(read, 200);
+  // Sample on the Play render itself. Subsequent ticks notify React only when the line changes.
+  const subscribe = React.useCallback(notify => {
+    if (!followAudio) return () => {};
+    const timer = setInterval(notify,200);
     return () => clearInterval(timer);
-  }, [pageVisible, followAudio, audioRef, lineAt, track?.id]);
-  const activeLyric = followAudio ? liveLine : storeLine;
+  },[followAudio]);
+  const activeLyric = React.useSyncExternalStore(subscribe, () =>
+    followAudio ? lineAt(audioRef.current?.currentTime ?? 0) : storeLine);
   useEffect(() => {
     const box = lyricBoxRef.current;
     if (!open || !box) return;
@@ -119,7 +134,6 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
   // El usuario cambia a letras manualmente con el toggle.
   useEffect(() => {
     if (open) setShowLyrics(false);
-    if (!open) setShowLyrics(false);
   }, [open, desktop, track?.id]);
 
   // Cargar letra SIEMPRE que el player esté abierto (no solo al tab Letra).
@@ -128,6 +142,13 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
     if (!open || !track?.id) return;
     let cancel = false;
     const trackId = track.id;
+    const hit = lyricsCache.get(trackId);
+    if (hit) {
+      lyricsCache.delete(trackId);
+      lyricsCache.set(trackId,hit);
+      setLyricState(hit.lyrics);
+      return;
+    }
     setLyricState({ status: 'loading', synced: [], plain: [] });
 
     const base = {
@@ -153,12 +174,16 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
         setLyricState({ status: 'none', synced: [], plain: [] });
         return;
       }
-      setLyricState({
+      const lyrics = {
         status: 'ok',
         synced,
         plain: plain.length ? plain : toPlainLines(fromSync),
         source: d.source || 'api',
-      });
+      };
+      lyricsCache.delete(trackId);
+      lyricsCache.set(trackId,{lyrics,translations:new Map()});
+      if (lyricsCache.size>5) lyricsCache.delete(lyricsCache.keys().next().value);
+      setLyricState(lyrics);
       // Guardar letras para offline siempre que estén disponibles
       if (synced.length || plain.length) {
         offline.saveLyrics(trackId, {
@@ -213,8 +238,15 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
 
   const translationKey = JSON.stringify((lyricState.synced.length ? lyricState.synced.map(line => line.text) : lyricState.plain));
   useEffect(() => {
-    setTranslationState({ status: 'idle' });
     if (!open || lyricState.status !== 'ok' || !track?.id) return;
+    const entry = lyricsCache.get(track.id);
+    if (entry?.lyrics !== lyricState) return;
+    const saved = entry.translations.get(entry.language);
+    if (saved?.sourceText === translationKey) {
+      setTranslationState(saved);
+      return;
+    }
+    setTranslationState({ status: 'idle' });
     let cancelled = false;
     const controller = new AbortController();
     (async () => {
@@ -226,6 +258,11 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
       try {
         const translation = await translateRecord(record, api, controller.signal);
         if (cancelled) return;
+        // The translation service chooses the target from the source text.
+        if (translation.status==='ready' && !translation.upgradePending) {
+          entry.language=translation.targetLanguage;
+          entry.translations.set(entry.language,translation);
+        }
         setTranslationState(translation);
         await offline.saveLyrics(track.id, { translation });
       } catch {
@@ -233,7 +270,7 @@ function PlayerContent({ glowF, ambientRgba, open, onClose, track, playing, togg
       }
     })();
     return () => { cancelled = true; controller.abort(); };
-  }, [open, track?.id, lyricState.status, translationKey]);
+  }, [open, track?.id, lyricState, translationKey, lyricsCache]);
 
   const translationStatus = translationState.status === 'ready'
     ? `Traducción automática · ${translationState.targetLanguage === 'es' ? 'Español' : 'English'}`
