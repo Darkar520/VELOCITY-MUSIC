@@ -25,10 +25,30 @@ function useProximity(ref, enabled, onEntries, rail=false) {
 
 // Reserve space before first entry. Keep visited sections, including their
 // nested scroll positions and focused controls, alive on subsequent visits.
-export function FeedSlot({children, estimate=440}) {
+export function FeedSlot({children, estimate=440, prepare=false}) {
   const ref = useRef(null);
   const activity = useTabActivity();
   const [ready, setReady] = useState(!activity || typeof IntersectionObserver === 'undefined');
+  // Settings below the fold must also be discoverable by keyboard and
+  // in-page search. Prepare them when idle after the first visible frame.
+  useLayoutEffect(()=>{
+    if (!activity || ready || !prepare) return;
+    let frame,task;
+    const stop=()=>{
+      cancelAnimationFrame(frame);
+      if (typeof cancelIdleCallback==='function') cancelIdleCallback(task);
+      else clearTimeout(task);
+    };
+    const show=()=>{ if (activity.visible) setReady(true); };
+    const detach=activity.subscribe(visible=>{
+      stop();
+      if (visible) frame=requestAnimationFrame(()=>{
+        task=typeof requestIdleCallback==='function'
+          ? requestIdleCallback(show,{timeout:300}) : setTimeout(show,0);
+      });
+    });
+    return ()=>{ detach(); stop(); };
+  },[activity,ready,prepare]);
   useProximity(ref, !ready, entries=>{
     if (entries.some(entry=>entry.isIntersecting)) setReady(true);
   });

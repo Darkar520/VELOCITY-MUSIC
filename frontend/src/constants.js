@@ -86,6 +86,7 @@ export const CSS = `
   .glass { backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
   @media (hover: none) { .glass { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } }
   @media (hover: none) {
+    .profile-glow { display:none; }
     .media-actions .glass { backdrop-filter:none; -webkit-backdrop-filter:none; }
     .media-card .media-actions button { box-shadow:none !important; }
   }

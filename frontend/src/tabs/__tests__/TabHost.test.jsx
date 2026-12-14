@@ -165,3 +165,55 @@ it('only commits the selected real panel and never remounts a hidden tab',async(
   expect(entries.filter(e=>e.phase==='mount').map(e=>e.name)).toEqual(names);
   expect(entries.filter(e=>e.name!==e.current)).toEqual([]);
 });
+
+it('restores the collection index and starts a different playlist at its first row', () => {
+  const show=(libraryView,tab='library')=><TabHost tab={tab} libraryView={libraryView}>{{
+    library:<div>{libraryView||'Index'}</div>, profile:<div>Profile</div>,
+  }}</TabHost>;
+  const {container,rerender}=render(show(null));
+  const owner=container.querySelector('[data-tab=library]');
+  owner.scrollTop=320;
+  fireEvent.scroll(owner);
+  rerender(show('liked'));
+  expect(owner.scrollTop).toBe(0);
+  owner.scrollTop=14400;
+  fireEvent.scroll(owner);
+  rerender(show('liked','profile'));
+  owner.scrollTop=0;
+  rerender(show('liked'));
+  expect(owner.scrollTop).toBe(14400);
+  rerender(show('other'));
+  expect(owner.scrollTop).toBe(0);
+  rerender(show(null));
+  expect(owner.scrollTop).toBe(320);
+});
+
+it('prepares settings after the initial frame and does not render idle work on a hidden tab', () => {
+  let frame,task;
+  vi.stubGlobal('IntersectionObserver',class { observe() {} disconnect() {} });
+  vi.stubGlobal('requestAnimationFrame',vi.fn(callback=>{frame=callback;return 12;}));
+  vi.stubGlobal('cancelAnimationFrame',vi.fn());
+  vi.stubGlobal('requestIdleCallback',vi.fn(callback=>{task=callback;return 34;}));
+  vi.stubGlobal('cancelIdleCallback',vi.fn());
+  try {
+    const show=tab=><TabHost tab={tab}>{{
+      profile:<FeedSlot prepare><article>Settings</article></FeedSlot>,
+      library:<div>Library</div>,
+    }}</TabHost>;
+    const {container,rerender}=render(show('profile'));
+    expect(container.querySelector('article')).toBeNull();
+    expect(task).toBeUndefined();
+    act(()=>frame());
+    const old=task;
+    rerender(show('library'));
+    expect(globalThis.cancelIdleCallback).toHaveBeenCalledWith(34);
+    act(()=>old());
+    expect(container.querySelector('article')).toBeNull();
+    rerender(show('profile'));
+    act(()=>frame());
+    act(()=>task());
+    expect(container.querySelector('article').textContent).toBe('Settings');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

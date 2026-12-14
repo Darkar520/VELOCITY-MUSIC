@@ -1,5 +1,6 @@
 import {useEventHandlers} from './hooks/useEventHandlers.js';
 import {TabHost} from './tabs/TabHost.jsx';
+import {useTabPress} from './tabs/useTabPress.js';
 import { useConnection } from './hooks/useConnection.js';
 import { OfflineBanner } from './components/Connection.jsx';
 import { watchPlayer, flushPlayer } from './playerSnapshot.js';
@@ -766,6 +767,13 @@ export default function App() {
     expand:()=>setExpanded(true), close:()=>setExpanded(false), queue:()=>setShowQueue(true),
   });
 
+  const navigation = useTabPress(tab, authed && !wide && !view && !expanded && !selecting, id => {
+    setTab(id);
+    setExpanded(false);
+    setView(null);
+    if (id==='library' && tab==='library') setOpenPlaylist(null);
+  });
+
   if (!authed) return <AuthScreen onAuthed={handleAuthed} T={T} />;
 
   // NAV es constante: vive en el módulo (ver NAV_ITEMS) para no crear un array
@@ -775,7 +783,7 @@ export default function App() {
   const playerProps = { track, playing, togglePlay:events.togglePlay, next:events.next, prev:events.prev, dur, seek:events.seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav, T, loadingAudio, nextCover, prevCover };
 
   const Content = <>
-    <TabHost tab={tab} hidden={!!view}>{{
+    <TabHost tab={navigation.shown} hidden={!!view} libraryView={openPlaylist}>{{
       home: <HomeTab T={T} play={events.play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={events.goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={events.startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={events.setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
       search: <SearchTab T={T} play={events.play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={events.addSearch} removeSearch={events.removeSearch} goArtist={events.goArtist} goAlbum={events.goAlbum} goPlaylist={events.goPlaylist} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} backendDown={backendDown} setTab={setTab} />,
       library: <LibraryTab T={T} play={events.play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={events.downloadMany} goAlbum={events.goAlbum} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={events.hydrateTracks} createPlaylist={events.createPlaylist} removeFromPlaylist={events.removeFromPlaylist} deletePlaylist={events.deletePlaylist} savePlaylist={events.savePlaylist} unsavePlaylist={events.unsavePlaylist} />,
@@ -870,9 +878,9 @@ export default function App() {
 
         <div className="glass" style={{ flexShrink:0, display:'flex', justifyContent:'space-around', padding:'10px 0 calc(env(safe-area-inset-bottom, 14px) + 14px)', borderTop:'1px solid var(--line-soft)', background:'#06080faa', userSelect:'none' }}>
           {NAV.map(({ id, label, I }) => {
-            const act = tab === id;
+            const act = navigation.shown === id;
             return (
-              <button key={id} aria-label={label} onClick={() => { setTab(id); setExpanded(false); setView(null); if (id==='library' && tab==='library') setOpenPlaylist(null); }} className="press" style={{ touchAction:'manipulation', background:'none', border:'none', cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:5, padding:'4px clamp(8px, 2vw, 14px)', flex:1, minWidth:0, position:'relative' }}>
+              <button key={id} aria-label={label} {...navigation.button(id)} className="press" style={{ touchAction:'manipulation', background:'none', border:'none', cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:5, padding:'4px clamp(8px, 2vw, 14px)', flex:1, minWidth:0, position:'relative' }}>
                 {act && <div style={{ position:'absolute', top:-10, width:5, height:5, borderRadius:'50%', background:T.accent, boxShadow:`0 0 8px ${T.accent}` }} />}
                 <I c={act ? T.accent : 'var(--txt-3)'} sz={22} />
                 <span style={{ fontSize:10, fontWeight:700, color: act ? T.accent : 'var(--txt-3)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:'100%' }}>{label}</span>
