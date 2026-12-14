@@ -76,14 +76,14 @@ export function saveFeedCache(sections, context = '') {
 }
 
 /** Devuelve las secciones cacheadas si existen y no han caducado; si no, null. */
-export function loadFeedCache(context = '') {
+export function loadFeedCache(context = '', maxAge=MAX_AGE_MS) {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if ((parsed?.context || '') !== context) return null;
     if (!parsed || !Array.isArray(parsed.sections) || !parsed.sections.length) return null;
-    if (Date.now() - (Number(parsed.ts) || 0) > MAX_AGE_MS) return null;
+    if (Date.now() - (Number(parsed.ts) || 0) > maxAge) return null;
     if(parsed.format===2){
       if(!parsed.tracksById || typeof parsed.tracksById!=='object')return null;
       const sections=parsed.sections.map(sec=>({...sec,mixes:(sec.mixes||[]).filter(m=>!isFeaturedMix(sec,m)||m.tracks?.length===50).map(m=>({

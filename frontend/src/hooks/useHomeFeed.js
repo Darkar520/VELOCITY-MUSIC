@@ -2,7 +2,7 @@
  * Inicio: preferences first, bounded work, progressive publication.
  * Download availability is not a listening preference.
  */
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {api,getToken} from '../api.js';
 import {cacheIdentity} from '../favoriteOutbox.js';
 import {dedupeByTitle,capPerArtist} from '../helpers.js';
@@ -11,7 +11,7 @@ import {trackById,normalizeTrack,cacheTrack} from '../catalog.js';
 import {loadFeedCache,saveFeedCache} from '../feed/feedCache.js';
 import {readFeedMixCycle} from '../feed/feedCycle.js';
 import {preferenceKey,starterQueries,genreArtists,artistIdentity} from '../feed/tasteProfile.js';
-import {balancedMix,canFillMix,contextualPool,deepRecommendationRowsAsync,MIX_TARGET} from '../feed/deepMixes.js';
+import {prepareMix,balancedMix,canFillMix,contextualPool,deepRecommendationRowsAsync,MIX_TARGET} from '../feed/deepMixes.js';
 import {offlineMixes,favArtistMixes,recentSliceMixes} from '../feed/mixBuilders.js';
 import {useLibraryStore} from '../store/libraryStore.js';
 import {usePlayerStore} from '../store/playerStore.js';
@@ -22,9 +22,25 @@ async function pool(items,limit,fn){
     while(cursor<items.length){const item=items[cursor++];try{await fn(item);}catch{/* isolate a failed collection */}}
   }));
 }
+const localSections=new Set(['Tus playlists','Escuchado recientemente','De tus Me gusta','Listas para offline']);
+function localRows(store,downloadIds) {
+  const rows=[];
+  function append(section,mixes) {
+    const usable=mixes.filter(m=>m?.tracks?.length);
+    if(usable.length)rows.push({section,mixes:usable});
+  }
+  append('Escuchado recientemente',recentSliceMixes(store.recent));
+  append('De tus Me gusta',favArtistMixes(store.favs));
+  append('Tus playlists',[...store.playlists,...store.savedPlaylists].slice(0,8).map(p=>({
+    label:p.name||'Tu playlist',tracks:(p.trackIds||[]).map(trackById).filter(Boolean).slice(0,200),
+  })));
+  if(downloadIds)append('Listas para offline',offlineMixes([...downloadIds]));
+  return rows;
+}
+
 export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,offline=false}){
   const account=cacheIdentity(localStorage.getItem('velocity.email')||'',getToken());
-  const lib=useLibraryStore(s=>s);
+  const nonce=useLibraryStore(s=>s.feedNonce);
   const storedDownloads=usePlayerStore(s=>s.downloaded);
   const downloads=downloaded||storedDownloads;
   const hasExplicitTaste=starterQueries(onboardPrefs).length>0;
@@ -37,33 +53,32 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
     const timer=setTimeout(()=>setRotation({profile:baseProfile,...readFeedMixCycle(baseProfile)}),Math.max(1,current.nextAt-Date.now()+25));
     return()=>clearTimeout(timer);
   },[baseProfile,mixCycle]);
-  const signature=useMemo(()=>JSON.stringify({
-    account,preferences:preferenceKey(onboardPrefs),favs:hasExplicitTaste&&!offline?null:lib.favs,recent:hasExplicitTaste&&!offline?null:lib.recent,
-    playlists:lib.playlists.map(p=>[p.id,p.trackIds]),saved:lib.savedPlaylists.map(p=>[p.playlistId,p.trackIds]),
-    downloads:offline?[...downloads]:[],nonce:lib.feedNonce,offline,mixCycle,
-  }),[account,onboardPrefs,hasExplicitTaste,lib.favs,lib.recent,lib.playlists,lib.savedPlaylists,downloads,recentSearches,lib.feedNonce,offline,mixCycle]);
-  const previousProfile=useRef(null);
+  const signature=useMemo(()=>offline ? JSON.stringify([...downloads]) : '',[downloads,offline]);
   useEffect(()=>{
     if(!authed)return;
     const store=useLibraryStore.getState();
     const profile=baseProfile+':cycle:'+mixCycle;
-    const savedExtra=(loadFeedCache(profile)||[]).filter(s=>/^Más por descubrir \d+$/.test(s.section));
-    if(previousProfile.current!==null && previousProfile.current!==profile)store.setHomeRows([]);
-    previousProfile.current=profile;
-    let cancelled=false,firstSaved=false;
+    const cached=loadFeedCache(profile,8*3600000);
+    const prior=cached || loadFeedCache(profile);
+    const savedExtra=(prior||[]).filter(s=>/^Más por descubrir \d+$/.test(s.section));
+    const remote=(prior||[]).filter(s=>!localSections.has(s.section));
+    const localOnly=offline||navigator.onLine===false;
+    let local=localRows(store,localOnly?downloads:null);
+    let cancelled=false, published=false, timer;
     const requests=new Map(),controllers=new Set(),rows=[];
     const alive=()=>!cancelled;
-    const localOnly=offline||navigator.onLine===false;
     const prefs=Array.isArray(onboardPrefs)?onboardPrefs:onboardPrefs?.genres||[];
     const artists=onboardPrefs?.artists||[];
     const allowed=new Set([...genreArtists(prefs).map(a=>a._key),...artists.map(a=>artistIdentity(a.name))]);
-    const publish=()=>{
-      if(!alive())return;
+    const publish=(final=false)=>{
+      if(!alive() || (!final && remote.length))return;
+      clearTimeout(timer);
+      timer=undefined;
       const visible=rows.filter(s=>s.mixes.length).map(s=>({...s,mixes:s.mixes.map(m=>({...m,tracks:[...m.tracks]}))}));
-      if(!visible.length)return;
-      store.setHomeRows(visible);
-      if(visible.some(row=>row.mixes.some(m=>!m.pending)))store.setHomeLoading(false);
-      if(!localOnly&&!firstSaved){saveFeedCache(visible,profile);firstSaved=true;}
+      if(!visible.length && !final)return;
+      store.setHomeRows([...local,...(visible.length?visible:remote)]);
+      published=true;
+      if(final)store.setHomeLoading(false);
     };
     const add=(section,mix)=>{
       if(!alive()||!mix?.tracks?.length)return;
@@ -75,7 +90,8 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       const existing=row.mixes.find(m=>m.label===mix.label);
       if(existing)existing.tracks=dedupeByTitle([...existing.tracks,...tracks]).slice(0,200);
       else row.mixes.push({...mix,tracks,pending:!['Tus playlists','Escuchado recientemente','De tus Me gusta','Listas para offline'].includes(section)});
-      publish();
+      if(!published)publish();
+      else if(!timer)timer=setTimeout(()=>publish(),450);
     };
     const request=(key,fn)=>{
       if(requests.has(key))return requests.get(key);
@@ -91,20 +107,31 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       const key=artistIdentity(track.artist);
       return key===artistIdentity(name) || String(track.artist||'').split(/,| feat\.? | featuring | & /i).some(a=>artistIdentity(a)===artistIdentity(name));
     };
-    store.setHomeLoading(true);
-    if(!store.homeRows.length && !store.feedNonce){
-      const cached=loadFeedCache(profile);
-      if(cached){for(const row of cached)for(const m of row.mixes)for(const t of m.tracks)cacheTrack(t);store.setHomeRows(cached);store.setHomeLoading(false);}
-    }
-    // Local collections are real user actions, never synthetic history.
-    const recent=recentSliceMixes(store.recent);
-    recent.forEach(m=>add('Escuchado recientemente',m));
-    favArtistMixes(store.favs).forEach(m=>add('De tus Me gusta',m));
-    for(const p of [...store.playlists,...store.savedPlaylists].slice(0,8)){
-      const tracks=(p.trackIds||[]).map(trackById).filter(Boolean);
-      if(tracks.length)add('Tus playlists',{label:p.name||'Tu playlist',tracks});
-    }
-    if(localOnly)offlineMixes([...downloads]).forEach(m=>add('Listas para offline',m));
+    if(!localOnly)for(const row of remote)for(const mix of row.mixes)mix.tracks.forEach(cacheTrack);
+    store.setHomeRows(localOnly ? local : [...local,...remote]);
+    store.setHomeLoading(!localOnly && !local.length && !remote.length);
+
+    // Local edits publish their own rows. They never restart the remote pool.
+    let refreshTimer;
+    const unsubscribe=useLibraryStore.subscribe((next,prev)=>{
+      if(next.playlists===prev.playlists && next.savedPlaylists===prev.savedPlaylists &&
+         ((hasExplicitTaste && !localOnly) || (next.favs===prev.favs && next.recent===prev.recent)))return;
+      clearTimeout(refreshTimer);
+      refreshTimer=setTimeout(()=>{
+        const current=useLibraryStore.getState();
+        local=localRows(current,localOnly?downloads:null);
+        store.setHomeRows([...local,...current.homeRows.filter(row=>!localSections.has(row.section))]);
+        if(local.length)store.setHomeLoading(false);
+      },450);
+    });
+    const cleanup=()=>{
+      cancelled=true;
+      clearTimeout(timer);
+      clearTimeout(refreshTimer);
+      unsubscribe();
+      controllers.forEach(c=>c.abort());
+    };
+    if(localOnly || (cached && remote.length && !nonce))return cleanup;
     const safety=setTimeout(()=>{if(alive())store.setHomeLoading(false);},30000);
     (async()=>{
       try{
@@ -163,17 +190,20 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
           // the user's featured selection before the persisted three-day cycle.
           const expanded=await deepRecommendationRowsAsync(catalog,onboardPrefs,mixCycle,{familiarTracks},()=>!alive());
           if(!alive()||!expanded)return;
-          const local=rows.filter(s=>['Tus playlists','Escuchado recientemente','De tus Me gusta'].includes(s.section));
-          rows.splice(0,rows.length,...local,...expanded,...savedExtra);
-          if(rows.length)publish();else store.setHomeRows([]);
+          rows.splice(0,rows.length,...expanded,...savedExtra);
+          publish(true);
         }
       }finally{
         clearTimeout(safety);
-        if(alive()){store.setHomeLoading(false);if(!localOnly&&rows.length)saveFeedCache(rows,profile);}
+        if(alive()){
+          clearTimeout(timer);
+          store.setHomeLoading(false);
+          if(rows.some(s=>s.mixes.some(m=>!m.pending)) && rows.some(s=>!savedExtra.includes(s)))saveFeedCache([...local,...rows],profile);
+        }
       }
     })();
-    return ()=>{cancelled=true;clearTimeout(safety);controllers.forEach(c=>c.abort());};
-  },[authed,signature,baseProfile,mixCycle]); // signature covers semantic values, not transient object identity
+    return ()=>{clearTimeout(safety);cleanup();};
+  },[authed,signature,baseProfile,mixCycle,nonce,offline]); // signature covers semantic values, not transient object identity
   useEffect(()=>{
     const refresh=()=>useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce+1);
     window.addEventListener('online',refresh);return()=>window.removeEventListener('online',refresh);
@@ -227,7 +257,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
           await new Promise(resolve=>setTimeout(resolve,0));
           if(disposed)break;
           if(mixes.length===10)break;
-          const qualified=contextualPool(catalog,name,onboardPrefs);
+          const qualified=prepareMix(contextualPool(catalog,name,onboardPrefs));
           if(!canFillMix(qualified))continue;
           for(let attempt=0;attempt<20;attempt++){
             await new Promise(resolve=>setTimeout(resolve,0));

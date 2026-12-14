@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import '../frontend/public/downloads-db.js';
 import '../frontend/public/downloads-worker.js';
 import '../frontend/public/offline-artwork.js';
 
@@ -21,8 +22,14 @@ function fixture(count = 1) {
     put: async (job) => { jobs.set(job.id, structuredClone(job)); },
     putMany: async (items) => { items.forEach((job) => jobs.set(job.id, structuredClone(job))); },
     remove: async (id) => { jobs.delete(id); }, clear: async () => { jobs.clear(); },
-    saveCoverIfPending: async (id,cover) => Object.assign(audio.get(id).meta,{cover,artworkStatus:'ready'}),
-    saveAudio: async (meta, blob) => { audio.set(meta.id, { meta, blob }); },
+    saveCoverIfPending: async (id,cover) => {
+      audio.get(id).cover = cover;
+      Object.assign(audio.get(id).meta,{cover:'/offline-artwork/'+id,artworkStatus:'ready'});
+    },
+    saveAudio: async (input, blob) => {
+      const {meta,cover} = await globalThis.VelocityDownloadDB.splitArtwork(input);
+      audio.set(meta.id, { meta, blob, cover:cover?.blob });
+    },
   };
   const manager = { getIds: async () => [...active.keys()], get: async (id) => active.get(id), fetch: () => { throw new Error('workers must never start new background fetches'); } };
   const worker = () => createWorker({ store, manager, origin });
@@ -32,6 +39,17 @@ function fixture(count = 1) {
   });
   return { jobs, audio, store, manager, active, worker, event };
 }
+
+test('a typed terminal response survives background completion without recording signed URLs', async () => {
+  const f = fixture();
+  await f.worker().finish(f.event(()=>Response.json({code:'YT_PREMIUM_REQUIRED',retryable:false},{status:503})));
+  const job = f.jobs.get('song-0');
+  assert.equal(job.status,'blocked');
+  assert.equal(job.retryable,false);
+  assert.equal(job.error,'YT_PREMIUM_REQUIRED');
+  assert.equal(job.url,null);
+  assert.equal(f.audio.size,0);
+});
 
 test('350 browser-owned songs are committed by a new worker without a page or re-encoding', async () => {
   const f = fixture(350);
@@ -47,7 +65,8 @@ test('a worker persists downloaded artwork and complete metadata before acknowle
   const meta = { id: 'song-0', title: 'Song', artist: 'Artist', album: 'Album', durationSeconds: 123, cover: 'data:image/png;base64,aGVsbG8=' };
   f.jobs.get('song-0').meta = meta;
   await f.worker().finish(f.event());
-  assert.deepEqual(f.audio.get('song-0').meta, { ...meta, artworkStatus: 'ready' });
+  assert.deepEqual(f.audio.get('song-0').meta, { ...meta, cover:'/offline-artwork/song-0', artworkStatus: 'ready' });
+  assert.equal(await f.audio.get('song-0').cover.text(), 'hello');
   assert.equal(f.jobs.size, 0);
 });
 
@@ -67,7 +86,10 @@ test('a worker resolves a remote cover locally and preserves audio when the imag
       const record = f.audio.get('song-0');
       assert.ok(record.blob.size > 0);
       assert.equal(record.meta.artworkStatus, ok ? 'ready' : 'pending');
-      if (ok) assert.match(record.meta.cover, /^data:image\/png;base64,/);
+      if (ok) {
+        assert.equal(record.meta.cover, '/offline-artwork/song-0');
+        assert.equal(await record.cover.text(), 'image');
+      }
     }
   } finally { globalThis.fetch = fetcher; }
 });

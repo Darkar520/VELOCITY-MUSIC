@@ -219,6 +219,42 @@ describe('ProfileTab', () => {
     expect(goWrapped).toHaveBeenCalled();
   });
 
+  it('muestra el motivo de la descarga bloqueada y reintenta solo a petición del usuario', async () => {
+    const meta = {id:'track',title:'HOLD ON',artist:'Skrillex'};
+    const retryDownload = vi.fn();
+    setup({retryDownload,getDownloads:async()=>({count:0,items:[],blocked:[{meta,reason:'Requiere YouTube Music Premium'}]})});
+    fireEvent.click(screen.getByText(/Administrar descargas/i));
+    expect(await screen.findByText('Requiere YouTube Music Premium')).toBeTruthy();
+    expect(retryDownload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Reintentar'));
+    await waitFor(()=>expect(retryDownload).toHaveBeenCalledWith(meta));
+  });
+
+  it('permite quitar una entrada bloqueada sin mostrar el estado vacío ni eliminar audio', async () => {
+    const meta = {id:'blocked',title:'HOLD ON',artist:'Skrillex'};
+    let blocked=[{meta,reason:'Requiere Premium'}];
+    const dismissDownload=vi.fn(async()=>{blocked=[];});
+    const {removeDownload}=setup({dismissDownload,getDownloads:async()=>({count:0,items:[],blocked})});
+    fireEvent.click(screen.getByText(/Administrar descargas/i));
+    const button=await screen.findByText('Quitar');
+    expect(screen.queryByText(/No tienes canciones descargadas/)).toBeNull();
+    expect(screen.getByText(meta.title).parentElement.style.color).toBe('var(--txt-0)');
+    fireEvent.click(button);
+    await screen.findByText(/No tienes canciones descargadas/);
+    expect(dismissDownload).toHaveBeenCalledWith(meta.id);
+    expect(removeDownload).not.toHaveBeenCalled();
+  });
+
+  it('acota las filas y los nodos del administrador con 638 descargas', async () => {
+    const items=Array.from({length:638},(_,i)=>({id:String(i),size:100,meta:{title:'Pista '+i,artist:'Artista'}}));
+    setup({getDownloads:async()=>({count:638,items,bytes:63800})});
+    fireEvent.click(screen.getByText(/Administrar descargas/i));
+    const rows=await screen.findAllByLabelText('Eliminar descarga');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(40);
+    expect(rows[0].closest('[data-window-size]').querySelectorAll('*').length).toBeLessThan(600);
+  });
+
   it('abrir el administrador de descargas consulta el listado', async () => {
     const { getDownloads } = setup();
     fireEvent.click(screen.getByText(/Administrar descargas/i));

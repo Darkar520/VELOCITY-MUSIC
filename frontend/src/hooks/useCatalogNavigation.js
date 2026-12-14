@@ -1,3 +1,4 @@
+import {useCallback} from 'react';
 import { encodeLocal } from '../storage.js';
 /**
  * useCatalogNavigation — navegación del catálogo (artista, álbum, mezcla,
@@ -108,23 +109,23 @@ export function useCatalogNavigation({
   recent, favs, onboardPrefs,
   playingFrom, playlists, savedPlaylists,
 }) {
-  const goPlaylist = (item) => {
+  const goPlaylist = useCallback((item) => {
     if (!item?.playlistId) return;
     setExpanded(false);
     setView({type:'ytm-playlist',playlistId:item.playlistId,label:item.title || item.name,
       cover:item.cover,tracks:item.tracks});
-  };
+  }, [setExpanded,setView]);
 
-  const goMix = (mix) => {
+  const goMix = useCallback((mix) => {
     if (!mix || !mix.tracks) return;
     mix.tracks.forEach(cacheTrack);
     setExpanded(false);
     setView({ type:'mix', label: mix.label, tracks: mix.tracks });
-  };
+  }, [setExpanded,setView]);
 
-  const goWrapped = () => { setExpanded(false); setOpenPlaylist(null); setView({ type:'wrapped' }); };
+  const goWrapped = useCallback(() => { setExpanded(false); setOpenPlaylist(null); setView({ type:'wrapped' }); }, [setExpanded,setOpenPlaylist,setView]);
 
-  const startAiDj = async () => {
+  const startAiDj = useCallback(async () => {
     showToast('AI DJ preparando tu estacion...');
     let previous = [], stationKey;
     try {
@@ -158,10 +159,10 @@ export function useCatalogNavigation({
     pool.forEach(cacheTrack);
     play(pool[0], pool.map(t => t.id), { radio: true });
     showToast('AI DJ sonando tu estacion personalizada');
-  };
+  }, [showToast,recent,favs,onboardPrefs,play]);
 
   // Recupera del backend los metadatos de pistas que no estén en caché local.
-  const hydrateTracks = async (ids) => {
+  const hydrateTracks = useCallback(async (ids) => {
     const missing = (ids || []).filter(id => id && !trackById(id));
     if (!missing.length) return;
     try {
@@ -171,9 +172,9 @@ export function useCatalogNavigation({
       }
       saveMeta(); setCatVer(v => v + 1);
     } catch {}
-  };
+  }, [setCatVer]);
 
-  const goArtist = (artistId, name) => {
+  const goArtist = useCallback((artistId, name) => {
     setExpanded(false); setView({ type:'artist', artistId, name });
     setDetailData(null); setDetailLoading(true);
     // Fallback de búsqueda: solo pistas cuyo artista coincida (evita basura genérica).
@@ -205,12 +206,12 @@ export function useCatalogNavigation({
       })
       .catch(fallback)
       .finally(() => setDetailLoading(false));
-  };
+  }, [setExpanded,setView,setDetailData,setDetailLoading]);
 
   // Navegar al origen de la pista que se está reproduciendo. Soporta cualquier
   // tipo de origen (playlist, mix, álbum, artista). Al navegar, OCULTA el
   // reproductor expandido para que el usuario llegue limpio a la lista.
-  const goToPlayingPlaylist = () => {
+  const goToPlayingPlaylist = useCallback(() => {
     if (!playingFrom) return;
     setExpanded(false); // ocultar reproductor expandido
     switch (playingFrom.kind) {
@@ -245,9 +246,9 @@ export function useCatalogNavigation({
         goArtist(playingFrom.artistId, playingFrom.name);
         return;
     }
-  };
+  }, [playingFrom,setExpanded,playlists,savedPlaylists,setTab,setView,setOpenPlaylist,goPlaylist,goArtist]);
 
-  const goAlbum = (albumId, name, artist, songTitle, cover) => {
+  const goAlbum = useCallback((albumId, name, artist, songTitle, cover) => {
     setExpanded(false); setView({ type:'album', albumId, name, artist, cover });
     setDetailData(null); setDetailLoading(true);
 
@@ -301,6 +302,9 @@ export function useCatalogNavigation({
       if (!tracks.length) return false;
       return applyTracks({ albumId: aid, name: aName, artist: aArtist, cover }, tracks);
     };
+
+    if (albumId && useLibraryStore.getState().savedAlbums.some(album => album.albumId === albumId)
+      && catalogFallback(albumId, name, artist)) setDetailLoading(false);
 
     const searchFallback = async (aid, aName, aArtist) => {
       const q = `${aName || ''} ${aArtist || ''}`.trim();
@@ -376,15 +380,15 @@ export function useCatalogNavigation({
         setDetailLoading(false);
       }
     })();
-  };
+  }, [setExpanded,setView,setDetailData,setDetailLoading]);
 
-  const shareTrack = (t) => {
+  const shareTrack = useCallback((t) => {
     const url = buildTrackShareUrl(t?.id);
     if (!url) { showToast('No se pudo compartir la canción'); return; }
     if (navigator.share) navigator.share({ title:t.title, text:`${t.title} — ${t.artist}`, url }).catch(()=>{});
     else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => showToast('Enlace copiado')).catch(() => showToast('No se pudo copiar'));
     else showToast(url);
-  };
+  }, [showToast]);
 
   return { goPlaylist, goMix, goWrapped, startAiDj, hydrateTracks, goArtist, goToPlayingPlaylist, goAlbum, shareTrack };
 }

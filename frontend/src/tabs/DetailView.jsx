@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import {VirtualList} from '../components/VirtualList.jsx';
+import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api.js';
 import { FALLBACK_COVER } from '../constants.js';
 import { fmt, hex2rgba, grad, hiResCover, dedupeByTitle } from '../helpers.js';
@@ -10,6 +11,28 @@ import { useListSearch } from './useListSearch.js';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlaylistDetails } from './search/usePlaylistDetails.js';
 import { usePlayerStore } from '../store/playerStore.js';
+
+const normalize = value => (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Reuse the normalized pair across renders and index rebuilds. Some catalog
+// integrations enrich a track in place, so object identity alone isn't enough.
+const recordingKeys = new WeakMap();
+function recordingKey(t) {
+  const {title, artist} = t;
+  const previous = recordingKeys.get(t);
+  if (previous && previous.title === title && previous.artist === artist) return previous.key;
+  const key = normalize(title) + '|' + normalize(artist);
+  recordingKeys.set(t, {title, artist, key});
+  return key;
+}
+
+export function createDownloadLookup(downloaded, lookup=trackById) {
+  const keys = new Set();
+  for (const id of downloaded) {
+    const t = lookup(id);
+    if (t?.title) keys.add(recordingKey(t));
+  }
+  return t => Boolean(t && (downloaded.has(t.id) || (t.title && keys.has(recordingKey(t)))));
+}
 
 export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, goArtist, goAlbum, setView, detailLoading, detailData, downloadMany, saveAlbum, unsaveAlbum, savePlaylist, unsavePlaylist, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue }) {
   // Library store
@@ -33,18 +56,9 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
   // Fuzzy match: verifica si una pista está descargada por ID exacto o por
   // título+artista normalizados. Resuelve el mismatch entre IDs de YT Music
   // y los IDs con los que se guardó la descarga en IndexedDB.
-  const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const isDownloaded = useCallback((t) => {
-    if (!t) return false;
-    if (downloaded.has(t.id)) return true;
-    // Fallback: comparar título+artista normalizados contra las metas cacheadas.
-    const tk = norm(t.title) + '|' + norm(t.artist);
-    for (const id of downloaded) {
-      const cached = trackById(id);
-      if (cached && norm(cached.title) + '|' + norm(cached.artist) === tk) return true;
-    }
-    return false;
-  }, [downloaded]);
+  const version = useLibraryStore(s=>s.catVer);
+  const isDownloaded = useMemo(()=>createDownloadLookup(downloaded),[downloaded,version]);
+  const favSet = useMemo(()=>new Set(favs),[favs]);
 
   const Back = () => (
     <button onClick={() => setView(null)} className="press" style={{ display:'flex', alignItems:'center', gap:6, background:'none', border:'none', cursor:'pointer', color:'var(--txt-1)', marginBottom:18, paddingTop:4, fontSize:13, fontWeight:700 }}><Icon.ChevL c="var(--txt-1)" sz={18} /> Atrás</button>
@@ -81,7 +95,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
               <button onClick={() => play(sharedTrack, [sharedTrack.id], { from: null })} className="btn-tap" style={{ display:'flex', alignItems:'center', gap:8, background:grad(T), border:'none', borderRadius:99, padding:'10px 22px', cursor:'pointer', color:'#04060a', fontSize:12.5, fontWeight:800, boxShadow:`0 6px 18px ${hex2rgba(T.accent,.45)}` }}><Icon.Play c="#04060a" sz={16} /> Reproducir</button>
               {sharedTrack.albumId && <button onClick={() => goAlbum(sharedTrack.albumId, sharedTrack.album, sharedTrack.artist, sharedTrack.title, sharedTrack.cover)} className="btn-tap" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:99, padding:'10px 18px', cursor:'pointer', color:'var(--txt-1)', fontSize:12, fontWeight:700 }}>Ir al álbum</button>}
             </div>
-            <TrackRow track={sharedTrack} active={sharedTrack.id === track?.id} playing={playing} T={T} onClick={() => play(sharedTrack, [sharedTrack.id], { from: null })} onFav={toggleFav} faved={favs.includes(sharedTrack.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(sharedTrack)} downloading={downloading.has(sharedTrack.id)} onSwipeQueue={addToQueue} />
+            <TrackRow track={sharedTrack} active={sharedTrack.id === track?.id} playing={playing} T={T} onClick={() => play(sharedTrack, [sharedTrack.id], { from: null })} onFav={toggleFav} faved={favSet.has(sharedTrack.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(sharedTrack)} downloading={downloading.has(sharedTrack.id)} onSwipeQueue={addToQueue} />
           </>
         )}
       </div>
@@ -105,7 +119,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
     // Origen para el botón "Ir a la playlist" del menú de 3 puntitos
     const mixFrom = remote ? {kind:'ytm-playlist',playlistId:view.playlistId, title:view.label,cover:view.cover,tracks:songs}
       : { kind:'mix', label: view.label, tracks: view.tracks };
-    let covers = [...new Set(songs.map(s => s.cover).filter(c => c && !c.startsWith('data:')))].slice(0, 4);
+    let covers = [...new Set(songs.map(s => s.cover).filter(c => c && c !== FALLBACK_COVER))].slice(0, 4);
     if (!covers.length) covers = [FALLBACK_COVER];
     while (covers.length < 4) covers.push(covers[covers.length - 1]);
     return (
@@ -142,7 +156,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
           <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
         ) : (
           <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-            {filteredSongs.map((t,index) => <TrackRow key={t.id+':'+index} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, ids, { mixLabel: view.label, from: mixFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+            <VirtualList items={filteredSongs}>{(t,index) => <TrackRow key={t.id+':'+index} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, ids, { mixLabel: view.label, from: mixFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favSet.has(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />}</VirtualList>
           </div>
         )}
       </div>
@@ -199,7 +213,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
               <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
             ) : (
               <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-                {songs.map(t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, all.map(s=>s.id), { from: artistFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+                <VirtualList items={songs}>{t => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, all.map(s=>s.id), { from: artistFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favSet.has(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />}</VirtualList>
               </div>
             )}
             {!showAll && filteredAll.length > 25 && (
@@ -262,7 +276,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
             <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{detailSearch}”.</div>
           ) : (
             <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-              {songs.map((t, i) => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, allSongs.map(s=>s.id), { from: albumFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favs.includes(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />)}
+              <VirtualList items={songs}>{(t, i) => <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T} onClick={() => play(t, allSongs.map(s=>s.id), { from: albumFrom })} onSwipeRemove={removeFromQueue} onFav={toggleFav} faved={favSet.has(t.id)} onAdd={addToTarget} onMenu={onMenu} downloaded={isDownloaded(t)} downloading={downloading.has(t.id)} selecting={selecting} selected={selection?.has(t.id)} onSelect={toggleSelect} onSwipeQueue={addToQueue} />}</VirtualList>
             </div>
           )}
         </>

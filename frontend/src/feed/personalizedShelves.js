@@ -16,9 +16,11 @@ export function personalizedShelves({pool = [], prefs, recentTracks = [], favori
   const selected = prefs?.artists || [];
   const curiosity = [], connections = [];
   const seen = new Set(recentTracks.map(t => t.id));
-  const favoriteArtists = new Set(catalog.filter(t => favoriteIds.includes(t.id)).map(t => artistIdentity(t.artist)));
+  const favorites = new Set(favoriteIds);
+  const artistKeys = new Map(catalog.map(t=>[t,artistIdentity(t.artist)]));
+  const favoriteArtists = new Set(catalog.filter(t => favorites.has(t.id)).map(t => artistKeys.get(t)));
   const selectedKeys = new Set(selected.map(a => artistIdentity(a.name)));
-  const rank = t => favoriteArtists.has(artistIdentity(t.artist)) ? 0 : selectedKeys.has(artistIdentity(t.artist)) ? 1 : 2;
+  const rank = t => favoriteArtists.has(artistKeys.get(t)) ? 0 : selectedKeys.has(artistKeys.get(t)) ? 1 : 2;
   const ranked = [...catalog].sort((a, b) => Number(seen.has(a.id))-Number(seen.has(b.id)) || rank(a) - rank(b));
   const make = (id, label, reason, tracks, tag) => ({id, label, reason, tag, tracks: usable(tracks).slice(0, 50)});
 
@@ -31,14 +33,14 @@ export function personalizedShelves({pool = [], prefs, recentTracks = [], favori
   for (const genre of genres) {
     if (curiosity.length >= 4) break;
     const allowed = new Set(genreArtists([genre]).map(a => a._key));
-    const tracks = fullSelection(balancedMix(ranked.filter(t => allowed.has(artistIdentity(t.artist))), '', curiosity.length + 7).concat(ranked.filter(t => allowed.has(artistIdentity(t.artist)))));
+    const tracks = fullSelection(balancedMix(ranked.filter(t => allowed.has(artistKeys.get(t))), '', curiosity.length + 7).concat(ranked.filter(t => allowed.has(artistKeys.get(t)))));
     if (tracks.length === MIX_MIN) curiosity.push(make('tag:' + genre.q, genre.label + ' en otra dirección', `Etiqueta que elegiste: ${genre.label}`, tracks, 'TU ETIQUETA'));
   }
   for (const artist of selected) {
     if (curiosity.length >= 4) break;
     const seedGenres = genres.filter(g=>genreArtists([g]).some(a=>a._key===artistIdentity(artist.name)));
     const allowed = new Set([...genreArtists(seedGenres).map(a=>a._key),artistIdentity(artist.name)]);
-    const tracks = fullSelection(ranked.filter(t => allowed.has(artistIdentity(t.artist))), ranked.find(t=>artistIdentity(t.artist)===artistIdentity(artist.name)));
+    const tracks = fullSelection(ranked.filter(t => allowed.has(artistKeys.get(t))), ranked.find(t=>artistKeys.get(t)===artistIdentity(artist.name)));
     if (tracks.length === MIX_MIN) curiosity.push(make('artist:' + artistIdentity(artist.name), 'Otra cara de ' + artist.name, 'Artista que elegiste', tracks, 'TU ARTISTA'));
   }
 
@@ -58,14 +60,14 @@ export function personalizedShelves({pool = [], prefs, recentTracks = [], favori
     const key = artistIdentity(seed.name);
     const shared = genres.filter(g => genreArtists([g]).some(a => a._key === key));
     const allowed = new Set(shared.flatMap(g => genreArtists([g]).map(a => a._key)));
-    const candidates = ranked.filter(t => allowed.has(artistIdentity(t.artist)) && artistIdentity(t.artist) !== key);
-    const neighbor = candidates.find(t => !neighborArtists.has(artistIdentity(t.artist)) && !pairs.has([key, artistIdentity(t.artist)].sort().join(':')));
+    const candidates = ranked.filter(t => allowed.has(artistKeys.get(t)) && artistKeys.get(t) !== key);
+    const neighbor = candidates.find(t => !neighborArtists.has(artistKeys.get(t)) && !pairs.has([key, artistKeys.get(t)].sort().join(':')));
     if (!neighbor) continue;
     const neighborKey = artistIdentity(neighbor.artist);
     pairs.add([key, neighborKey].sort().join(':'));
     const common = shared.find(g => genreArtists([g]).some(a => a._key === neighborKey));
-    const continuation = ranked.filter(t => allowed.has(artistIdentity(t.artist)));
-    const seedTrack = ranked.find(t => artistIdentity(t.artist) === key && !seen.has(t.id));
+    const continuation = ranked.filter(t => allowed.has(artistKeys.get(t)));
+    const seedTrack = ranked.find(t => artistKeys.get(t) === key && !seen.has(t.id));
     const tracks = fullSelection([...(seedTrack ? [seedTrack] : []), ...continuation], neighbor);
     if (tracks.length !== MIX_MIN) continue;
     neighborArtists.add(neighborKey);

@@ -11,7 +11,7 @@
 
 self.importScripts('/offline-artwork.js', '/downloads-db.js', '/downloads-worker.js');
 
-const CACHE = 'velocity-v120';
+const CACHE = 'velocity-v123';
 const modeCache = 'velocity-connection';
 let mode = caches.open(modeCache).then(c => c.match('/manual-offline')).then(Boolean, () => false);
 self.velocityManualOffline = () => mode;
@@ -60,14 +60,19 @@ self.addEventListener('activate', (event) => {
         const artwork = await caches.open(ARTWORK_CACHE);
         for (const key of keys.filter(k => /^velocity-v\d+$/.test(k) && k !== CACHE)) {
           const old = await caches.open(key);
+          let requests;
           try {
-            for (const request of await old.keys()) {
+            requests = await old.keys();
+            for (const request of requests) {
               if (new URL(request.url).pathname !== '/img') continue;
               const response = await old.match(request);
               if (response?.ok && /^image\//i.test(response.headers.get('content-type') || '')) await artwork.put(request, response);
             }
             await caches.delete(key);
-          } catch { /* retain the old cache if copying failed; retry on update */ }
+           } catch {
+            // Reuse the activation scan if the copy ran out of space.
+            if (requests) self.VelocityOfflineArtwork.retainLegacy(key,requests);
+          }
         }
       })
       .then(() => self.clients.claim())

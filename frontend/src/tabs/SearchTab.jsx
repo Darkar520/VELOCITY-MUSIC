@@ -1,3 +1,4 @@
+import React from 'react';
 import {useState} from 'react';
 import {api} from '../api.js';
 import {GENRES} from '../constants.js';
@@ -7,7 +8,7 @@ import {Results} from './search/Results.jsx';
 import {useMusicSearch,prepareRow} from './search/useMusicSearch.js';
 import './search/search.css';
 
-export function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, removeSearch, goArtist,
+export const SearchTab = React.memo(function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, removeSearch, goArtist,
   goAlbum, goPlaylist, goMix, backendDown, ...actions}) {
   const toggleFav = onToggleFav || (()=>{});
   const effectiveOffline = useConnectionStore(s=>s.effectiveOffline);
@@ -57,7 +58,7 @@ export function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, r
       addSearch?.(query,songs[0]);
     } catch { setActionError('No se pudo iniciar esta selección.'); }
   };
-  return <section className="vm-find fade-up" style={{'--find-accent':T.accent}}>
+  return <section className="vm-find" style={{'--find-accent':T.accent}}>
     <header><h1>Explorar</h1>{offline && <span role="status">Sin conexión · Biblioteca y descargas</span>}</header>
     <SearchField draft={draft} setDraft={value=>{setDraft(value);if (!value) submit('');}}
       submit={send} history={recentSearches} removeSearch={removeSearch} offline={offline}
@@ -74,4 +75,4 @@ export function SearchTab({T, play, onToggleFav, recentSearches=[], addSearch, r
         style={{'--genre':g.color}}>{g.label}</button>)}</div>
     </>}
   </section>;
-}
+});

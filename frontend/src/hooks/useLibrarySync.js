@@ -119,11 +119,43 @@ function readLibCache(email) {
   return best;
 }
 
-function writeLibCache(favIds, pls, albums, savedPls, recentIds, email, { confirmed = null } = {}) {
+// Coalesce per account. Resolve the destination before any token rotation.
+const pendingWrites = new Map();
+let lastSnapshot;
+function snapshotFor(key) {
+  const raw = localStorage.getItem(key);
+  if (lastSnapshot?.key === key && lastSnapshot.raw === raw) return lastSnapshot.value;
+  let value;
+  try { value = JSON.parse(raw || 'null'); } catch { value = null; }
+  lastSnapshot = {key, raw, value};
+  return value;
+}
+
+function flushLibCache(key) {
+  const pending = pendingWrites.get(key);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingWrites.delete(key);
+  persistLibCache(key, pending.values, pending.confirmed);
+  if (pending.saveCatalog) saveMeta();
+}
+
+function writeLibCache(favIds, pls, albums, savedPls, recentIds, email, {confirmed,saveCatalog} = {}) {
+  const key = libCacheKey(email);
+  const previous = pendingWrites.get(key);
+  clearTimeout(previous?.timer);
+  const values = [favIds,pls,albums,savedPls,recentIds];
+  const approvals = {...previous?.confirmed,...confirmed};
+  // A positive collection supersedes any earlier acknowledgement of an empty one.
+  ['favs','playlists','savedAlbums','savedPlaylists','recent'].forEach((field,i) => {
+    if (values[i]?.length) delete approvals[field];
+  });
+  pendingWrites.set(key,{values,saveCatalog:saveCatalog || previous?.saveCatalog,confirmed:approvals,timer:setTimeout(()=>flushLibCache(key),300)});
+}
+
+function persistLibCache(key, [favIds,pls,albums,savedPls,recentIds], confirmed) {
   try {
-    const key = libCacheKey(email);
-    let prev = null;
-    try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch { /* corrupta: sin protección */ }
+    const prev = snapshotFor(key);
     const arr = (v) => (Array.isArray(v) ? v : []);
     // Protección anti-vaciado permanente (regresión: una caché con 286
     // favoritos acabó reducida a 1). POR COLECCIÓN: pasar de N elementos a 0
@@ -147,7 +179,7 @@ function writeLibCache(favIds, pls, albums, savedPls, recentIds, email, { confir
     outSavedPls.forEach(p => (p.trackIds || []).forEach(id => libIds.add(id)));
     // Filtrar covers data:/blob: para no exceder quota de localStorage.
     const tracks = [...libIds].map(trackById).filter(Boolean).map(t =>
-      (typeof t.cover === 'string' && (t.cover.startsWith('data:') || t.cover.startsWith('blob:')))
+      (typeof t.cover === 'string' && (t.cover.startsWith('/offline-artwork/') || t.cover.startsWith('data:') || t.cover.startsWith('blob:')))
         ? { ...t, cover: '' } : t
     );
     // No CREAR una entrada vacía. Si nunca hubo caché bajo esta clave y no hay
@@ -157,14 +189,15 @@ function writeLibCache(favIds, pls, albums, savedPls, recentIds, email, { confir
     const nothingToStore = !outFavs.length && !outPls.length && !outAlbums.length
       && !outSavedPls.length && !outRecent.length && !tracks.length;
     if (!prev && nothingToStore) return;
-    saveLocal(key, {
+    const value = {
       favs: outFavs,
       playlists: outPls,
       savedAlbums: outAlbums,
       savedPlaylists: outSavedPls,
       recent: outRecent,
       tracks,
-    });
+    };
+    if (saveLocal(key,value)) lastSnapshot = {key,value,raw:localStorage.getItem(key)};
   } catch { /* quota excedido */ }
 }
 
@@ -205,6 +238,20 @@ async function hydrateSavedAlbums(albums) {
 
 export function useLibrarySync({ authed, email = '', offline = false } = {}) {
   const cacheKey = libCacheKey(email);
+  const lastSync = useRef(null);
+  useEffect(() => {
+    const flush = () => flushLibCache(cacheKey);
+    window.addEventListener('pagehide',flush);
+    window.addEventListener('beforeunload',flush);
+    return () => {
+      window.removeEventListener('pagehide',flush);
+      window.removeEventListener('beforeunload',flush);
+      flush();
+      lastSnapshot = undefined;
+      lastSync.current = null;
+    };
+  },[authed,cacheKey]);
+
   const didInitRef = useRef(null);
   const emptyIntentRef = useRef({ cacheKey: null, values: null });
 
@@ -285,6 +332,8 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
           return;
         }
         if (pendingEdits(requestScope).length) await flushEdits(requestScope);
+        else if (lastSync.current?.scope === requestScope && lastSync.current.generation === requestAuthGeneration &&
+          lastSync.current.revision === revision(requestScope) && Date.now()-lastSync.current.at < 30000) return;
         if (!isCurrent()) return;
         const before = revision(requestScope);
         const fresh = () => isCurrent() && before === revision(requestScope);
@@ -390,7 +439,7 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
             if (isCurrent() && metas.length) metas.forEach(normalizeTrack);
           }
           if (isCurrent()) {
-            saveMeta();
+            if (isOffline) saveMeta();
             const finalPlaylists = useLibraryStore.getState().playlists;
             const finalAlbums = useLibraryStore.getState().savedAlbums;
             // Cada colección solo puede vaciarse en caché si SU respuesta fue
@@ -398,6 +447,7 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
             // últimos datos conocidos de esa colección (ver writeLibCache).
             const current = useLibraryStore.getState();
             writeLibCache(current.favs, finalPlaylists, finalAlbums, current.savedPlaylists, current.recent, email, {
+              saveCatalog:!isOffline,
               confirmed: {
                 favs: fav !== null,
                 playlists: pls !== null,
@@ -406,6 +456,9 @@ export function useLibrarySync({ authed, email = '', offline = false } = {}) {
                 recent: hist !== null,
               },
             });
+            if ([fav,pls,hist,albums,savedPls].every(Array.isArray) && fresh()) {
+              lastSync.current = {scope:requestScope,generation:requestAuthGeneration,revision:before,at:Date.now()};
+            }
             // Sincronización silenciosa por cuenta y por pista. Las fallidas
             // permanecen pendientes y se reintentan en el siguiente arranque.
             backfillLibraryLyrics({

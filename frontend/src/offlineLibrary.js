@@ -137,6 +137,14 @@ export function scheduleLibraryOfflineSync(trackIds, { scope } = {}) {
   ids.forEach((id) => { if (!state.completed.has(id)) state.pending.add(id); });
   writeState(scope, state);
   const queue = [...state.pending];
+  let changes = 0, timer;
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (changes) writeState(scope,state);
+    changes = 0;
+  }
+  globalThis.addEventListener?.('pagehide',flush);
 
   // Keep one backend translation slot available for the visible player.
   const run = Promise.all(Array.from({ length: Math.min(1, queue.length) }, async () => {
@@ -152,9 +160,14 @@ export function scheduleLibraryOfflineSync(trackIds, { scope } = {}) {
       } else {
         state.failed[id] = { attempts: Number(state.failed[id]?.attempts || 0) + 1, at: Date.now() };
       }
-      writeState(scope, state);
+      if (++changes >= 10) flush();
+      else if (!timer) timer = setTimeout(flush,5000);
     }
-  })).then(() => [...state.completed]).finally(() => activeSyncs.delete(key));
+  })).then(() => [...state.completed]).finally(() => {
+    globalThis.removeEventListener?.('pagehide',flush);
+    flush();
+    activeSyncs.delete(key);
+  });
 
   activeSyncs.set(key, run);
   return run;
@@ -179,5 +192,8 @@ export function backfillLibraryLyrics(lib) {
   (lib?.downloadedIds || []).forEach((id) => id && ids.add(id));
 
   if (!ids.size) return Promise.resolve([]);
-  return scheduleLibraryOfflineSync([...ids], { scope: lib?.scope });
+  return new Promise(resolve => {
+    if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve,{timeout:3000});
+    else setTimeout(resolve,250);
+  }).then(() => scheduleLibraryOfflineSync([...ids], {scope:lib?.scope}));
 }

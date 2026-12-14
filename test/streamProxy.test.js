@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { forPlayback } from '../shared/playbackBudget.js';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { Writable } from 'node:stream';
@@ -20,14 +21,17 @@ import { createPlaybackMetrics } from '../src/services/playbackMetrics.js';
 
 const RUNS = { numRuns: 100 };
 
-test('only the second block can wait longer for metadata renewal', async () => {
-  for (const [offset,limit] of [[0,10000],[RANGE_CHUNK_BYTES,22000],[RANGE_CHUNK_BYTES*2,10000]]) {
+test('startup shares the preparation budget while continuation and seeks remain independent', async () => {
+  const signed='/api/stream-proxy?sig=example';
+  assert.equal(forPlayback(signed,28000),signed+'&startupMs=17000');
+  assert.equal(forPlayback('https://example.com/audio',28000),'https://example.com/audio');
+  for (const [offset,limit,startupMs] of [[0,45000],[0,45000,'90000'],[0,17000,'17000'],[RANGE_CHUNK_BYTES,22000,'5000'],[RANGE_CHUNK_BYTES*2,10000]]) {
     const budgets = [];
     const handler = createStreamProxyHandler({
       firstBlock:{complete:async url=>url},
       resolveUrl:async (_params,options)=>{ budgets.push(options.timeoutMs); return null; },
     });
-    await handler({query:{artist:'artist',title:'title'},headers:{range:'bytes='+offset+'-'}},makeRes());
+    await handler({query:{artist:'artist',title:'title',startupMs},headers:{range:'bytes='+offset+'-'}},makeRes());
     assert.ok(budgets.length>0);
     assert.ok(budgets[0]<=limit && budgets[0]>limit-2000);
   }
@@ -746,7 +750,12 @@ test('Handler: sin Range con upstream 200 espera y entrega el body completo', as
   assert.deepEqual(Buffer.concat(res.chunks), expected);
 });
 
-test('Handler: deadline total de arranque incluye resolver, conexión y primer byte', async () => {
+for (const frozenClock of [false, true]) {
+test('Handler: deadline total de arranque incluye resolver, conexión y primer byte' + (frozenClock ? ' con reloj de pared detenido' : ''), async t => {
+  if (frozenClock) {
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+  }
   let resolves = 0;
   let fetches = 0;
   // A short 15 ms budget can expire before a mocked fetch is scheduled on Windows.
@@ -781,6 +790,7 @@ test('Handler: deadline total de arranque incluye resolver, conexión y primer b
   assert.equal(res.statusCode, 504);
   assert.equal(res.body.error, 'La fuente de audio no está disponible.');
 });
+}
 
 test('Handler: la resolución del extractor también expira dentro del deadline del proxy', async () => {
   let receivedTimeout = null;
@@ -797,6 +807,22 @@ test('Handler: la resolución del extractor también expira dentro del deadline 
   assert.equal(res.statusCode, 504);
   assert.ok(receivedTimeout > 0 && receivedTimeout <= 20);
   assert.ok(Date.now() - started < 200, 'no deja la petición abierta 30 s durante resolución');
+});
+
+test('full download preserves signed duration and terminal source failure for the queue', async () => {
+  let attempts = 0;
+  const handler = createStreamProxyHandler({resolveUrl:async (args,options)=>{
+    attempts++;
+    assert.equal(args.durationSeconds,180);
+    assert.equal(options.preferComplete,true);
+    return {status:'degraded',errorCode:'YT_PREMIUM_REQUIRED',retryable:false};
+  }});
+  const res = makeRes();
+  await handler({query:{artist:'A',title:'B',durationSeconds:'180'},headers:{}},res);
+  assert.equal(attempts,1);
+  assert.equal(res.statusCode,503);
+  assert.equal(res.body.code,'YT_PREMIUM_REQUIRED');
+  assert.equal(res.body.retryable,false);
 });
 
 test('Handler: resolución degradada no se confunde con pista inexistente (404)', async () => {

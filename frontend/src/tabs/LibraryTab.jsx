@@ -1,3 +1,6 @@
+import {useTabSelector} from './TabHost.jsx';
+import {CardRail, FeedSlot} from '../components/FeedSlot.jsx';
+import {VirtualList} from '../components/VirtualList.jsx';
 import React, { useState, useEffect } from 'react';
 import { hex2rgba, grad } from '../helpers.js';
 import { trackById } from '../catalog.js';
@@ -7,17 +10,21 @@ import { SearchBar } from './SearchBar.jsx';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 
-export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget, onMenu, onToggleFav, downloadMany, goAlbum, goMix, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue, setShowImport, hydrateTracks, createPlaylist, removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist }) {
-  useLibraryStore(s => s.catVer);
-  const favs = useLibraryStore((s) => s.favs);
-  const playlists = useLibraryStore((s) => s.playlists);
-  const savedAlbums = useLibraryStore((s) => s.savedAlbums);
-  const savedPlaylists = useLibraryStore((s) => s.savedPlaylists);
+const byName = new Intl.Collator('es', {sensitivity:'base'});
+
+export const LibraryTab = React.memo(function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget, onMenu, onToggleFav, downloadMany, goAlbum, goMix, selecting, selection, toggleSelect, startSelection, addToQueue, removeFromQueue, setShowImport, hydrateTracks, createPlaylist, removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist }) {
+  useTabSelector(useLibraryStore, s => s.catVer);
+  const favs = useTabSelector(useLibraryStore, (s) => s.favs);
+  const favSet = React.useMemo(() => new Set(favs), [favs]);
+  const playlists = useTabSelector(useLibraryStore, (s) => s.playlists);
+  const savedAlbums = useTabSelector(useLibraryStore, (s) => s.savedAlbums);
+  const albums = React.useMemo(() => [...(savedAlbums || [])].sort((a,b) => byName.compare(a.name || '', b.name || '')), [savedAlbums]);
+  const savedPlaylists = useTabSelector(useLibraryStore, (s) => s.savedPlaylists);
   // Player store
-  const track = usePlayerStore((s) => s.track);
-  const playing = usePlayerStore((s) => s.playing);
-  const downloaded = usePlayerStore((s) => s.downloaded);
-  const downloading = usePlayerStore((s) => s.downloading);
+  const track = useTabSelector(usePlayerStore, (s) => s.track);
+  const playing = useTabSelector(usePlayerStore, (s) => s.playing);
+  const downloaded = useTabSelector(usePlayerStore, (s) => s.downloaded);
+  const downloading = useTabSelector(usePlayerStore, (s) => s.downloading);
   const toggleFav = onToggleFav || (() => {});
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -61,7 +68,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
       ? list.filter(t => norm(t.title).includes(norm(plSearch)) || norm(t.artist).includes(norm(plSearch)))
       : list;
     return (
-      <div className="fade-up" style={{ paddingBottom:8 }}>
+      <div style={{ paddingBottom:8 }}>
         <button onClick={() => setOpenPlaylist(null)} className="press" style={{ display:'flex', alignItems:'center', gap:6, background:'none', border:'none', cursor:'pointer', color:'var(--txt-1)', marginBottom:16, paddingTop:4, fontSize:13, fontWeight:700 }}>
           <Icon.ChevL c="var(--txt-1)" sz={18} /> Biblioteca
         </button>
@@ -88,22 +95,33 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
           <div style={{ textAlign:'center', color:'var(--txt-2)', fontSize:13, paddingTop:30 }}>No se encontraron canciones para “{plSearch}”.</div>
         ) : (
           <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-            {filtered.map(t => (
+            <VirtualList key={openPlaylist} items={filtered}>{t => (
               <TrackRow key={t.id} track={t} active={t.id===track?.id} playing={playing} T={T}
                 onClick={() => play(t, pl.trackIds, { from: fromForOpenPlaylist(openPlaylist) })}
-                onFav={toggleFav} faved={favs.includes(t.id)} onMenu={onMenu}
+                onFav={toggleFav} faved={favSet.has(t.id)} onMenu={onMenu}
                 downloaded={downloaded.has(t.id)} downloading={downloading.has(t.id)}
                 selecting={selecting} selected={selection.has(t.id)} onSelect={toggleSelect}
                 onRemove={isLiked || isSaved ? undefined : (id => removeFromPlaylist(pl.id, id))} onSwipeQueue={addToQueue} onSwipeRemove={removeFromQueue} />
-            ))}
+            )}</VirtualList>
           </div>
         )}
       </div>
     );
   }
 
+  const playlistCard = p => (
+    <div key={p.id} onClick={() => setOpenPlaylist(p.id)} className="card-hover" style={{ display:'flex', alignItems:'center', gap:13, padding:'10px 12px', borderRadius:16, cursor:'pointer', border:'1px solid transparent', marginBottom:2 }}>
+      <div style={{ width:46, height:46, borderRadius:12, background:'var(--surf-1)', border:'1px solid var(--line-soft)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}><Icon.List c={T.accent} sz={20} /></div>
+      <div style={{ flex:1, minWidth:0 }}>
+        <div style={{ fontSize:13.5, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{p.name}</div>
+        <div style={{ fontSize:10.5, color:'var(--txt-2)', marginTop:3 }}>Playlist · {p.trackIds.length} canciones</div>
+      </div>
+      <Icon.ChevL c="var(--txt-3)" sz={18} />
+    </div>
+  );
+
   return (
-    <div className="fade-up" style={{ paddingBottom:8 }}>
+    <div style={{ paddingBottom:8 }}>
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', paddingTop:4 }}>
         <div style={{ fontSize:24, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6 }}>Tu Biblioteca</div>
         <div style={{ display:'flex', gap:10 }}>
@@ -130,24 +148,18 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
         <Icon.ChevL c="var(--txt-3)" sz={18} />
       </div>
 
-      {playlists.map(p => (
-        <div key={p.id} onClick={() => setOpenPlaylist(p.id)} className="card-hover" style={{ display:'flex', alignItems:'center', gap:13, padding:'10px 12px', borderRadius:16, cursor:'pointer', border:'1px solid transparent', marginBottom:2 }}>
-          <div style={{ width:46, height:46, borderRadius:12, background:'var(--surf-1)', border:'1px solid var(--line-soft)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}><Icon.List c={T.accent} sz={20} /></div>
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:13.5, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{p.name}</div>
-            <div style={{ fontSize:10.5, color:'var(--txt-2)', marginTop:3 }}>Playlist · {p.trackIds.length} canciones</div>
-          </div>
-          <Icon.ChevL c="var(--txt-3)" sz={18} />
-        </div>
-      ))}
+      {playlists.slice(0,10).map(playlistCard)}
+      {playlists.length>10 && <FeedSlot estimate={(playlists.length-10)*70}>
+        {playlists.slice(10).map(playlistCard)}
+      </FeedSlot>}
 
-      {savedAlbums && savedAlbums.length > 0 && (
-        <>
+      {albums.length > 0 && (
+        <FeedSlot estimate={240}>
           <SectionHeader label="Álbumes Guardados" accent={T.accent} />
-          <div className="carousel" style={{ gap:15, paddingBottom:6 }}>
-            {[...savedAlbums].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })).map(a => <MediaCard key={a.albumId} cover={a.cover} title={a.name} subtitle={a.artist || 'Álbum'} T={T} onClick={() => goAlbum(a.albumId, a.name, a.artist, null, a.cover)} />)}
-          </div>
-        </>
+          <CardRail>
+            {albums.map(a => <MediaCard key={a.albumId} cover={a.cover} title={a.name} subtitle={a.artist || 'Álbum'} T={T} onClick={() => goAlbum(a.albumId, a.name, a.artist, null, a.cover)} />)}
+          </CardRail>
+        </FeedSlot>
       )}
 
       {savedPlaylists && savedPlaylists.length > 0 && (
@@ -167,7 +179,7 @@ export function LibraryTab({ T, play, openPlaylist, setOpenPlaylist, addToTarget
       )}
     </div>
   );
-}
+});
 
 // ═══════════════════════════════════════════════════════════════
 // PROFILE / YO TAB

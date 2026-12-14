@@ -1,4 +1,6 @@
 import { Worker } from 'node:worker_threads';
+import { classifyYtDlpFailure } from './ytdlp.js';
+import { sourceRestriction } from './publicAudio.js';
 
 // Share the public Music client with the catalog. Each track needs one
 // player request, without a per-track configuration or page fetch.
@@ -64,7 +66,7 @@ export function createNativeAudio({ version = musicVersion, fetchImpl = fetch } 
     current.unref();
     return ready;
   }
-  async function resolve({videoId,quality}, signal) {
+  async function player(videoId, signal) {
     if (!/^[\w-]{11}$/.test(videoId || '') || signal.aborted) return null;
     const [stamp, clientVersion] = await Promise.all([warm(), version()]);
     if (!stamp || !worker || signal.aborted) return null;
@@ -75,8 +77,21 @@ export function createNativeAudio({ version = musicVersion, fetchImpl = fetch } 
         playbackContext:{contentPlaybackContext:{signatureTimestamp:stamp}}}),
     });
     if (!res.ok) { await res.body?.cancel(); return null; }
-    const data = await res.json();
-    if (data.playabilityStatus?.status !== 'OK' || data.videoDetails?.videoId !== videoId) return null;
+    return res.json();
+  }
+  function denied(data) {
+    const status = data?.playabilityStatus;
+    if (!status || status.status === 'OK') return null;
+    const {code} = classifyYtDlpFailure({output:[status.status,status.reason,...(status.messages || [])].join(' ')});
+    return sourceRestriction(code) ? {code} : null;
+  }
+  async function checkAccess({videoId},signal) {
+    return denied(await player(videoId,signal));
+  }
+  async function resolve({videoId,quality},signal) {
+    const data = await player(videoId,signal);
+    if (!data || data.playabilityStatus?.status !== 'OK') return denied(data);
+    if (data.videoDetails?.videoId !== videoId) return null;
     const format = audioCandidate(data.streamingData?.adaptiveFormats || [],quality);
     if (!format || signal.aborted || !worker || pending.size >= 24) return null;
     const id = ++seq;
@@ -99,5 +114,5 @@ export function createNativeAudio({ version = musicVersion, fetchImpl = fetch } 
     failures = 0;
     return url;
   }
-  return { warm, resolve, stop };
+  return { warm, resolve, checkAccess, stop };
 }

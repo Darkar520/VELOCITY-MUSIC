@@ -1,3 +1,4 @@
+import {FeedSlot} from './FeedSlot.jsx';
 import React,{useEffect,useRef,useState} from 'react';
 import {CoverImg} from '../components.jsx';
 import {Icon} from '../Icons.jsx';
@@ -15,8 +16,8 @@ const mixArtwork = tracks => {
   return bestCoverFor(track?.id, track?.cover);
 };
 
-export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,goMix,onMenu,onToggleFav,favs=[],loading,retry,onEditPrefs,offline=false}) {
-  const {firstRef,repeatRef}=useFeedLoop(rows.length);
+export const HomeDiscovery = React.memo(function HomeDiscovery({active=true,rows,prefs,personalShelves=[],shelfKey='',play,goMix,onMenu,onToggleFav,favs=[],loading,retry,onEditPrefs,offline=false}) {
+  const {firstRef,repeatRef}=useFeedLoop(rows.length,active);
   const songSnapshot=useRef(null);
   const shelfSnapshot=useRef(null);
   const moreRef=useRef(null);
@@ -33,8 +34,9 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
   },[]);
   useEffect(()=>{
     const node=moreRef.current;
-    if(!node||!rows.some(row=>row.mixes?.some(m=>!m.pending&&m.tracks?.length))||loading||pending||offline||typeof IntersectionObserver==='undefined')return;
+    if(!active||!node||!rows.some(row=>row.mixes?.some(m=>!m.pending&&m.tracks?.length))||loading||pending||offline||typeof IntersectionObserver==='undefined')return;
     const observer=new IntersectionObserver(entries=>{
+      if(active.visible===false)return;
       if(entries.every(e=>!e.isIntersecting)){armedRef.current=true;return;}
       if(armedRef.current&&observedCount.current!==rowCountRef.current){
         armedRef.current=false;
@@ -43,8 +45,11 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
         window.dispatchEvent(new Event('velocity:feed-more'));
       }
     },{rootMargin:'300px'});
-    observer.observe(node);return()=>observer.disconnect();
-  },[rows.length,loading,pending,offline]);
+    const toggle=visible=>visible ? observer.observe(node) : observer.disconnect();
+    const unsubscribe=active.subscribe?.(toggle);
+    if (!unsubscribe) toggle(true);
+    return()=>{unsubscribe?.();observer.disconnect();};
+  },[rows.length,loading,pending,offline,active]);
   const readyRows=rows.map(row=>({...row,mixes:(row.mixes||[])
     .filter(m=>!m.pending&&(!isFeaturedMix(row,m)||m.tracks?.length===50))
     .map(m=>isFeaturedMix(row,m)?{...m,featured:true}:m)})).filter(row=>row.mixes.length);
@@ -108,16 +113,16 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
         <span className="discovery-mosaic-caption"><small>SELECCIÓN PARA TI</small><strong>{featured.label}</strong><span>{featured.tracks.length} canciones</span></span>
       </button>
     </section>}
-    {featured&&<DiscoverySongs tracks={songs.slice(0,36)} play={playSong} onMenu={songMenu} onToggleFav={toggleSongFav} favs={favs}/>}
-    {readyRows.filter(s=>!s.mixes.every(m=>m.featured)).map(section=><section className="discovery-section" key={section.section}>
+    {featured&&<FeedSlot><DiscoverySongs tracks={songs.slice(0,36)} play={playSong} onMenu={songMenu} onToggleFav={toggleSongFav} favs={favs}/></FeedSlot>}
+    {readyRows.filter(s=>!s.mixes.every(m=>m.featured)).map(section=><FeedSlot key={section.section} estimate={720}><section className="discovery-section">
       <header><div><span className="discovery-eyebrow">EXPLORA TU SONIDO</span><h2>{section.section}</h2></div><span className="discovery-detail">{section.mixes.length} selecciones</span></header>
       <div className="discovery-mixes">{section.mixes.map((mix,i)=><article className="discovery-mix" key={mix.label+i}>
         <div className="discovery-mix-art"><button onClick={()=>goMix(mix)} aria-label={`Abrir ${mix.label}`}><CoverImg src={mixArtwork(mix.tracks)} alt="" size={384} radius={0}/></button><button className="discovery-mix-play" aria-label={`Reproducir mix ${mix.label}`} onClick={()=>start(mix)}><Icon.Play sz={20}/></button></div>
         <button className="discovery-mix-title" onClick={()=>goMix(mix)}>{mix.label}</button><p>{[...new Set(mix.tracks.map(t=>t.artist))].slice(0,3).join(' · ')}</p>
       </article>)}</div>
-    </section>)}
-    {featured&&<DiscoverySongs tracks={songs.slice(36,72)} title="Más canciones para ti" eyebrow="SIGUE ESCUCHANDO" play={playSong} onMenu={songMenu} onToggleFav={toggleSongFav} favs={favs}/>}
-    <PersonalizedShelves shelves={tailShelves} play={playSong} goMix={goMix} onInteract={lockShelves}/>
+    </section></FeedSlot>)}
+    {featured&&<FeedSlot><DiscoverySongs tracks={songs.slice(36,72)} title="Más canciones para ti" eyebrow="SIGUE ESCUCHANDO" play={playSong} onMenu={songMenu} onToggleFav={toggleSongFav} favs={favs}/></FeedSlot>}
+    {tailShelves.length>0&&<FeedSlot><PersonalizedShelves shelves={tailShelves} play={playSong} goMix={goMix} onInteract={lockShelves}/></FeedSlot>}
   </>;
   return <div className="discovery">
     <div className="discovery-cycle" ref={firstRef}>
@@ -126,6 +131,6 @@ export function HomeDiscovery({rows,prefs,personalShelves=[],shelfKey='',play,go
     {!offline&&moreStatus==='loading'&&<p className="discovery-more-status" role="status">Buscando más música…</p>}
     {!offline&&moreStatus==='empty'&&<div className="discovery-more-status"><p>Por ahora no encontramos más selecciones nuevas.</p><button onClick={()=>{setMoreStatus('loading');window.dispatchEvent(new Event('velocity:feed-more'));}}>Intentar de nuevo</button></div>}
     </div>
-    <div className="discovery-cycle discovery-repeat" ref={repeatRef} aria-hidden="true" inert="">{content}</div>
+    <div ref={repeatRef} aria-hidden="true" style={{height:1}}/>
   </div>;
-}
+});

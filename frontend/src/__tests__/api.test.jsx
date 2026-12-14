@@ -138,7 +138,7 @@ describe('api.ensureStreamUrl playback preflight', () => {
     });
   });
 
-  it('permite preparar descargas en segundo plano durante 28 s', async () => {
+  it.each(['playback','download'])('permite preparar %s durante 28 s', async purpose => {
     vi.useFakeTimers();
     try {
       let requestSignal;
@@ -149,16 +149,18 @@ describe('api.ensureStreamUrl playback preflight', () => {
           text: async () => JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, sig: 'late' }),
         }), 28000));
       });
-      const pending = api.ensureStreamUrl({ artist: 'A', title: 'B', id: 'late-response' }, {purpose:'download'});
+      const pending = api.ensureStreamUrl({ artist: 'A', title: 'B', id: 'late-response' }, {purpose});
       await vi.advanceTimersByTimeAsync(28000);
-      await expect(pending).resolves.toContain('sig=late');
+      const url = await pending;
+      expect(url).toContain('sig=late');
+      expect(new URL(url,location.href).searchParams.has('startupMs')).toBe(false);
       expect(requestSignal.aborted).toBe(false);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('abandona una preparación interactiva colgada a los 10 s, cancela fetch y libera inflight', async () => {
+  it('abandona una preparación interactiva colgada a los 45 s, cancela fetch y libera inflight', async () => {
     vi.useFakeTimers();
     try {
       let requestSignal;
@@ -172,7 +174,7 @@ describe('api.ensureStreamUrl playback preflight', () => {
         code: 'PLAYBACK_PREPARE_NETWORK_TIMEOUT', retryable: true,
       });
 
-      await vi.advanceTimersByTimeAsync(9999);
+      await vi.advanceTimersByTimeAsync(44999);
       expect(requestSignal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(2);
       await rejected;

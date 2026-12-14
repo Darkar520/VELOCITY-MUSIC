@@ -354,7 +354,7 @@ inicial.
 ### Cola en línea cuando la siguiente fuente falla antes de empezar
 
 Con A, B y C remotas, finalizar A en segundo plano y devolver un error de
-disponibilidad o un tiempo de espera al preparar B. Debe iniciarse C una
+disponibilidad o un plazo agotado del extractor al preparar B. Debe iniciarse C una
 sola vez, conservarse la cola y registrarse el motivo del salto. La búsqueda
 se limita a tres saltos por transición. No regresa al tema que terminó ni
 reintenta las pistas fallidas dentro de esa transición. Si no hay candidata,
@@ -362,3 +362,97 @@ la sesión se pausa. Si B fue elegida manualmente, se muestra el error.
 Comprobar una pausa durante la espera, un 401 y la matriz de foco cedido.
 Un cambio automático correcto no demuestra continuidad ante un corte de
 red a mitad de archivo.
+
+## A43 · Plazos, control manual y avance de la cola
+
+El presupuesto incluye la espera de la cola, el catálogo y la resolución.
+El temporizador externo tiene 1,5 s de margen para liberar trabajo residual.
+La expiración del extractor se comunica como `YT_EXTRACTOR_TIMEOUT`. Una
+respuesta vacía dentro del plazo mantiene `YT_NO_PLAYABLE_SOURCE`. Un aborto
+del solicitante no autoriza un salto. Los tres saltos se cuentan desde la
+primera candidata automática fallida. Con A terminada y B, C, D y E fallidas
+se conserva E en pausa. F sigue en la cola. `PLAYING`, reproducción confirmada
+y las acciones manuales de pausa o reproducción reinician el historial.
+Un 401, un error de red, el modo offline o el foco cedido impiden este avance.
+Se conserva la política independiente de continuidad local de A41.
+
+Reproducir con `test/playbackDeadline.test.js`, `test/audioTiers.test.js`,
+`test/catalogIds.test.js` y `frontend/src/__tests__/appShell.test.jsx`.
+El control HTTP usa un extractor que espera la cancelación real del temporizador.
+
+## A44 · Descargas bloqueadas y reintento explícito
+
+Un fallo definitivo del proxy o de la preparación guarda el código y
+`retryable: false` en el trabajo, lo marca `blocked` y lo retira del índice
+pendiente. Un estado `paused`, `blocked` o una marca negativa de reintento
+tienen precedencia sobre un índice obsoleto. El administrador de descargas
+muestra la causa y permite reintentar manualmente. Conservar siempre el
+audio ya guardado. El control positivo es un fallo transitorio recuperable.
+
+Para repetir la prueba, preparar una cola de trabajos fallidos, volver a abrir
+la app y activar por separado `visibilitychange` visible, `online` y
+`velocity:reconnect`. Medir solicitudes por ID antes y después, incluido un
+reinicio. Ver `useDownloads.test.jsx`, `ProfileTab.test.jsx` y
+`test/downloads-worker.test.js`. El caché del service worker pasa a v121.
+
+## A45 · Subidas públicas e integridad de la representación
+
+Una restricción explícita detiene los intentos sobre el ID restringido.
+La búsqueda anónima usa el título y los créditos en ambos órdenes y, si hace
+falta, consultas con «lyrics», «audio» y «letra» y vídeos públicos de YouTube.
+Comparar títulos limpios exactos y descartar versiones distintas. Si la
+duración de referencia es D segundos y se conoce la candidata, exigir
+`max(0.60 D, D - 30) ≤ duración ≤ min(1.35 D, D + 45)`. Aceptar la omisión
+de un coartista únicamente con artista principal explícito, etiqueta de
+audio o letra y diferencia de hasta 8 s en cualquiera de los dos órdenes de título y artista. La duración viaja en la firma v2.
+Los enlaces anteriores sin duración conservan v1.
+
+Para una alternativa, comprobar el tipo de audio, tamaño y un 206 de un byte
+en la posición final exacta. Una continuación con `formatId` conserva vídeo y
+formato. Las comprobaciones de representación de A22 siguen vigentes.
+Conservar en la biblioteca los créditos, el ID y la portada originales.
+El parecido de metadatos y la duración son indicadores verificables, no una
+huella acústica. Una búsqueda acotada sin coincidencias tampoco prueba que
+la canción esté ausente de todo YouTube.
+
+Usar `test/alternateCandidates.test.js`, `test/streamSign.test.js` y
+`test/streamProxy.test.js`. Con `npm run start:staging` en el puerto 3001,
+ejecutar `node scripts/probe-public-audio.js` en otra terminal. La sonda crea
+un invitado de staging, lee las dos pistas por ID y ejecuta el router local
+contra Express. Para cada éxito contrasta la descarga con Content-Length,
+el ID firmado y el último byte. Para cada bloqueo exige un 503 tipado
+definitivo. Verificar la decodificación del archivo aparte.
+
+## A46 · Presupuesto de arranque en 3.41.0
+
+La preparación interactiva y el primer rango comparten 45 s por intento.
+El servidor reserva 1 s para entregar el resultado de preparación. El cliente
+descuenta el tiempo transcurrido y envía el resto en startupMs sin guardarlo
+en la caché de firmas. El proxy limita ese valor a 45 s. El presupuesto
+acota la espera de red, sin garantizar el instante de reproducción audible.
+Los errores definitivos se entregan en cuanto termina la búsqueda pública.
+El segundo bloque conserva 22 s, las búsquedas de posición y los cortes con
+el reloj ya avanzado conservan 10 s. Pausa, sustitución y cesión de foco
+mantienen sus reglas.
+
+Controles en api.test.jsx, useAudioResumeGuard.test.jsx, server.test.js y
+streamProxy.test.js con respuesta a los 28 s, cancelación a los 45 s,
+primer bloque con 17 s restantes y cortes posteriores al inicio.
+
+## Operación del Worker velocity-router
+
+El Worker permite hasta dos reintentos adicionales únicamente en lecturas
+baratas de la lista explícita y ante fallos de transporte o túnel sin JSON.
+Una respuesta JSON de error, una preparación de reproducción, una resolución
+o una transferencia de audio se entregan con una sola llamada al origen.
+La prueba local `node --test test/cloudflare-router.test.js` incluye controles
+de red y de HTML. El ensayo local no mide el trayecto a través de Cloudflare.
+
+Desde `cloudflare-worker`, comprobar `wrangler whoami` y
+`wrangler deploy --dry-run`. Antes de una publicación autorizada registrar la
+versión activa con `wrangler deployments list` y comprobar la ruta
+`velocitymusic.uk/*` en `wrangler.toml`. Solo con autorización ejecutar
+`wrangler deploy`, verificar la nueva versión y correlacionar cada solicitud
+con los registros del origen. Ante una regresión, restaurar la versión
+registrada con `wrangler rollback <version-id>` y repetir las comprobaciones.
+El despliegue de Pages y la actualización del backend se realizan por separado.

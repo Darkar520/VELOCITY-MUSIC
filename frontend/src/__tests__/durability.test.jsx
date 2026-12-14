@@ -73,7 +73,9 @@ it('clock has leading and trailing edges while seek flushes synchronously', () =
   time = 1.75;
   persistClock(store);
   expect(readSnapshot().t).toBe(1);
-  vi.advanceTimersByTime(1000);
+  vi.advanceTimersByTime(5999);
+  expect(readSnapshot().t).toBe(1);
+  vi.advanceTimersByTime(1);
   expect(readSnapshot().t).toBe(1.75);
   persistAudioEvent(store,null,{type:'USER_SEEK',position:74.125});
   expect(readSnapshot().t).toBe(74.125);

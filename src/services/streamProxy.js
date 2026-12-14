@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { MAX_REDIRECTS, isRedirectStatus, resolveRedirect } from '../lib/redirectPolicy.js';
 import { CONTINUATION_TIMEOUT_MS } from './mediaContinuation.js';
+import { startupBudget } from '../../shared/playbackBudget.js';
 
 /**
  * Stream_Proxy — reenvía audio upstream al cliente con soporte de HTTP Range y
@@ -219,15 +220,20 @@ export function createStreamProxyHandler({
       return;
     }
     const plan = planUpstreamRange(req.headers.range);
-    // Un único presupuesto de arranque cubre resolución, conexión upstream y
-    // primer byte. Antes solo se acotaba el fetch, así que yt-dlp podía dejar
-    // la petición abierta durante resolveTimeoutMs (30 s en la app).
-    // Only the second consecutive block may wait for renewed metadata.
-    // The first block and arbitrary seeks keep their original deadline.
+    // The first range spends only what remains after preparation, including
+    // retries. A user-supplied budget cannot raise the server's maximum.
     const secondBlock = firstBlock?.complete && plan.range?.startsWith('bytes=' + RANGE_CHUNK_BYTES + '-');
-    const rangeBudget = secondBlock && timeoutMs === PROXY_TIMEOUT_MS ? CONTINUATION_TIMEOUT_MS : timeoutMs;
+    let rangeBudget = timeoutMs;
+    if (timeoutMs === PROXY_TIMEOUT_MS) {
+      if (plan.range?.startsWith('bytes=0-')) rangeBudget = startupBudget(req.query.startupMs);
+      else if (secondBlock) rangeBudget = CONTINUATION_TIMEOUT_MS;
+    }
     const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : rangeBudget);
-    const remainingStartupMs = () => Math.max(0, startupDeadline - Date.now());
+    // A timer may fire before Date.now() advances to the next millisecond.
+    // Once it fires, no retry can reclaim the apparent remainder.
+    let startupExpired = false;
+    const expireStartup = () => { startupExpired = true; };
+    const remainingStartupMs = () => startupExpired ? 0 : Math.max(0, startupDeadline - Date.now());
 
     // Fetch upstream con redirects manuales (misma política que antes: cada
     // salto se valida con redirectPolicy para evitar SSRF vía open-redirect).
@@ -261,7 +267,8 @@ export function createStreamProxyHandler({
       try {
         const readTimeout = res.headersSent ? timeoutMs : remainingStartupMs();
         if (readTimeout <= 0) throw new Error('startup timeout');
-        return { reader, first: await readWithTimeout(reader, readTimeout, controller), bytesRead: 0 };
+        const first = await readWithTimeout(reader, readTimeout, controller, res.headersSent ? undefined : expireStartup);
+        return { reader, first, bytesRead: 0 };
       } catch {
         try { reader.cancel().catch(() => {}); } catch { /* ignore */ }
         return null;
@@ -583,7 +590,8 @@ export function createStreamProxyHandler({
       try {
         const resolved = await raceWithTimeout(
           resolveUrl(
-            { artist: v.artist, title: v.title, stream, videoId, quality },
+            { artist: v.artist, title: v.title, stream, videoId, quality,
+              ...(req.query.durationSeconds > 0 && {durationSeconds:Number(req.query.durationSeconds)}) },
             // A download needs the entire file. On a cache miss go straight
             // to the complete-source resolver instead of extracting a prefix
             // and queuing a second extraction under the same startup deadline.
@@ -597,7 +605,7 @@ export function createStreamProxyHandler({
         // a playable URL (including provider timeouts). That is not evidence
         // that the track does not exist, so do not misreport it as HTTP 404.
         if (resolved?.status === 'degraded' || resolved?.mode === 'degraded') {
-          return { kind: 'resolveError', status: 503 };
+          return { kind: 'resolveError', status:503, code:resolved.errorCode, retryable:resolved.retryable };
         }
         targetUrl = resolved && resolved.url;
         const prefix = /^bytes=(\d+)-(\d+)$/i.exec(plan.range || '');
@@ -646,7 +654,10 @@ export function createStreamProxyHandler({
           controller.abort();
           return;
         }
-        timer = setTimeout(() => controller.abort(), remaining);
+        timer = setTimeout(() => {
+          if (!res.headersSent) expireStartup();
+          controller.abort();
+        }, remaining);
       };
       const clearDeadline = () => {
         clearTimeout(timer);
@@ -699,7 +710,7 @@ export function createStreamProxyHandler({
     // 1er intento con caché. Si el upstream falla (URL de audio expirada/403) o
     // hay error de red, se reintenta UNA vez re-resolviendo con URL fresca.
     let r = await attempt(false);
-    if (!res.destroyed && (r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
+    if (!res.destroyed && remainingStartupMs() > 0 && (r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
       r = await attempt(true);
     }
 
@@ -723,7 +734,10 @@ export function createStreamProxyHandler({
       return res.status(502).json({ error: 'La fuente de audio redirigió a un destino no permitido.' });
     }
     if (r.kind === 'notFound') return res.status(404).json({ error: 'No se encontró una fuente de audio.' });
-    if (r.kind === 'resolveError') return res.status(r.status).json({ error: 'No se pudo resolver la pista.' });
+    if (r.kind === 'resolveError') return res.status(r.status).json({
+      error:'No se pudo resolver la pista.',
+      ...(r.code && {code:r.code,retryable:r.retryable !== false}),
+    });
     if (r.kind === 'networkError') return res.status(504).json({ error: 'La fuente de audio no está disponible.' });
     if (r.kind === 'upstreamRangeInvalid') return res.status(502).json({ error: 'La fuente de audio no respetó el rango solicitado.' });
     // upstreamBad tras reintento.
@@ -746,12 +760,13 @@ function watchResponseClose(res, controller) {
   if (res.destroyed && !res.writableEnded) onClose();
 }
 
-function readWithTimeout(reader, timeoutMs, controller) {
+function readWithTimeout(reader, timeoutMs, controller, onTimeout) {
   let timer;
   return Promise.race([
     reader.read(),
     new Promise((_, reject) => {
       timer = setTimeout(() => {
+        onTimeout?.();
         controller?.abort();
         reject(Object.assign(new Error('upstream idle timeout'), { code: 'STREAM_UPSTREAM_IDLE_TIMEOUT' }));
       }, timeoutMs);

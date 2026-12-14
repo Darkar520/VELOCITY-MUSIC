@@ -1,3 +1,4 @@
+import {recommendationCache} from '../feed/recommendationCache.js';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {api} from '../api.js';
 import {cacheTrack, normalizeTrack, trackById} from '../catalog.js';
@@ -5,6 +6,7 @@ import {preferenceKey} from '../feed/tasteProfile.js';
 import {personalizedShelves, recentQueries} from '../feed/personalizedShelves.js';
 import {buildSeedMix, selectSearchSeed, rememberedSearchSeed, MIX_MIN} from '../feed/seededMix.js';
 
+const cache = recommendationCache();
 export function usePersonalizedShelves({rows, prefs, recent, favs, searches, account, loading, offline}) {
   const queryKey = JSON.stringify(recentQueries(searches));
   const key = JSON.stringify([account, preferenceKey(prefs), queryKey]);
@@ -31,12 +33,15 @@ export function usePersonalizedShelves({rows, prefs, recent, favs, searches, acc
     const normalize = raw => (raw || []).filter(t=>t?.id&&t.title&&t.artist).map(normalizeTrack);
     const publish = (query, result) => { if(!disposed)setRemote(previous=>({key,results:{...(previous.key===key?previous.results:{}),[query]:result}})); };
     const run = async query => {
+      const explicit = rememberedSearchSeed(query, account);
+      const cacheKey = JSON.stringify([key,query,explicit?.id]);
+      const cached = cache.get(cacheKey);
+      if (!retry && cached) { publish(query,cached); return; }
       const controller = new AbortController();
       controllers.push(controller);
       const timer = setTimeout(() => controller.abort(), 45000);
       timers.push(timer);
       try {
-        const explicit = rememberedSearchSeed(query, account);
         let candidates = [];
         if (!explicit) candidates = normalize(await api.search(query, controller.signal));
         if(disposed||controller.signal.aborted)return;
@@ -51,6 +56,7 @@ export function usePersonalizedShelves({rows, prefs, recent, favs, searches, acc
         });
         if(disposed||controller.signal.aborted)return;
         selection.tracks.forEach(cacheTrack);
+        if (selection.tracks.length===MIX_MIN) cache.put(cacheKey,selection);
         publish(query,selection.tracks.length===MIX_MIN?selection:{error:true,seed});
       } catch { if(!disposed)publish(query,{error:true}); }
       finally { clearTimeout(timer); }

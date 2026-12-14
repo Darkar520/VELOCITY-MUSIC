@@ -10,7 +10,6 @@
 export { APP_VERSION } from '../../shared/version.js';
 
 export const CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
   :root {
     --bg-0:#04060a; --bg-1:#080c12; --surf-0:#0b0f16; --surf-1:#10151e; --surf-2:#161c27;
     --line:#ffffff10; --line-soft:#ffffff08;
@@ -85,6 +84,12 @@ export const CSS = `
   .btn-tap:hover { transform: translateY(-1px); }
   .btn-tap:active { transform:scale(.9); }
   .glass { backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
+  @media (hover: none) { .glass { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } }
+  @media (hover: none) {
+    .profile-glow { display:none; }
+    .media-actions .glass { backdrop-filter:none; -webkit-backdrop-filter:none; }
+    .media-card .media-actions button { box-shadow:none !important; }
+  }
   .press { transition: transform .12s ease; }
   .press:active { transform: scale(.97); }
   .media-card { position:relative; }

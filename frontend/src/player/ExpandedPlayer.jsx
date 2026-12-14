@@ -1,3 +1,4 @@
+import {ProgressBar} from './ProgressBar.jsx';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api } from '../api.js';
 import * as offline from '../offline.js';
@@ -13,14 +14,36 @@ import { DeviceChip } from './DeviceChip.jsx';
 import './lyrics.css';
 import { translateRecord } from '../lyricsTranslation.js';
 
-export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
-  vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, glow, compact, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
-  const [showLyrics, setShowLyrics] = useState(false);
-  const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
-  const [translationState, setTranslationState] = useState({ status: 'idle' });
-  const pageVisible = usePageVisible();
-  // iOS no permite controlar el volumen por software (solo botones físicos).
-  const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
+function AmbientColor({track,onColor}) {
+  // Color dominante de la portada actual. useDominantColor asume recibir la
+  // imagen por el proxy propio (/img?u=…, mismo origen) para que el canvas no
+  // quede "tainted" y getImageData funcione (ver hooks.js). El enrutado lo hace
+  // hiResCover(): track.cover llega en CRUDO (lh3.googleusercontent.com,
+  // i.ytimg.com…), y con un origen cruzado getImageData lanza SecurityError
+  // siempre → el ambiente caía sistemáticamente al acento del tema.
+  // Reutilizar la misma imagen que CoverSwipe en móvil y escritorio.
+  const dominantColor = useDominantColor(hiResCover(bestCoverFor(track?.id, track?.cover), 900));
+  useEffect(() => { onColor({id:track.id, color:dominantColor}); }, [track.id,dominantColor,onColor]);
+  return null;
+}
+
+export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
+  const {open,track,desktop,compact,glow,T,onClose} = props;
+  const [art, setArt] = useState(null);
+  const [lyricsCache] = useState(() => new Map());
+  const [retained,setRetained] = useState(open);
+  React.useLayoutEffect(() => {
+    if (open) { setRetained(true); return; }
+    if (!retained) return;
+    // Fallback when reduced motion or an interrupted transition suppresses transitionend.
+    const timer = setTimeout(() => setRetained(false), desktop ? 380 : 460);
+    return () => clearTimeout(timer);
+  }, [open,retained,desktop]);
+  function finishClose(event) {
+    if (!open && event.target===event.currentTarget && event.propertyName===(desktop?'opacity':'transform')) {
+      setRetained(false);
+    }
+  }
   // Deslizar hacia abajo para minimizar (solo móvil, si el panel está arriba del todo).
   const swipeStartY = useRef(null);
   const swipeScrollTop = useRef(0);
@@ -32,29 +55,64 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     swipeStartY.current = null;
     if (!desktop && startedAtTop && dy > 90) onClose();
   };
-  const [lyricState, setLyricState] = useState({ status:'idle', synced:[], plain:[] });
+  if (!track) return null;
+  const dominantColor = art?.id === track.id ? art.color : null;
+  const ambientR = dominantColor?.r ?? parseInt(T.accent.slice(1,3),16);
+  const ambientG = dominantColor?.g ?? parseInt(T.accent.slice(3,5),16);
+  const ambientB = dominantColor?.b ?? parseInt(T.accent.slice(5,7),16);
+  const ambientRgba = (a) => `rgba(${ambientR},${ambientG},${ambientB},${a})`;
+  const glowF = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
+  const pad = compact ? 'calc(env(safe-area-inset-top, 14px) + 18px) 22px calc(env(safe-area-inset-bottom, 16px) + 26px)' : '52px 26px 36px';
+  const panelStyle = desktop ? { position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', background:`radial-gradient(120% 90% at 50% -10%, ${ambientRgba(glowF * .5)}, transparent 58%), var(--bg-0)`, fontFamily:'Inter,sans-serif' } : {
+    position:'absolute', inset:0, width:'100%', background: `radial-gradient(130% 80% at 50% 0%, ${ambientRgba(glowF * .44)}, transparent 60%), var(--bg-0)`, pointerEvents:open?'auto':'none',
+    transform: open ? 'translateY(0)' : 'translateY(100%)', opacity: open ? 1 : 0,
+    transition:'transform .46s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
+    zIndex:90, display:'flex', flexDirection:'column', padding:pad, overflowY:'auto',
+    boxSizing:'border-box', touchAction:'pan-y',
+  };
+  return (
+      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
+        {(open || retained) && <><AmbientColor track={track} onColor={setArt} />
+          <PlayerContent key={track.id} lyricsCache={lyricsCache} {...props} glowF={glowF} ambientRgba={ambientRgba} /></>}
+      </div>
+  );
+});
+
+function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
+  vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
+  const cachedLyrics = lyricsCache.get(track.id);
+  const [translationState, setTranslationState] = useState(() =>
+    cachedLyrics?.translations.get(cachedLyrics.language) ?? { status:'idle' });
+  const pageVisible = usePageVisible();
+  // iOS no permite controlar el volumen por software (solo botones físicos).
+  const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
+  const [lyricState, setLyricState] = useState(() => cachedLyrics?.lyrics ?? { status:'idle', synced:[], plain:[] });
   const lyricBoxRef = useRef(null);
   const [lyricViewportHeight, setLyricViewportHeight] = useState(0);
-  // Tiempo de alta frecuencia para la sincronía de la letra.
-  // El evento timeUpdate del <audio> solo dispara ~4 veces/seg, lo que hace que
-  // el resaltado vaya a saltos. Aquí leemos currentTime a ~15 Hz mientras la
-  // letra está abierta y reproduciendo, para un seguimiento fluido y preciso.
-  const [lyricTime, setLyricTime] = useState(0);
-  // Reloj de progreso: del store SOLO mientras el player está abierto (si no,
-  // este árbol completo se re-renderizaría ~4 veces/seg estando oculto).
-  // La prop `time` (tests / llamantes explícitos) tiene prioridad.
-  const sTime = usePlayerStore((s) => (open && pageVisible ? s.time : null));
-  const time = timeProp ?? sTime ?? 0;
-  // ~5 Hz basta para resaltar línea; 15 Hz re-renderizaba todo el player (lag).
-  useEffect(() => {
-    if (!open || !pageVisible || !showLyrics || !playing) return;
-    const read = () => { const a = audioRef?.current; if (a) setLyricTime(a.currentTime || 0); };
-    read();
-    const id = setInterval(read, 200);
-    return () => clearInterval(id);
-  }, [showLyrics, pageVisible, open, audioRef, playing, track?.id]);
-  // Tiempo efectivo: el de alta frecuencia si la letra está abierta, si no el prop.
-  const effTime = showLyrics && playing ? lyricTime : time;
+  // Only changes to the current line should repaint lyrics or album art.
+  const lineAt = React.useCallback(time => {
+    const lines = lyricState.synced || [];
+    let low = 0, high = lines.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (lines[middle].t <= time + lyricOffset) low = middle + 1;
+      else high = middle;
+    }
+    return low - 1;
+  }, [lyricState.synced, lyricOffset]);
+  const followAudio = open && pageVisible && showLyrics && playing && !!audioRef?.current && timeProp == null;
+  const storeLine = usePlayerStore(s =>
+    (desktop || showLyrics) && pageVisible && !followAudio ? lineAt(timeProp ?? s.time) : -1);
+  // Sample on the Play render itself. Subsequent ticks notify React only when the line changes.
+  const subscribe = React.useCallback(notify => {
+    if (!followAudio) return () => {};
+    const timer = setInterval(notify,200);
+    return () => clearInterval(timer);
+  },[followAudio]);
+  const activeLyric = React.useSyncExternalStore(subscribe, () =>
+    followAudio ? lineAt(audioRef.current?.currentTime ?? 0) : storeLine);
   useEffect(() => {
     const box = lyricBoxRef.current;
     if (!open || !box) return;
@@ -71,25 +129,11 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     observer.observe(box);
     return () => observer.disconnect();
   }, [open, desktop, showLyrics, track?.id]);
-  // Color dominante de la portada actual. useDominantColor asume recibir la
-  // imagen por el proxy propio (/img?u=…, mismo origen) para que el canvas no
-  // quede "tainted" y getImageData funcione (ver hooks.js). El enrutado lo hace
-  // hiResCover(): track.cover llega en CRUDO (lh3.googleusercontent.com,
-  // i.ytimg.com…), y con un origen cruzado getImageData lanza SecurityError
-  // siempre → el ambiente caía sistemáticamente al acento del tema.
-  // Reutilizar la misma imagen que CoverSwipe en móvil y escritorio.
-  const dominantColor = useDominantColor(hiResCover(bestCoverFor(track?.id, track?.cover), 900));
-  const ambientHex = dominantColor?.hex || T.accent;
-  const ambientR = dominantColor?.r ?? parseInt(T.accent.slice(1,3),16);
-  const ambientG = dominantColor?.g ?? parseInt(T.accent.slice(3,5),16);
-  const ambientB = dominantColor?.b ?? parseInt(T.accent.slice(5,7),16);
-  const ambientRgba = (a) => `rgba(${ambientR},${ambientG},${ambientB},${a})`;
 
   // Al abrir el player: mostrar la carátula por defecto.
   // El usuario cambia a letras manualmente con el toggle.
   useEffect(() => {
     if (open) setShowLyrics(false);
-    if (!open) setShowLyrics(false);
   }, [open, desktop, track?.id]);
 
   // Cargar letra SIEMPRE que el player esté abierto (no solo al tab Letra).
@@ -98,6 +142,13 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     if (!open || !track?.id) return;
     let cancel = false;
     const trackId = track.id;
+    const hit = lyricsCache.get(trackId);
+    if (hit) {
+      lyricsCache.delete(trackId);
+      lyricsCache.set(trackId,hit);
+      setLyricState(hit.lyrics);
+      return;
+    }
     setLyricState({ status: 'loading', synced: [], plain: [] });
 
     const base = {
@@ -123,12 +174,16 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
         setLyricState({ status: 'none', synced: [], plain: [] });
         return;
       }
-      setLyricState({
+      const lyrics = {
         status: 'ok',
         synced,
         plain: plain.length ? plain : toPlainLines(fromSync),
         source: d.source || 'api',
-      });
+      };
+      lyricsCache.delete(trackId);
+      lyricsCache.set(trackId,{lyrics,translations:new Map()});
+      if (lyricsCache.size>5) lyricsCache.delete(lyricsCache.keys().next().value);
+      setLyricState(lyrics);
       // Guardar letras para offline siempre que estén disponibles
       if (synced.length || plain.length) {
         offline.saveLyrics(trackId, {
@@ -183,8 +238,15 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
 
   const translationKey = JSON.stringify((lyricState.synced.length ? lyricState.synced.map(line => line.text) : lyricState.plain));
   useEffect(() => {
-    setTranslationState({ status: 'idle' });
     if (!open || lyricState.status !== 'ok' || !track?.id) return;
+    const entry = lyricsCache.get(track.id);
+    if (entry?.lyrics !== lyricState) return;
+    const saved = entry.translations.get(entry.language);
+    if (saved?.sourceText === translationKey) {
+      setTranslationState(saved);
+      return;
+    }
+    setTranslationState({ status: 'idle' });
     let cancelled = false;
     const controller = new AbortController();
     (async () => {
@@ -196,6 +258,11 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
       try {
         const translation = await translateRecord(record, api, controller.signal);
         if (cancelled) return;
+        // The translation service chooses the target from the source text.
+        if (translation.status==='ready' && !translation.upgradePending) {
+          entry.language=translation.targetLanguage;
+          entry.translations.set(entry.language,translation);
+        }
         setTranslationState(translation);
         await offline.saveLyrics(track.id, { translation });
       } catch {
@@ -203,7 +270,7 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
       }
     })();
     return () => { cancelled = true; controller.abort(); };
-  }, [open, track?.id, lyricState.status, translationKey]);
+  }, [open, track?.id, lyricState, translationKey, lyricsCache]);
 
   const translationStatus = translationState.status === 'ready'
     ? `Traducción automática · ${translationState.targetLanguage === 'es' ? 'Español' : 'English'}`
@@ -225,12 +292,6 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     {translationOn && <span className="lyrics-visually-hidden" role="status" aria-live="polite">{translationStatus}</span>}
   </>;
 
-  const activeLyric = useMemo(() => {
-    if (!lyricState.synced || !lyricState.synced.length) return -1;
-    let idx = -1;
-    for (let i = 0; i < lyricState.synced.length; i++) { if (lyricState.synced[i].t <= effTime + lyricOffset) idx = i; else break; }
-    return idx;
-  }, [lyricState, effTime, lyricOffset]);
 
   useEffect(() => {
     if ((!desktop && !showLyrics) || lyricState.status !== 'ok' || !lyricState.synced.length || !lyricBoxRef.current) return;
@@ -248,35 +309,11 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
     }
   }, [activeLyric, desktop, lyricState.status, lyricState.synced.length, lyricViewportHeight, showLyrics, track?.id, translationOn, translationState.status]);
 
-  if (!track) return null;
-  const pct = dur > 0 ? (time / dur) * 100 : 0;
-  const glowF = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
   // La carátula debe caber por ANCHO y por ALTO. Antes en móvil solo se acotaba
   // por ancho (80vw), así que en apaisado o en pantallas bajas desbordaba y
   // empujaba los controles fuera de la vista. El término 46vh lo impide sin
   // reducir el tamaño en vertical, que es el caso habitual.
   const art = desktop ? 'clamp(170px, 32vh, 300px)' : 'min(80vw, 46vh, 360px)';
-  const pad = compact ? 'calc(env(safe-area-inset-top, 14px) + 18px) 22px calc(env(safe-area-inset-bottom, 16px) + 26px)' : '52px 26px 36px';
-
-  const panelBg = desktop
-    ? `radial-gradient(130% 85% at 50% 0%, ${ambientRgba(glowF * .43)}, transparent 62%), var(--surf-0)`
-    : `radial-gradient(130% 80% at 50% 0%, ${ambientRgba(glowF * .44)}, transparent 60%), var(--bg-0)`;
-
-  const panelStyle = desktop ? {
-    position:'fixed', top:'50%', left:'50%', transform:`translate(-50%,-50%) scale(${open?1:.95})`,
-    width:'min(440px, 92vw)', maxHeight:'94vh', background: panelBg,
-    border:'1px solid var(--line)', borderRadius:30, boxShadow:'0 40px 110px #000e',
-    opacity: open?1:0, pointerEvents: open?'auto':'none',
-    transition:'transform .42s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
-    zIndex:90, display:'flex', flexDirection:'column', padding:'22px 26px 26px', overflow:'hidden',
-  } : {
-    position:'absolute', inset:0, width:'100%', background: panelBg,
-    transform: open ? 'translateY(0)' : 'translateY(100%)', opacity: open ? 1 : 0,
-    transition:'transform .46s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
-    zIndex:90, display:'flex', flexDirection:'column', padding:pad, overflowY:'auto',
-    boxSizing:'border-box', touchAction:'pan-y',
-  };
-
   // ─────────── LAYOUT DESKTOP (estilo Spotify, pantalla completa) ───────────
   if (desktop) {
     // La portada ocupa su propia columna. La información de la pista y sus
@@ -293,7 +330,7 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
       </div>
     );
     return (
-      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} style={{ position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', background:`radial-gradient(120% 90% at 50% -10%, ${ambientRgba(glowF * .5)}, transparent 58%), var(--bg-0)`, fontFamily:'Inter,sans-serif' }}>
+      <>
         {/* Halo ambiental único, fuera del grid de portada/letra: nunca adquiere
             los límites rectangulares de una columna. Alfas y opacidad por encima
             del umbral de percepción también EN PAUSA (regresión: con .18*.3 el
@@ -353,15 +390,7 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
             información y acciones de la pista quedan en la columna izquierda,
             el transporte centrado y la salida/volumen a la derecha. */}
         <div style={{ position:'relative', zIndex:1, flexShrink:0, padding:'16px clamp(24px,5vw,64px) 28px', display:'flex', flexDirection:'column', gap:18 }}>
-          <div style={{ display:'flex', alignItems:'center', gap:16 }}>
-            <span style={{ fontSize:11, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:44, textAlign:'right' }}>{fmt(time)}</span>
-            <div style={{ position:'relative', flex:1, height:18, display:'flex', alignItems:'center' }}>
-              <div style={{ position:'absolute', left:0, right:0, height:5, background:'var(--surf-2)', borderRadius:99 }} />
-              <div style={{ position:'absolute', left:0, top:'50%', transform:'translateY(-50%)', height:5, width:`${pct}%`, background:grad(T,90), borderRadius:99, boxShadow:`0 0 10px ${hex2rgba(T.accent,.6)}`, transition:'width .12s linear' }} />
-              <input type="range" min="0" max={dur||100} step="0.1" value={time} aria-label="Progreso" onChange={e => seek(+e.target.value)} style={{ position:'absolute', inset:0, width:'100%', height:'100%', margin:0, opacity:0, cursor:'pointer' }} />
-            </div>
-            <span style={{ fontSize:11, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:44, textAlign:'left' }}>{fmt(dur)}</span>
-          </div>
+          <ProgressBar variant="desktop" T={T} time={timeProp} dur={dur} seek={seek}/>
           <div style={{ display:'grid', gridTemplateColumns:'minmax(200px,1fr) auto minmax(190px,1fr)', alignItems:'center', gap:'clamp(16px,3vw,32px)', minHeight:56 }}>
             <div style={{ display:'flex', alignItems:'center', gap:14, minWidth:0 }}>
               <div style={{ minWidth:0, flex:'1 1 auto' }}>
@@ -381,14 +410,12 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
             </div>
           </div>
         </div>
-      </div>
+      </>
     );
   }
 
   return (
     <>
-      {desktop && <div onClick={onClose} style={{ position:'fixed', inset:0, background:'#04060ad9', backdropFilter:'blur(10px)', WebkitBackdropFilter:'blur(10px)', opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .3s ease', zIndex:89 }} />}
-      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
         {!desktop && <div style={{ width:44, height:5, borderRadius:99, background:'var(--surf-2)', margin:'0 auto 12px', flexShrink:0 }} />}
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexShrink:0 }}>
           <button aria-label="Cerrar" onClick={onClose} className="btn-tap glass" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:38, height:38, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.ChevD c="var(--txt-1)" sz={18} /></button>
@@ -448,14 +475,7 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
           </div>
         </div>
 
-        <div style={{ marginBottom:20, flexShrink:0 }}>
-          <div style={{ position:'relative', height:16, display:'flex', alignItems:'center', marginBottom:4 }}>
-            <div style={{ position:'absolute', left:0, right:0, height:5, background:'var(--surf-2)', borderRadius:99 }} />
-            <div style={{ position:'absolute', left:0, top:'50%', transform:'translateY(-50%)', height:5, width:`${pct}%`, background:grad(T,90), borderRadius:99, boxShadow:`0 0 10px ${hex2rgba(T.accent,.6)}`, transition:'width .12s linear' }} />
-            <input type="range" min="0" max={dur||100} step="0.1" value={time} aria-label="Progreso" onChange={e => seek(+e.target.value)} style={{ position:'absolute', inset:0, width:'100%', height:'100%', margin:0 }} />
-          </div>
-          <div style={{ display:'flex', justifyContent:'space-between', fontSize:10, color:'var(--txt-2)', fontWeight:700, fontFamily:'monospace' }}><span>{fmt(time)}</span><span>{fmt(dur)}</span></div>
-        </div>
+        <ProgressBar variant="mobile" T={T} time={timeProp} dur={dur} seek={seek}/>
 
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:18, flexShrink:0 }}>
           <button aria-label="Aleatorio" onClick={() => setShuffle(s=>!s)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: shuffle ? 1 : .3 }}><Icon.Shuf c={shuffle ? T.accent : 'var(--txt-1)'} sz={18} /></button>
@@ -481,10 +501,6 @@ export function ExpandedPlayer({ open, onClose, track, playing, togglePlay, next
             <Icon.Queue c={T.accent} sz={16} /> En cola
           </button>
         </div>
-      </div>
     </>
   );
 }
-
-// ═══════════════════════════════════════════════════════════════
-// DETAIL VIEW — artista / álbum (metadatos reales de YouTube Music)

@@ -9,6 +9,9 @@ import { saveLocal } from './storage.js';
 import { readSnapshot } from './playerSnapshot.js';
 
 let priority = () => new Set();
+// Keep read recency without reinserting or reordering the live catalog.
+const recency = new Map();
+let sequence = 0;
 let notify;
 let queued = false;
 export function connectCatalog(ids, bump) {
@@ -25,7 +28,7 @@ export function subscribeTrack(id, listener) {
 }
 
 export const hasCover = (c) => !!c && c !== FALLBACK_COVER;
-const isDataUrl = (c) => typeof c === 'string' && c.startsWith('data:');
+const isDataUrl = (c) => typeof c === 'string' && (c.startsWith('data:') || c.startsWith('/offline-artwork/'));
 const GOOGLE_ARTWORK_HOST = /(^|\.)googleusercontent\.com$/i;
 
 // El CDN de artwork de Google puede devolver 400 para algunas URLs que
@@ -33,7 +36,7 @@ const GOOGLE_ARTWORK_HOST = /(^|\.)googleusercontent\.com$/i;
 // permite conservar la portada oficial y activar un respaldo por videoId si
 // el upstream falla. Las URLs de otras fuentes quedan intactas.
 function resilientArtworkUrl(url, id) {
-  if (!url || typeof url !== 'string' || !id || url.startsWith('data:') || url.startsWith('blob:')) return url;
+  if (!url || typeof url !== 'string' || !id || isDataUrl(url) || url.startsWith('blob:')) return url;
   // Solo migrar URLs con el formato de artwork de YTM. Esto deja intactas
   // URLs genéricas de Google usadas por integraciones o fixtures antiguos.
   if (!/=w\d+-h\d+|=s\d+/.test(url)) return url;
@@ -68,7 +71,7 @@ export function cacheTrack(t) {
       if (isDataUrl(t.cover)) {
         // keep t.cover
       } else if (isDataUrl(prev.cover) && !isDataUrl(t.cover)) {
-        // 2. No degradar data: offline a HTTPS remota.
+        // 2. No degradar portada offline a HTTPS remota.
         t = { ...t, cover: prev.cover };
       } else if (hasCover(prev.cover) && !hasCover(t.cover)) {
         // 3. Nunca degradar una carátula real ya conocida a vacío.
@@ -80,11 +83,11 @@ export function cacheTrack(t) {
         t = { ...t, cover: prev.cover };
       }
     }
-    _catalog.delete(t.id);
+    recency.set(t.id,{order:++sequence});
     _catalog.set(t.id, t);
     if (notify && !queued && (!prev || Object.keys(t).some(k => t[k] !== prev[k]))) {
       queued = true;
-      queueMicrotask(() => { queued = false; notify(); });
+      setTimeout(() => { queued = false; notify?.(); }, 250);
     }
     _listeners.get(t.id)?.forEach(listener => listener(t));
   }
@@ -105,11 +108,9 @@ export function bestCoverFor(id, fallback) {
 }
 export function cacheTracks(arr) { (arr || []).forEach(cacheTrack); return arr || []; }
 export function trackById(id) {
-  const found = _catalog.get(id);
-  if (!found) return null;
-  _catalog.delete(id);
-  _catalog.set(id, found);
-  return found;
+  const entry = recency.get(id);
+  if (entry) entry.order = ++sequence;
+  return _catalog.get(id) || null;
 }
 export const allCached = () => [..._catalog.values()];
 
@@ -136,6 +137,7 @@ export function saveMeta(protectedIds = priority()) {
     const { url, streamUrl, ...meta } = track;
     (protectedIds.has(id) ? pinned : discovery).push(meta);
   }
+  if (discovery.length + pinned.length > 500) discovery.sort((a,b)=>recency.get(a.id).order - recency.get(b.id).order);
   return saveLocal('velocity.meta', [...discovery.slice(Math.max(0, discovery.length + pinned.length - 500)), ...pinned]);
 }
 
@@ -168,10 +170,11 @@ export function normalizeTrack(t) {
     // No usar FALLBACK_COVER aquí: es un data: URL que saveMeta borra a '',
     // dejando pistas sin carátula tras persistir.
     cover: resilientArtworkUrl(rawCover, t.id),
-    durationSeconds: t.durationSeconds || t.duration || 0,
+    durationSeconds: t.durationSeconds || (t.durationMs > 0 ? t.durationMs / 1000 : t.duration || 0),
   };
   n.url = api.streamUrl({
     artist: n.artist, title: n.title, id: n.id,
+    durationSeconds: n.durationSeconds,
     // SoundCloud: pasar la URL directa para evitar la resolución con yt-dlp.
     stream: (t.source === 'soundcloud' && t.streamUrl) ? t.streamUrl : undefined,
   });

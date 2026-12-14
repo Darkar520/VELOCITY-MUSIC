@@ -1,3 +1,4 @@
+import { forPlayback } from '../../../shared/playbackBudget.js';
 import { isManualOffline, isEffectivelyOffline, useConnectionStore } from '../store/connectionStore.js';
 import { planContinuation, queueStep } from '../audio/queueStep.js';
 import { persistAudioEvent } from '../playerSnapshot.js';
@@ -30,8 +31,8 @@ const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', St
 // A user action, lost audio focus, cancellation or an expired login must win.
 const skippableSourceErrors = new Set([
   'YT_PREMIUM_REQUIRED', 'YT_VIDEO_UNAVAILABLE', 'YT_GEO_RESTRICTED',
-  'YT_EXTRACTOR_TIMEOUT', 'NO_PLAYABLE_SOURCE', 'PLAYBACK_PREPARE_NETWORK_TIMEOUT',
-  'YT_RESOLUTION_CANCELLED',
+  'YT_EXTRACTOR_TIMEOUT', 'NO_PLAYABLE_SOURCE', 'YT_NO_PLAYABLE_SOURCE',
+  'YT_AUTH_REQUIRED', 'YT_FORMAT_UNAVAILABLE', 'YT_UPSTREAM_FORBIDDEN', 'YT_EXTRACTOR_UNKNOWN',
 ]);
 
 // getAllKeys is fast but cannot prove the audio itself is readable. Check
@@ -133,6 +134,10 @@ export function usePlaybackController(deps) {
   const ensureStreamFnRef = useRef(async () => {});
   const automaticTrackRef = useRef(null);
   const automaticTrailRef = useRef([]);
+  const resetAutomatic = useCallback(() => {
+    automaticTrackRef.current = null;
+    automaticTrailRef.current = [];
+  }, []);
   const resolveAbortRef = useRef(null);
   const playGenRef = useRef(0);
   const prefetchedRef = useRef(new Set());
@@ -183,6 +188,7 @@ export function usePlaybackController(deps) {
   // Registrar effect ctx en el store cada render (refs mutables).
   // Keep epoch, pending seek and play cancellation on ONE context across renders.
   Object.assign(effectCtxRef.current, {
+    resetAutomatic,
     audioRef,
     selfPauseRef,
     playingRef,
@@ -198,6 +204,7 @@ export function usePlaybackController(deps) {
     canPlay: () => mountedRef.current && canStartPlayback(getMachine()),
     ensureStream: (trackId) => { ensureStreamFnRef.current(trackId); },
     onPlayOk: (a) => {
+      resetAutomatic();
       const machine = getMachine();
       const tid = machine.trackId;
       if (machine.intent === 'play' && machine.focus !== 'yielded') {
@@ -300,6 +307,7 @@ export function usePlaybackController(deps) {
     title: nt.title,
     id: nt.id,
     quality: qParam,
+    ...(nt.durationSeconds > 0 && {durationSeconds:Number(nt.durationSeconds)}),
     stream: (nt.source === 'soundcloud' && nt.stream) ? nt.stream : undefined,
   }), []);
 
@@ -335,6 +343,7 @@ export function usePlaybackController(deps) {
       || (trackRef.current?.id === trackId ? trackRef.current : null)
       || (playSnapRef.current?.id === trackId ? playSnapRef.current : null);
     resolveAbortRef.current?.abort();
+    const startedAt = performance.now();
     const resolveController = new AbortController();
     resolveAbortRef.current = resolveController;
     try {
@@ -463,12 +472,13 @@ export function usePlaybackController(deps) {
       }
       if (resolveController.signal.aborted) return;
       if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
+      url = forPlayback(url, performance.now() - startedAt);
       setTrack((prev) => (prev && prev.id === trackId ? { ...prev, url } : { ...t, url }));
       signFailRef.current = { id: null, n: 0 };
       dispatchAudio({ type: 'STREAM_READY', trackId, url });
     } catch (err) {
       if (err?.name === 'AbortError' || resolveController.signal.aborted || !mountedRef.current) return;
-      if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
+      if (getMachine().trackId !== trackId || !canStartPlayback(getMachine())) return;
       signFailRef.current = { id: null, n: 0 };
       setLoadingAudio?.(false);
       if (err?.status === 401) {
@@ -484,7 +494,7 @@ export function usePlaybackController(deps) {
           errorMessage: detail,
         }).catch(() => {});
         const trail = automaticTrailRef.current;
-        if (automaticTrackRef.current === trackId && skippableSourceErrors.has(err?.code) &&
+        if (automaticTrackRef.current === trackId && err?.status !== 0 && skippableSourceErrors.has(err?.code) &&
             canStartPlayback(getMachine()) && !isEffectivelyOffline() && navigator.onLine !== false &&
             trail.length < 4 && !trail.includes(trackId) &&
             nextTrackActionRef?.current?.({automatic:true, skip:[...trail, trackId]})) {
@@ -752,6 +762,7 @@ export function usePlaybackController(deps) {
   ]);
 
   const togglePlay = useCallback(() => {
+    resetAutomatic();
     if (!track) return;
     if (getMachine().intent === 'play' || playingRef.current || playing) {
       cancelPlaybackStartMeasurement();
@@ -779,7 +790,7 @@ export function usePlaybackController(deps) {
       position: pos, duration: track.durationSeconds || 0,
       playing: true, deviceName: navigator.userAgent.includes('Mobile') ? 'Móvil' : 'Web', quality: '',
     });
-  }, [account, track, getMachine, playingRef, playing, dispatchAudio, audioRef]);
+  }, [account, track, getMachine, playingRef, playing, dispatchAudio, audioRef, resetAutomatic]);
 
   const orderIds = queue.length ? queue : (track ? [track.id] : []);
 

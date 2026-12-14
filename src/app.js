@@ -1,4 +1,5 @@
 import { clientIpKey } from './lib/clientIp.js';
+import { PLAYBACK_START_MS } from '../shared/playbackBudget.js';
 import cors from 'cors';
 import express from 'express';
 import compression from 'compression';
@@ -72,7 +73,7 @@ export function createApp(deps = {}) {
     cache = new StreamCache(),
     catalogImpl,
     catalogTimeoutMs = 20000,
-    resolveTimeoutMs = 30000,
+  resolveTimeoutMs = PLAYBACK_START_MS,
     extractorImpl,
     artistImpl = null,
     albumImpl = null,
@@ -236,7 +237,7 @@ export function createApp(deps = {}) {
       if (/\/assets\/.+\.(js|css|woff2?|png|jpe?g|svg|gif|webp)$/i.test(p)) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       // App shell y service worker → siempre revalidar para recibir versiones nuevas.
-      } else if (/\/(index\.html|sw\.js|manifest\.webmanifest)$/i.test(p)) {
+      } else if (/\/(index\.html|sw\.js|manifest\.webmanifest|downloads-db\.js|downloads-worker\.js|offline-artwork\.js)$/i.test(p)) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       }
     },
@@ -398,20 +399,32 @@ export function createApp(deps = {}) {
   const priority = createAudioPriority(playbackMetrics ? sample => console.log('[staging-queue]', JSON.stringify(sample)) : null);
   const doResolve = (params, opts = {}) => {
     const deadline = Date.now() + (opts.timeoutMs ?? resolveTimeoutMs);
-    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    // The resolver owns the deadline. A later watchdog only releases stuck work.
+    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now() + 1500));
     const combined = opts.signal ? AbortSignal.any([signal, opts.signal]) : signal;
-    return priority(opts.download ? 'download' : 'resolve', !!opts.background, combined, () => resolveAudio(params, {
-      cache,
-      mode: getActiveMode(),
-      extractorImpl: opts.preferComplete && extractorImpl
-        ? (args, options) => extractorImpl(args, {...options, preferComplete:true, refreshMetadata:!!opts.forceRefresh})
-        : extractorImpl,
-      deezerExtractorImpl: activeDeezerExtractor,
-      catalogImpl,
-      timeoutMs: Math.max(1, deadline - Date.now()),
-      forceRefresh: !!opts.forceRefresh,
-      signal: combined,
-    }));
+    const expired = () => new ResolveError(503, 'Se agotó el tiempo de resolución.', {
+      code:'YT_EXTRACTOR_TIMEOUT', retryable:true,
+    });
+    const run = () => {
+      if (Date.now() >= deadline) throw expired();
+      return resolveAudio(params, {
+        cache,
+        mode: getActiveMode(),
+        extractorImpl: opts.preferComplete && extractorImpl
+          ? (args, options) => extractorImpl(args, {...options, preferComplete:true, refreshMetadata:!!opts.forceRefresh})
+          : extractorImpl,
+        deezerExtractorImpl: activeDeezerExtractor,
+        catalogImpl,
+        timeoutMs: Math.max(1, deadline - Date.now()),
+        forceRefresh: !!opts.forceRefresh,
+        signal: combined,
+      });
+    };
+    return priority(opts.download ? 'download' : 'resolve', !!opts.background, combined, run)
+      .catch(err => {
+        if (combined.reason?.name === 'TimeoutError') throw expired();
+        throw err;
+      });
   };
 
   // Caché de búsqueda en memoria (resultados, no audio). TTL 5 minutos, máx 200 entradas.
@@ -759,6 +772,10 @@ export function createApp(deps = {}) {
   });
 
   // ---- Resolución de audio (requiere JWT: fetch del cliente, no <audio>) ----
+  const trackDuration = query => {
+    const n = Number(query.durationSeconds);
+    return Number.isFinite(n) && n > 0 ? {durationSeconds:n} : {};
+  };
   const resolveHandler = async (req, res) => {
     const mode = getActiveMode();
     const stream = String(req.query.stream || '').trim() || undefined;
@@ -777,6 +794,7 @@ export function createApp(deps = {}) {
         stream,
         videoId,
         quality,
+        ...trackDuration(req.query),
       }, {background:true});
       if (result.status === 302) {
         firstBlock?.warm(result.url);
@@ -812,6 +830,7 @@ export function createApp(deps = {}) {
         id: String(req.query.id || '').trim() || undefined,
         quality: String(req.query.quality || '').trim() || undefined,
         stream: String(req.query.stream || '').trim() || undefined,
+        ...trackDuration(req.query),
       };
       const { exp, sig } = signStreamParams(params, streamSecret);
       return res.json({ exp, sig });
@@ -834,6 +853,7 @@ export function createApp(deps = {}) {
         id: String(req.query.id || '').trim() || undefined,
         quality: String(req.query.quality || '').trim() || undefined,
         stream: String(req.query.stream || '').trim() || undefined,
+        ...trackDuration(req.query),
       };
       const playbackMode = String(req.query.playbackMode || 'proxy');
       if (!['proxy', 'direct-experimental', 'auto'].includes(playbackMode)) {
@@ -882,7 +902,8 @@ export function createApp(deps = {}) {
       }
       const background = ['download','prefetch','url-only'].includes(req.query.purpose);
       const recovery = req.query.purpose === 'recovery';
-      const timeoutMs = Math.min(resolveTimeoutMs, background ? 18000 : 9000);
+    // Reserve a second for transport and a typed response to the browser.
+    const timeoutMs = Math.min(resolveTimeoutMs, background ? 18000 : PLAYBACK_START_MS - 1000);
       const abortController = new AbortController();
       const abortOnDisconnect = () => abortController.abort();
       const onResponseClose = () => {
@@ -902,7 +923,7 @@ export function createApp(deps = {}) {
           const { exp, sig } = signStreamParams(params, streamSecret);
           const provider = result.provider || 'youtube';
           const proxyQuery = new URLSearchParams({ transport: '2' });
-          for (const key of ['artist', 'title', 'id', 'quality', 'stream']) {
+          for (const key of ['artist', 'title', 'id', 'quality', 'stream','durationSeconds']) {
             if (params[key]) proxyQuery.set(key, String(params[key]));
           }
           proxyQuery.set('exp', String(exp));

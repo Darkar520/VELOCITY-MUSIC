@@ -1,3 +1,4 @@
+import {recommendationCache} from '../feed/recommendationCache.js';
 import React, {useEffect, useState} from 'react';
 import {api} from '../api.js';
 import {normalizeTrack} from '../catalog.js';
@@ -19,10 +20,14 @@ async function seedFor(query, account, signal) {
 
 // Keep the provider order. Local mixes have their own section and must
 // never be used to pad a short or unavailable Up Next response.
+const cache = recommendationCache();
 function UpNext({query, account, goMix, ...controls}) {
-  const [result, setResult] = useState(null);
+  const cacheKey = JSON.stringify([account,query,rememberedSearchSeed(query,account)?.id]);
+  const [result, setResult] = useState(()=>cache.get(cacheKey));
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    const cached = cache.get(cacheKey);
+    if (cached && !retry) { setResult(cached); return; }
     const controller = new AbortController();
     const {signal} = controller;
     const timer = setTimeout(() => { controller.abort(); setResult({tracks:[]}); }, 15000);
@@ -40,10 +45,12 @@ function UpNext({query, account, goMix, ...controls}) {
     }
     resolve().catch(() => []).then(tracks => {
       clearTimeout(timer);
-      if (!signal.aborted) setResult({tracks});
+      if (signal.aborted) return;
+      if (tracks.length) cache.put(cacheKey,{tracks});
+      setResult({tracks});
     });
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, account, retry]);
+  }, [query, account, retry, cacheKey]);
   if (!result) return <p role="status">Buscando recomendaciones de YouTube Music…</p>;
   const {tracks} = result;
   if (!tracks.length) return <p role="status">No hay recomendaciones para «{query}» en este momento.{' '}

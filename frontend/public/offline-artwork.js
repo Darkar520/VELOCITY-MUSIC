@@ -11,7 +11,9 @@
     try {
       const url = new URL(value, root.location?.origin || 'https://velocity.invalid');
       if (url.pathname !== '/img') return null;
+      const href = url.href;
       const image = new URL(url.searchParams.get('u'));
+      const original = image.pathname;
       if (!['http:', 'https:'].includes(image.protocol)) return null;
       if (/(^|\.)(googleusercontent\.com|ggpht\.com)$/i.test(image.hostname)) {
         image.pathname = image.pathname.replace(/=w\d+-h\d+/, '=wSIZE-hSIZE').replace(/=s\d+/, '=sSIZE');
@@ -22,15 +24,20 @@
       const id = url.searchParams.get('id');
       url.searchParams.delete('id');
       url.searchParams.sort();
-      const dimensions = new URL(new URL(value, root.location?.origin || 'https://velocity.invalid').searchParams.get('u')).pathname.match(/=w(\d+)-h(\d+)|=s(\d+)|(\d+)x(\d+)bb/i);
+      const dimensions = original.match(/=w(\d+)-h(\d+)|=s(\d+)|(\d+)x(\d+)bb/i);
       const size = dimensions ? Math.min(Number(dimensions[1] || dimensions[3] || dimensions[4]), Number(dimensions[2] || dimensions[3] || dimensions[5])) : null;
-      return { resource: url.origin + url.pathname + '?' + url.searchParams, id, size };
+      return { href, resource: url.origin + url.pathname + '?' + url.searchParams, id, size };
     } catch { return null; }
   }
   const indexes = new Map();
+  const legacy = new Set();
+  function retainLegacy(name, requests) {
+    legacy.add(name);
+    cacheIndex(name, {keys:async()=>requests});
+  }
   function cacheIndex(name, cache) {
     const found=indexes.get(name);
-    if(found&&Date.now()-found.at<60000)return found.promise;
+    if(found && found.storage===root.caches)return found.promise;
     const promise=cache.keys().then(requests=>{
       const index=new Map();
       for(const request of requests){
@@ -40,7 +47,9 @@
       }
       return index;
     });
-    indexes.set(name,{at:Date.now(),promise});return promise;
+    indexes.set(name,{storage:root.caches,promise});
+    promise.catch(()=>{if(indexes.get(name)?.promise===promise)indexes.delete(name);});
+    return promise;
   }
   async function remember(name,value){
     const saved=indexes.get(name),key=identity(value);
@@ -58,10 +67,10 @@
     try {
       // v1 may contain thumbnails stored under a larger request URL. Keep it
       // available offline, but never trust its size labels for online quality.
-      const names = (await root.caches.keys()).filter(name => name === CACHE || (allowSmaller && name === 'velocity-artwork-v1') || /^velocity-v\d+$/.test(name)).sort((a,b) => Number(b === CACHE) - Number(a === CACHE));
-      for (const name of names) {
+      const names = (await root.caches.keys()).filter(name => name === CACHE || (allowSmaller && name === 'velocity-artwork-v1')).sort((a,b) => Number(b === CACHE) - Number(a === CACHE));
+      for (const name of [...names,...legacy]) {
         const cache = await root.caches.open(name);
-        const exact = await cache.match(new URL(value, root.location?.origin || 'https://velocity.invalid').href);
+        const exact = await cache.match(key.href);
         if (isImage(exact)) return exact;
         const index=await cacheIndex(name,cache);
         const candidates = [...(index.get(key.resource)||[])].sort((a,b)=>(b.size || 0)-(a.size || 0));
@@ -112,7 +121,7 @@
   async function readCover(cover, id) {
     let url = source(cover, id);
     if (!url) return null;
-    if (/^data:image\//i.test(url)) return url.length <= MAX_BYTES * 1.4 ? {cover:url} : null;
+    if (url.startsWith('data:image/')) return {blob:await legacyBlob(url)};
     try {
       const proxy = new URL(url, root.location?.origin || 'https://velocity.invalid');
       if (proxy.pathname === '/img') {
@@ -144,10 +153,7 @@
             if (!response?.ok || Number(response.headers?.get('content-length')) > MAX_BYTES) return null;
             const blob = await response.blob();
             if (!blob.size || blob.size > MAX_BYTES || !/^image\//i.test(blob.type)) return null;
-            const bytes = new Uint8Array(await blob.arrayBuffer());
-            let binary = '';
-            for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-            const result = {cover:`data:${blob.type};base64,${root.btoa(binary)}`};
+            const result = {blob};
             if (response.headers.get('X-Velocity-Artwork-Preview') === '1') result.artworkRetryUrl = url;
             return result;
           })(),
@@ -159,30 +165,48 @@
     pending.set(url, task);
     try { return await task; } finally { pending.delete(url); }
   }
-  async function toDataUrl(cover, id) {
-    return (await readCover(cover, id))?.cover || null;
-  }
-  async function prepare(meta, previous = null) {
-    const merged = { ...previous, ...meta };
-    for (const key of ['title', 'artist', 'album', 'artistId', 'albumId', 'genre', 'durationSeconds']) {
-      if (!meta?.[key] && previous?.[key]) merged[key] = previous[key];
-    }
-    const saved = /^data:image\//i.test(previous?.cover || '') ? previous : merged;
-    const art = /^data:image\//i.test(saved.cover || '') ? {cover:saved.cover}
-      : await readCover(merged.cover || merged.artworkUrl, merged.id);
-    return { ...merged, ...art, artworkStatus: art ? 'ready' : 'pending' };
-  }
-  // A stable same-origin URL lets the OS load artwork after page/blob lifetimes.
-  // Only the lightweight metadata store is read; the route never needs a server.
-  async function respond(id, store) {
-    const meta = await store.getSavedMeta(id);
-    if (!/^data:image\//i.test(meta?.cover || '')) return new Response(null, { status: 404 });
+  async function legacyBlob(value) {
+    if (!value?.startsWith?.('data:image/')) return null;
+    const match=/^data:(image\/[\w.+-]+);base64,([\s\S]+)$/i.exec(value);
     try {
-      const match = /^data:(image\/[\w.+-]+);base64,(.+)$/i.exec(meta.cover);
-      if (!match || match[2].length > MAX_BYTES * 1.4) return new Response(null, { status: 404 });
-      const bytes = Uint8Array.from(root.atob(match[2]), c => c.charCodeAt(0));
-      return new Response(bytes, { headers: { 'Content-Type': match[1], 'Cache-Control': 'no-store' } });
-    } catch { return new Response(null, { status: 404 }); }
+      if (match) {
+        const bytes=Uint8Array.fromBase64?.(match[2]) || root.Buffer?.from(match[2],'base64');
+        if (bytes?.length) return new Blob([bytes],{type:match[1]});
+      }
+      // Native data-URL decoding, including SVG and older browsers.
+      const blob=await (await root.fetch(value)).blob();
+      return blob.size ? blob : null;
+    } catch { return null; }
   }
-  root.VelocityOfflineArtwork = { CACHE, source, cached, remember, readCover, toDataUrl, prepare, respond };
+  async function toDataUrl(cover,id) {
+    const blob=(await readCover(cover,id))?.blob;
+    if (!blob) return null;
+    if (root.FileReader) return new Promise(resolve=>{
+      const reader=new root.FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    return 'data:'+blob.type+';base64,'+(bytes.toBase64?.() || root.Buffer.from(bytes).toString('base64'));
+  }
+  const local = value => /^(data:image\/|\/offline-artwork\/)/i.test(value || '');
+  async function prepare(meta, previous = null) {
+    const merged={...previous,...meta};
+    for (const key of ['title','artist','album','artistId','albumId','genre','durationSeconds']) {
+      if (!meta?.[key] && previous?.[key]) merged[key]=previous[key];
+    }
+    if (local(previous?.cover)) merged.cover=previous.cover;
+    if (local(merged.cover)) return {...merged,artworkStatus:'ready'};
+    const art=await readCover(merged.cover || merged.artworkUrl,merged.id);
+    if (!art) return {...merged,artworkStatus:'pending'};
+    return {...merged,artworkBlob:art.blob,cover:'/offline-artwork/'+encodeURIComponent(merged.id),
+      artworkRetryUrl:art.artworkRetryUrl,artworkStatus:'ready'};
+  }
+  async function respond(id,store) {
+    const blob=await store.getCover?.(id) || await legacyBlob((await store.getSavedMeta(id))?.cover);
+    if (!blob?.size || !/^image\//i.test(blob.type)) return new Response(null,{status:404});
+    return new Response(blob,{headers:{'Content-Type':blob.type,'Cache-Control':'no-store'}});
+  }
+  root.VelocityOfflineArtwork={CACHE,retainLegacy,source,cached,remember,readCover,toDataUrl,prepare,respond,legacyBlob};
 })(globalThis);

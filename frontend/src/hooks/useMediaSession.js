@@ -40,6 +40,16 @@ export function useMediaSession({
       if (cancelled) return;
       try { session.metadata = new MediaMetadata({ title: track.title || '', artist: track.artist || '', album: track.album || '', artwork }); } catch {}
     };
+    if (cover?.startsWith('/offline-artwork/')) {
+      if (navigator.serviceWorker?.controller) apply([{src:new URL(cover, location.href).href}]);
+      else {
+        apply([]);
+        import('../offline.js').then(db => db.loadArtworkUrl(cover)).then(src => {
+          if (src) apply([{src}]);
+        }).catch(() => {});
+      }
+      return () => { cancelled = true; };
+    }
     if (manual) {
       apply(/^(data:|blob:)/i.test(cover) ? [{src:cover}] : []);
       return;

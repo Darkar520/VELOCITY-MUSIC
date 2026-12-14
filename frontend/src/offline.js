@@ -3,15 +3,60 @@
 // sin diálogo de "guardar como". Persiste entre sesiones.
 
 import '../public/offline-artwork.js';
+import '../public/downloads-db.js';
 import { FALLBACK_COVER } from './constants.js';
 import { needsRepair, finishRepair, clearRepairs } from './downloadRepair.js';
-const DB_NAME = 'velocity-offline';
 const STORE = 'tracks';
 const LYRICS_STORE = 'lyrics';
 // v3: store de metadatos SEPARADO del audio. Leer metadatos ya no obliga a
 // deserializar los blobs: `tracks` pesa cientos de MB, `meta` unos pocos KB.
 const META_STORE = 'meta';
-let _db = null;
+const urls = new Map();
+const loading = new Map();
+let snapshot;
+let pendingCovers = false;
+const { artworkUrl, coverRecord, migrate, splitArtwork } = globalThis.VelocityDownloadDB;
+const openDB = () => globalThis.VelocityDownloadDB.openOffline();
+const storesFor = db => [STORE, META_STORE, 'covers'].filter(name => db.objectStoreNames.contains(name));
+
+function release(id) {
+  if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
+  urls.delete(id);
+  loading.delete(id);
+}
+
+export function invalidateMetadata(id) {
+  snapshot = undefined;
+  if (id) release(id);
+  else for (const key of [...urls.keys(), ...loading.keys()]) release(key);
+}
+
+// A fresh page may be offline before the service worker takes control.
+export async function loadArtworkUrl(src) {
+  const id = decodeURIComponent(src.slice('/offline-artwork/'.length));
+  if (urls.has(id)) {
+    const url = urls.get(id);
+    urls.delete(id);
+    urls.set(id, url);
+    return url;
+  }
+  if (!loading.has(id)) {
+    const request = (async () => {
+      const store = globalThis.VelocityDownloadDB.createStore();
+      const blob = await store.getCover(id) || await globalThis.VelocityOfflineArtwork.legacyBlob((await store.getSavedMeta(id))?.cover);
+      if (!blob || loading.get(id) !== request) return null;
+      const url = URL.createObjectURL(blob);
+      urls.set(id, url);
+      if (urls.size > 96) release(urls.keys().next().value);
+      return url;
+    })().finally(() => { if (loading.get(id) === request) loading.delete(id); });
+    loading.set(id, request);
+  }
+  return loading.get(id);
+}
+
+export const hasPendingCovers = () => pendingCovers;
+
 
 /** Error de cuota agotada: el lote debe pararse, no seguir fallando pista a pista. */
 export class QuotaError extends Error {
@@ -41,24 +86,6 @@ export async function ensurePersistentStorage() {
     if (await navigator.storage.persisted()) return true;
     return await navigator.storage.persist();
   } catch { return false; }
-}
-
-function openDB() {
-  if (_db) return Promise.resolve(_db);
-  return new Promise((resolve, reject) => {
-    // v2: letras sincronizadas. v3: store `meta` (metadatos sin blobs).
-    // La migración es ADITIVA: nunca se toca ni se borra nada de `tracks`, así
-    // que una biblioteca ya descargada no corre riesgo al actualizar.
-    const req = indexedDB.open(DB_NAME, 3);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
-      if (!db.objectStoreNames.contains(LYRICS_STORE)) db.createObjectStore(LYRICS_STORE, { keyPath: 'id' });
-      if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'id' });
-    };
-    req.onsuccess = () => { _db = req.result; resolve(_db); };
-    req.onerror = () => reject(req.error);
-  });
 }
 
 function lyricsStatus(data) {
@@ -171,22 +198,22 @@ export async function deleteLyrics(id) {
 export async function saveTrack(meta, blob, { cacheCover = true } = {}) {
   const db = await openDB();
   if (!blob || !blob.size) throw new Error('blob vacío');
-  // Cachear la carátula como data URL (vía proxy mismo-origen) para verla sin
-  // conexión. Best-effort: si falla, se guarda la meta con su URL original.
   const previous = await getMeta(meta?.id);
-  const m = cacheCover ? await globalThis.VelocityOfflineArtwork.prepare(meta, previous) : { ...previous, ...meta };
+  const input = cacheCover ? await globalThis.VelocityOfflineArtwork.prepare(meta, previous) : { ...previous, ...meta };
+  const {meta:m, cover} = await splitArtwork(input);
   const at = Date.now();
   // `size`/`type` quedan registrados para poder VERIFICAR la integridad después:
   // sin ellos una descarga truncada (blob a medias) es indistinguible de una
   // completa y se reproduce cortada.
   const size = blob.size;
   const type = blob.type || '';
-  const stores = db.objectStoreNames.contains(META_STORE) ? [STORE, META_STORE] : [STORE];
+  const stores = storesFor(db);
   try {
     await new Promise((resolve, reject) => {
       // Una sola transacción para audio + metadatos: o entran los dos, o
       // ninguno. Así `meta` nunca anuncia una descarga que no existe.
       const tx = db.transaction(stores, 'readwrite');
+      if (cover) tx.objectStore('covers').put(cover);
       tx.objectStore(STORE).put({ id: m.id, meta: m, blob, at, size, type });
       if (stores.length > 1) tx.objectStore(META_STORE).put({ id: m.id, meta: m, at, size, type });
       tx.oncomplete = () => resolve(true);
@@ -197,11 +224,13 @@ export async function saveTrack(meta, blob, { cacheCover = true } = {}) {
     if (isQuotaError(err)) throw new QuotaError();
     throw err;
   }
+  invalidateMetadata(m.id);
+  if (!isSavedCover(m.cover) || m.artworkRetryUrl) pendingCovers = true;
   finishRepair(m.id);
   return m;
 }
 
-const isSavedCover = cover => typeof cover === 'string' && /^data:image\//i.test(cover) && cover !== FALLBACK_COVER;
+const isSavedCover = cover => typeof cover === 'string' && /^(data:image\/|\/offline-artwork\/)/i.test(cover) && cover !== FALLBACK_COVER;
 
 /** Persist a discovered image without fetching or replacing downloaded audio. */
 export async function saveCover(id, cover) {
@@ -214,36 +243,41 @@ export async function saveCover(id, cover) {
   // The catalog may already contain the preview data URL. Only the original
   // resource can replace it, and another preview must never downgrade it.
   const art = await globalThis.VelocityOfflineArtwork.readCover(repair || cover, id);
-  if (!art || (repair && art.artworkRetryUrl)) return null;
+  if (!art?.blob || (repair && art.artworkRetryUrl)) return null;
   const db = await openDB();
-  const stores = db.objectStoreNames.contains(META_STORE) ? [STORE, META_STORE] : [STORE];
   return new Promise((resolve) => {
     let updated = null;
-    const tx = db.transaction(stores, 'readwrite');
-    // Read and write under the same lock. A deletion or newer metadata while
-    // the image was downloading must never be resurrected or overwritten.
-    const request = tx.objectStore(STORE).get(id);
+    const tx = db.transaction([META_STORE, 'covers'], 'readwrite');
+    const records = tx.objectStore(META_STORE);
+    const request = records.get(id);
     request.onsuccess = () => {
       const rec = request.result;
-      if (!rec?.meta) return;
-      if (isSavedCover(rec.meta.cover) && !rec.meta.artworkRetryUrl) { updated = rec.meta; return; }
-      if (rec.meta.artworkRetryUrl && rec.meta.artworkRetryUrl !== repair) return;
-      updated = { ...rec.meta, ...art, artworkStatus: 'ready' };
-      if (!art.artworkRetryUrl) delete updated.artworkRetryUrl;
-      tx.objectStore(STORE).put({ ...rec, meta: updated });
-      if (stores.length > 1) tx.objectStore(META_STORE).put({
-        id, meta: updated, at: rec.at || 0,
-        size: rec.size ?? rec.blob?.size ?? 0, type: rec.type ?? rec.blob?.type ?? '',
-      });
+      if (!rec?.meta || rec.meta.artworkRetryUrl !== repair || rec.meta.cover !== meta.cover) return;
+      updated = { ...rec.meta, cover:artworkUrl(id), artworkStatus:'ready' };
+      if (art.artworkRetryUrl) updated.artworkRetryUrl = art.artworkRetryUrl;
+      else delete updated.artworkRetryUrl;
+      tx.objectStore('covers').put(coverRecord(id, art.blob, art.artworkRetryUrl));
+      records.put({ ...rec, meta:updated });
     };
-    tx.oncomplete = () => resolve(updated);
+    tx.oncomplete = () => {
+      if (updated) invalidateMetadata(id);
+      resolve(updated);
+    };
     tx.onerror = tx.onabort = () => resolve(null);
   });
 }
 
-// Rellena las carátulas (data URL) de descargas antiguas que aún tengan URL
+// Rellena las carátulas de descargas antiguas que aún tengan URL
 // remota. También recupera variantes del caché sin red. Devuelve las metas
 // actualizadas para refrescar la interfaz. Dos peticiones como máximo.
+let lastBackfill = -Infinity;
+export async function scheduleCoverBackfill(options) {
+  if (!pendingCovers || Date.now() - lastBackfill < 300000) return [];
+  lastBackfill = Date.now();
+  await new Promise(resolve => idle(resolve));
+  return pendingCovers ? backfillCovers(options) : [];
+}
+
 let _backfill = null;
 export function backfillCovers({ coverFor } = {}) {
   if (!_backfill) _backfill = fillCovers(coverFor).finally(() => { _backfill = null; });
@@ -264,6 +298,7 @@ async function fillCovers(coverFor) {
     }
   }
   await Promise.all([lane(), lane()]);
+  if (updated.length === pend.length && !updated.some(m => m.artworkRetryUrl)) pendingCovers = false;
   return updated;
 }
 
@@ -305,14 +340,15 @@ export async function getBlob(id) {
 
 export async function deleteTrack(id) {
   const db = await openDB();
-  const stores = db.objectStoreNames.contains(META_STORE) ? [STORE, META_STORE] : [STORE];
+  const stores = storesFor(db);
   return new Promise((resolve) => {
     // Borrar de los dos stores a la vez: si `meta` sobreviviera, la app creería
     // que la pista sigue descargada y no volvería a ofrecerla.
     const tx = db.transaction(stores, 'readwrite');
     tx.objectStore(STORE).delete(id);
     if (stores.length > 1) tx.objectStore(META_STORE).delete(id);
-    tx.oncomplete = () => { finishRepair(id); resolve(true); };
+    if (stores.includes('covers')) tx.objectStore('covers').delete(id);
+    tx.oncomplete = () => { invalidateMetadata(id); finishRepair(id); resolve(true); };
     tx.onerror = () => resolve(false);
   });
 }
@@ -354,77 +390,115 @@ function eachRecord(db, fn) {
   });
 }
 
-/** Lee todos los registros del store ligero `meta` (sin tocar los blobs). */
-function readMetaStore(db) {
-  return new Promise((resolve) => {
-    if (!db.objectStoreNames.contains(META_STORE)) { resolve(null); return; }
-    try {
-      const tx = db.transaction(META_STORE, 'readonly');
-      const rq = tx.objectStore(META_STORE).getAll();
-      rq.onsuccess = () => resolve(rq.result || []);
-      rq.onerror = () => resolve(null);
-    } catch { resolve(null); }
-  });
+const idle = fn => globalThis.requestIdleCallback
+  ? globalThis.requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 32);
+
+const migrating = new Set();
+let migrationRunning = false;
+function scheduleMigration(db, ids) {
+  for (const id of ids) migrating.add(id);
+  if (migrationRunning || !ids.length) return;
+  migrationRunning = true;
+  async function batch() {
+    const next = Array.from(migrating).slice(0, 6);
+    await Promise.all(next.map(id => migrate(db, id).catch(() => {}).finally(() => migrating.delete(id))));
+    if (migrating.size) idle(batch);
+    else migrationRunning = false;
+  }
+  idle(batch);
 }
 
-/**
- * Metadatos de todas las descargas.
- *
- * Camino rápido: el store `meta` (unos KB). Si está vacío pero hay audio
- * guardado —biblioteca creada antes de v3—, se recorre `tracks` una única vez y
- * se rellena `meta` en segundo plano; a partir del siguiente arranque el camino
- * rápido ya sirve. Nunca se borra nada de `tracks`.
- */
-export async function listMetas() {
-  try {
-    const db = await openDB();
-    const fromMeta = await readMetaStore(db);
-    if (fromMeta && fromMeta.length) return fromMeta.map((r) => r.meta).filter(Boolean);
-    const out = [];
-    const toMigrate = [];
-    await eachRecord(db, (r) => {
-      if (r && r.meta) {
-        out.push(r.meta);
-        toMigrate.push({ id: r.id, meta: r.meta, at: r.at || 0, size: r.size ?? (r.blob && r.blob.size) ?? 0, type: r.type ?? (r.blob && r.blob.type) ?? '' });
-      }
-    });
-    if (toMigrate.length && db.objectStoreNames.contains(META_STORE)) {
-      try {
-        const tx = db.transaction(META_STORE, 'readwrite');
-        const os = tx.objectStore(META_STORE);
-        toMigrate.forEach((rec) => os.put(rec));
-      } catch { /* la migración es oportunista: si falla, se reintenta luego */ }
-    }
-    return out;
-  } catch { return []; }
-}
-
-// Resumen de descargas: total, bytes ocupados y lista (meta + tamaño), más
-// recientes primero. Para el administrador de almacenamiento.
-export async function downloadsInfo() {
+// Bounded batches also cap IPC memory on the first visit after upgrading v3.
+async function metadataSnapshot() {
   const db = await openDB();
-  let bytes = 0;
-  const items = [];
-  // Cursor: solo se retiene el tamaño y la meta, nunca todos los blobs a la vez.
-  await eachRecord(db, (r) => {
-    if (!r) return;
-    const size = (r.blob && r.blob.size) || 0;
-    bytes += size;
-    items.push({ id: r.id, meta: r.meta || { id: r.id }, size, at: r.at || 0 });
+  const records = [];
+  const legacy = [];
+  const paged = typeof IDBKeyRange !== 'undefined' && db.objectStoreNames.contains('covers');
+  if (db.objectStoreNames.contains(META_STORE)) {
+    let range;
+    do {
+      const page = await new Promise((resolve, reject) => {
+        const store = db.transaction(META_STORE, 'readonly').objectStore(META_STORE);
+        if (!store.getAll) { resolve([]); return; }
+        const req = paged ? store.getAll(range, 64) : store.getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      for (const row of page) {
+        const {id, at, size, meta} = row;
+        if (meta?.cover?.startsWith('data:image/') && meta.cover !== FALLBACK_COVER) {
+          legacy.push(id);
+          records.push({id, at, size, meta:{...meta, cover:artworkUrl(id)}});
+        } else records.push({id, at, size, meta});
+      }
+      if (!paged || page.length < 64) break;
+      range = IDBKeyRange.lowerBound(page.at(-1).id, true);
+    } while (range);
+  }
+  if (!records.length) {
+    // Pre-v3 libraries and records with missing sizes only. Never bulk-read audio.
+    const missing = [];
+    await eachRecord(db, r => {
+      if (!r?.id) return;
+      const rec = {id:r.id, meta:r.meta || {id:r.id}, at:r.at || 0, size:r.size ?? r.blob?.size ?? 0, type:r.type || r.blob?.type || ''};
+      missing.push(rec);
+      records.push(rec);
+    });
+    if (missing.length && db.objectStoreNames.contains(META_STORE)) {
+      const tx = db.transaction([STORE, META_STORE], 'readwrite');
+      const os = tx.objectStore(META_STORE);
+      for (const rec of missing) {
+        const check = tx.objectStore(STORE).getKey?.(rec.id);
+        if (check) check.onsuccess = () => { if (check.result && os.add) os.add(rec); };
+        else os.put(rec);
+        if (rec.meta.cover?.startsWith('data:image/')) legacy.push(rec.id);
+      }
+    }
+  }
+  if (db.objectStoreNames.contains('covers')) scheduleMigration(db, legacy);
+  const metas = records.map(r => r.meta).filter(Boolean);
+  return {records, metas};
+}
+
+function readSnapshot() {
+  if (!snapshot) {
+    const pending = metadataSnapshot().then(value => {
+      if (snapshot === pending) pendingCovers = value.metas.some(m => m.artworkRetryUrl || !isSavedCover(m.cover));
+      return value;
+    }, error => {
+      if (snapshot === pending) snapshot = undefined;
+      throw error;
+    });
+    snapshot = pending;
+  }
+  return snapshot;
+}
+
+export async function listMetas() {
+  try { return (await readSnapshot()).metas; } catch { return []; }
+}
+
+export async function downloadsInfo() {
+  const {records} = await readSnapshot();
+  const missing = new Map(records.filter(r => !Number.isFinite(r.size)).map(r => [r.id, r]));
+  if (missing.size) await eachRecord(await openDB(), row => {
+    if (missing.has(row.id)) missing.get(row.id).size = row.blob?.size || 0;
   });
-  items.sort((a, b) => b.at - a.at);
-  return { count: items.length, bytes, items };
+  const items = records.map(({id, meta, size, at}) => ({id, meta:meta || {id}, size:size || 0, at:at || 0}));
+  items.sort((a,b) => b.at - a.at);
+  return { count:items.length, bytes:items.reduce((total, r) => total + r.size, 0), items };
 }
 
 // Borra TODAS las descargas de una vez.
 export async function deleteAll() {
   const db = await openDB();
-  const stores = db.objectStoreNames.contains(META_STORE) ? [STORE, META_STORE] : [STORE];
+  const stores = storesFor(db);
   return new Promise((resolve) => {
     const tx = db.transaction(stores, 'readwrite');
     tx.objectStore(STORE).clear();
     if (stores.length > 1) tx.objectStore(META_STORE).clear();
-    tx.oncomplete = () => { clearRepairs(); resolve(true); };
+    if (stores.includes('covers')) tx.objectStore('covers').clear();
+    tx.oncomplete = () => { invalidateMetadata(); pendingCovers = false; clearRepairs(); resolve(true); };
     tx.onerror = () => resolve(false);
   });
 }

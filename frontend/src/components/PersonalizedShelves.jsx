@@ -5,7 +5,7 @@ import './personalizedShelves.css';
 import {bestCoverFor} from '../catalog.js';
 import {MIX_MIN} from '../feed/seededMix.js';
 
-export function PersonalizedShelves({shelves, play, goMix, onInteract}) {
+export const PersonalizedShelves = React.memo(function PersonalizedShelves({shelves, play, goMix, onInteract}) {
   return shelves.map(shelf => <section className={`personal-shelf personal-shelf-${shelf.id}`} key={shelf.id} aria-label={shelf.title}>
     <header><div><span className="discovery-eyebrow">{shelf.eyebrow}</span><h2>{shelf.title}</h2><p>{shelf.description}</p></div><span className="personal-shelf-mark" aria-hidden="true">{shelf.id === 'curiosity' ? '↗' : '⤳'}</span></header>
     <div className="personal-shelf-rail" role="region" aria-label={`Selecciones: ${shelf.title}`} tabIndex={0}>
@@ -18,4 +18,4 @@ export function PersonalizedShelves({shelves, play, goMix, onInteract}) {
       </article>;})}
     </div>
   </section>);
-}
+});

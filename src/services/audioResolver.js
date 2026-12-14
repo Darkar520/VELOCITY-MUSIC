@@ -1,5 +1,6 @@
 import { normalizeText, isUsableUrl } from '../lib/normalize.js';
 import { isAllowedStreamUrl } from '../lib/streamUrlPolicy.js';
+import { extractionTimeout } from '../extractors/deadline.js';
 
 /**
  * Audio_Resolver — resuelve una URL de pista completa reproducible para
@@ -108,7 +109,8 @@ export async function resolve(params = {}, ctx = {}) {
     try {
       url = await runExtractorWithDeadline(
         (extractorSignal) => extractorImpl(
-          { artist, title, videoId: params.videoId, quality },
+          { artist, title, videoId: params.videoId, quality,
+            ...(params.durationSeconds > 0 && {durationSeconds:Number(params.durationSeconds)}) },
           { timeoutMs: remainingTimeoutMs(), signal: extractorSignal },
         ),
         remainingTimeoutMs(),
@@ -245,7 +247,8 @@ function runExtractorWithDeadline(run, ms, parentSignal) {
   const controller = new AbortController();
   let timer;
   let abortListener;
-  const cancelError = () => Object.assign(new Error('La solicitud de reproducción se canceló.'), {
+  const cancelError = () => parentSignal?.reason?.name === 'TimeoutError' ? extractionTimeout() :
+    Object.assign(new Error('La solicitud de reproducción se canceló.'), {
     name: 'AbortError',
     code: 'YT_RESOLUTION_CANCELLED',
     retryable: true,
@@ -271,10 +274,7 @@ function runExtractorWithDeadline(run, ms, parentSignal) {
     parentSignal?.addEventListener('abort', abortListener, { once: true });
     timer = setTimeout(() => {
       controller.abort();
-      finish(reject_, Object.assign(
-        new Error('La búsqueda de audio superó el límite de espera.'),
-        { code: 'YT_EXTRACTOR_TIMEOUT', retryable: true },
-      ));
+      finish(reject_, extractionTimeout());
     }, Math.max(1, ms));
     Promise.resolve().then(() => run(controller.signal)).then(
       (value) => finish(resolve_, value),

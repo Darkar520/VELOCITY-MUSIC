@@ -73,7 +73,7 @@ test('concurrent copies of one cover share a request and keep original image byt
     globalThis.fetch = async () => { count++; return new Response(Buffer.from('hello'), { headers: { 'content-type': 'image/png' } }); };
     const metas = await Promise.all(Array.from({ length: 8 }, (_, i) => art.prepare({ id: 'same-' + i, cover: '/shared-art.png' })));
     assert.equal(count, 1);
-    assert.ok(metas.every(meta => meta.cover === image && meta.artworkStatus === 'ready'));
+    assert.ok(metas.every(meta => meta.cover === '/offline-artwork/'+meta.id && meta.artworkBlob.size === 5 && meta.artworkStatus === 'ready'));
   } finally { globalThis.fetch = fetcher; }
 });
 
@@ -107,11 +107,12 @@ test('a network failure still repairs original-size metadata using cached artwor
   try {
     globalThis.fetch = async () => { network++; throw new Error('server unavailable'); };
     globalThis.caches = {
-      keys: async () => ['velocity-v91'],
+      keys: async () => ['velocity-artwork-v1'],
       open: async () => ({ keys: async () => [cached], match: async request => (request.url || request) === cached.url ? new Response('hello', { headers: { 'content-type': 'image/png' } }) : undefined }),
     };
     const meta = await art.prepare({ id: 'saved', cover: original });
-    assert.equal(meta.cover, image);
+    assert.equal(meta.cover, '/offline-artwork/saved');
+    assert.equal(await meta.artworkBlob.text(),'hello');
     assert.equal(meta.artworkStatus, 'ready');
     assert.equal(new URL(meta.artworkRetryUrl, 'https://velocity.invalid').searchParams.get('u'),
       'https://lh3.googleusercontent.com/album=w1200-h1200-l90-rj');
@@ -126,7 +127,7 @@ test('many new covers share one cache enumeration and newly saved variants enter
   const stored=new Set(Array.from({length:1000},(_,i)=>url('cached'+i,128)));
   const cache={keys:async()=>{scans++;return [...stored].map(value=>new Request(value));},match:async request=>stored.has(request.url||request)?new Response('image',{headers:{'content-type':'image/jpeg'}}):undefined};
   try{
-    globalThis.caches={keys:async()=>[art.CACHE],open:async()=>cache};
+    globalThis.caches={keys:async()=>['velocity-v122',art.CACHE],open:async name=>{assert.equal(name,art.CACHE);return cache;}};
     await Promise.all(Array.from({length:20},(_,i)=>art.cached(url('missing'+i,256))));
     assert.equal(scans,1);
     const added=url('just-saved',128);stored.add(added);await art.remember(art.CACHE,added);
@@ -140,7 +141,7 @@ test('cached variant matching never substitutes a different album or another exp
   try {
     const wrong = new Request('https://velocity.invalid/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/other=w512-h512-l90-rj') + '&id=saved');
     const otherId = new Request('https://velocity.invalid/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/album=w512-h512-l90-rj') + '&id=other');
-    globalThis.caches = { keys: async () => ['velocity-v91'], open: async () => ({ keys: async () => [wrong, otherId], match: async request => [wrong.url, otherId.url].includes(request.url || request) ? new Response('hello', { headers: { 'content-type': 'image/png' } }) : undefined }) };
+    globalThis.caches = { keys: async () => ['velocity-artwork-v1'], open: async () => ({ keys: async () => [wrong, otherId], match: async request => [wrong.url, otherId.url].includes(request.url || request) ? new Response('hello', { headers: { 'content-type': 'image/png' } }) : undefined }) };
     const url = '/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/album=w900-h900-l90-rj') + '&id=saved';
     assert.equal(await art.cached(url), null);
   } finally { globalThis.caches = cacheStorage; }

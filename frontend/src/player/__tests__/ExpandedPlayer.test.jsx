@@ -26,6 +26,7 @@ vi.mock('../../offline.js', () => ({
 }));
 
 import { ExpandedPlayer } from '../ExpandedPlayer.jsx';
+import React from 'react';
 import { api } from '../../api.js';
 import * as offline from '../../offline.js';
 import { T, makeTrack, resetStores, seedCatalog } from '../../__tests__/uiFixtures.js';
@@ -116,6 +117,7 @@ describe('ExpandedPlayer', () => {
     const root = container.firstChild;
     expect(root.style.opacity).toBe('0');
     expect(root.style.pointerEvents).toBe('none');
+    expect(root.childElementCount).toBe(0);
   });
 
   it('abierto es interactivo (opacity 1)', () => {
@@ -213,5 +215,44 @@ describe('ExpandedPlayer', () => {
     setup();
     await waitFor(() => expect(screen.getAllByText('Toxicity').length).toBeGreaterThan(0));
     expect(screen.getByLabelText('Reproducir')).toBeTruthy();
+  });
+
+  it('retains content while closing and restores lyrics and translation without new requests', async () => {
+    api.lyrics.mockResolvedValueOnce({ synced:'[00:01.00]First sentence\n[00:02.00]Second sentence' });
+    api.translateLyrics.mockResolvedValueOnce({status:'ready',engineVersion:'argos-context-v8',targetLanguage:'es',lines:['Primera','Segunda']});
+    const {container,props,rerender}=setup();
+    fireEvent.click(screen.getByText('Traducir'));
+    await screen.findByText('Primera');
+    const root=container.firstChild;
+    const end=(target,propertyName)=>fireEvent(target,Object.assign(new Event('transitionend',{bubbles:true}),{propertyName}));
+    rerender(<ExpandedPlayer {...props} open={false}/>);
+    end(root.firstElementChild,'opacity');
+    end(root,'transform');
+    expect(root.textContent).toContain('Primera');
+    end(root,'opacity');
+    expect(root.childElementCount).toBe(0);
+    rerender(<ExpandedPlayer {...props}/>);
+    expect(root.textContent).toContain('Primera');
+    expect(root.textContent).not.toContain('Buscando letra');
+    expect(api.lyrics).toHaveBeenCalledTimes(1);
+    expect(api.translateLyrics).toHaveBeenCalledTimes(1);
+  });
+
+  it('samples the active mobile line on the first Play commit and keeps lyrics through close', async () => {
+    api.lyrics.mockResolvedValueOnce({synced:'[00:01.00]First sentence\n[00:02.00]Second sentence'});
+    const {container,props,rerender}=setup({open:false,desktop:false,time:undefined,audioRef:{current:{currentTime:2.5}}});
+    const frames=[];
+    const paint=()=>frames.push(container.querySelector('[data-li="1"]')?.style.fontWeight);
+    const view=(open)=><React.Profiler id="mobile" onRender={paint}><ExpandedPlayer {...props} playing open={open}/></React.Profiler>;
+    // Keep the same component tree while switching from pause to Play.
+    rerender(<React.Profiler id="mobile" onRender={paint}><ExpandedPlayer {...props} open/></React.Profiler>);
+    fireEvent.click(screen.getByText('Letra'));
+    await screen.findByText('Second sentence');
+    frames.length=0;
+    rerender(view(true));
+    expect(frames[0]).toBe('800');
+    rerender(view(false));
+    expect(container.textContent).toContain('Second sentence');
+    await waitFor(()=>expect(container.firstChild.childElementCount).toBe(0));
   });
 });

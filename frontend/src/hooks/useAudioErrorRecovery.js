@@ -19,7 +19,7 @@
  */
 import { api } from '../api.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
-import { isManualOffline, useConnectionStore } from '../store/connectionStore.js';
+import { isEffectivelyOffline, isManualOffline, useConnectionStore } from '../store/connectionStore.js';
 
 const MAX_PLAY_RETRIES = 2;
 const RETRY_DELAYS = [180, 450];
@@ -100,6 +100,7 @@ export function useAudioErrorRecovery({
     // Reintentos solo con intención de play y con límite corto.
     const q = QUALITY_MAP[quality] || 'high';
     const sp = { artist:track.artist, title:track.title, id:cur, quality:q,
+      ...(track.durationSeconds > 0 && {durationSeconds:Number(track.durationSeconds)}),
       stream:track.source === 'soundcloud' ? track.stream : undefined };
     const resumeAt = Number.isFinite(interruptedAt) && interruptedAt >= 0 &&
       (!Number.isFinite(duration) || interruptedAt < duration - 2) ? interruptedAt : undefined;
@@ -195,12 +196,10 @@ export function useAudioErrorRecovery({
     setLoadingAudio(false);
     const ids = queue && queue.length ? queue : [];
     const i = ids.indexOf(cur);
-    if (ids.length > 1 && i !== -1) {
+    if (!canStartPlayback(getMachine()) || getMachine().trackId !== cur) return;
+    if (ids.length > 1 && i !== -1 && !isEffectivelyOffline() && navigator.onLine !== false &&
+        ![1,2].includes(a.error?.code) && next({automatic:true, skip:[cur]})) {
       showToast('Pista no disponible · siguiente…');
-      dispatchAudio({ type: 'USER_PAUSE' });
-      setTimeout(() => {
-        if (trackRef.current?.id === cur) next();
-      }, 500);
     } else {
       dispatchAudio({ type: 'USER_PAUSE' });
       setPlaying(false);
