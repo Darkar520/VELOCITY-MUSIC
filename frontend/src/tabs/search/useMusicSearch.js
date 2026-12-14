@@ -63,7 +63,11 @@ export function useMusicSearch(offline) {
   const submittedQuery = request.q;
   const submit = (q,params='',preview) => {
     setDraft(q);
-    setRequest({q:q.trim(),params,preview});
+    // Clear results in the same render as the filter change. Otherwise the new
+    // filter briefly processes the previous page and repeats playlist lookups.
+    setData(old=>params ? {...empty,chips:old.chips} : empty);
+    const retry = error && request.q === q.trim() && request.params === params;
+    setRequest({q:q.trim(),params,preview:retry ? request.preview : preview});
   };
   useEffect(()=>{
     setError('');
@@ -77,7 +81,6 @@ export function useMusicSearch(offline) {
     }
     const controller = new AbortController();
     setLoading(true);
-    setData(old=>request.params ? {...empty,chips:old.chips} : empty);
     api.searchYtm(request.q,request.params,controller.signal).then(rawPage=>{
       if (controller.signal.aborted) return;
       const page = filterMusicSearchResult(rawPage);
