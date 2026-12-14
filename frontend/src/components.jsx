@@ -88,13 +88,16 @@ export const CoverImg = React.memo(function CoverImg(props) {
   return <CoverResource key={`${props.src}:${props.size}:${manual}`} {...props} manual={manual} />;
 });
 
-function CoverResource({ src, alt = '', radius = 12, className = '', style, size = 512, eager = false, priority = 'low', manual }) {
+function CoverResource({ src, alt = '', radius = 12, className = '', style, size = 512, eager = false, priority = 'low', fallback = null, manual }) {
   const [step, setStep] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const retries = useRef(0);
   const [cached, setCached] = useState(null);
   const priorityRef = React.useCallback(node => {
-    if (node) node.fetchPriority = priority;
+    if (!node) return;
+    node.fetchPriority = priority;
+    if (node.complete && node.naturalWidth > 0) setLoaded(true);
   }, [priority]);
   const local = src?.startsWith?.('/offline-artwork/');
   const needsBlob = local && (!navigator.serviceWorker?.controller || step === 1);
@@ -115,6 +118,8 @@ function CoverResource({ src, alt = '', radius = 12, className = '', style, size
     }
     return () => { disposed = true; if (url) URL.revokeObjectURL(url); };
   }, [manual, src, size, needsBlob, remote]);
+  const useCustomFallback = Boolean(fallback);
+  const failedOrEmpty = step >= 2 || !src || ((needsBlob || (manual && remote)) && !cached);
   const real = step >= 2 || !src ? FALLBACK_COVER
     : needsBlob || (manual && remote) ? cached || FALLBACK_COVER
     : step === 1 || local ? src : hiResCover(src, size);
@@ -143,11 +148,18 @@ function CoverResource({ src, alt = '', radius = 12, className = '', style, size
   }, [step, src, size, manual, remote]);
   return (
     <div style={{ position:'relative', overflow:'hidden', borderRadius:radius, background:'var(--surf-2)', flexShrink:0, ...style }}>
-      <img key={attempt} src={real} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" ref={priorityRef} className={className}
-        onLoad={event => { event.currentTarget.style.opacity = '1'; }}
-        onError={() => setStep(step === 0 && !needsBlob && (local || hiResCover(src, size) !== src) ? 1 : 2)}
-        referrerPolicy="no-referrer"
-        style={{ width:'100%', height:'100%', objectFit:'cover', display:'block', opacity: 0, transition:'opacity .25s ease' }} />
+      {useCustomFallback && (failedOrEmpty || !loaded) && (
+        <div data-cover-fallback={failedOrEmpty ? 'active' : 'underlay'} style={{ position:'absolute', inset:0, display:'flex', alignItems:'center', justifyContent:'center' }}>
+          {fallback}
+        </div>
+      )}
+      {(!useCustomFallback || !failedOrEmpty) && (
+        <img key={attempt} src={real} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" ref={priorityRef} className={className}
+          onLoad={() => setLoaded(true)}
+          onError={() => { setLoaded(false); setStep(step === 0 && !needsBlob && (local || hiResCover(src, size) !== src) ? 1 : 2); }}
+          referrerPolicy="no-referrer"
+          style={{ position: useCustomFallback ? 'relative' : undefined, width:'100%', height:'100%', objectFit:'cover', display:'block', opacity: loaded ? 1 : 0, transition:'opacity .25s ease' }} />
+      )}
     </div>
   );
 }

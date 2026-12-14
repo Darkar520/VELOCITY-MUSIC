@@ -4,6 +4,7 @@ import {api} from '../../api.js';
 import {normalizeTrack,trackById} from '../../catalog.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
 import {usePlayerStore} from '../../store/playerStore.js';
+import {filterMusicSearchResult} from '../../../../shared/musicSearchFilter.js';
 
 const empty = {blocks:[],chips:[],continuation:null};
 const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -44,6 +45,7 @@ export function useMusicSearch(offline) {
   const [error,setError] = useState('');
   const [moreError,setMoreError] = useState('');
   const [moreLoading,setMoreLoading] = useState(false);
+  const [loadedMore,setLoadedMore] = useState(false);
   const moreRef = useRef();
   const deferred = useDeferredValue(draft);
   const needed = offline && !!deferred.trim();
@@ -59,14 +61,19 @@ export function useMusicSearch(offline) {
     [needed,favs,recent,savedPlaylists,savedAlbums,playlists,version,downloaded]);
   const local = useMemo(()=>offline ? localResults(deferred,null,null,index) : empty,[deferred,index,offline]);
   const submittedQuery = request.q;
-  const submit = (q,params='') => {
+  const submit = (q,params='',preview) => {
     setDraft(q);
-    setRequest({q:q.trim(),params});
+    // Clear results in the same render as the filter change. Otherwise the new
+    // filter briefly processes the previous page and repeats playlist lookups.
+    setData(old=>params ? {...empty,chips:old.chips} : empty);
+    const retry = error && request.q === q.trim() && request.params === params;
+    setRequest({q:q.trim(),params,preview:retry ? request.preview : preview});
   };
   useEffect(()=>{
     setError('');
     setMoreError('');
     setMoreLoading(false);
+    setLoadedMore(false);
     if (!request.q || offline) {
       setData(empty);
       setLoading(false);
@@ -74,11 +81,13 @@ export function useMusicSearch(offline) {
     }
     const controller = new AbortController();
     setLoading(true);
-    setData(old=>request.params ? {...empty,chips:old.chips} : empty);
-    api.searchYtm(request.q,request.params,controller.signal).then(page=>{
+    api.searchYtm(request.q,request.params,controller.signal).then(rawPage=>{
       if (controller.signal.aborted) return;
-      const blocks = page.blocks.map(prepareRow);
-      setData(old=>({...page,blocks,chips:page.chips?.length ? page.chips : old.chips}));
+      const page = filterMusicSearchResult(rawPage);
+      // Featured search may omit lists from Todo. Keep verified cards first so
+      // flattenMusicalBlocks deduplicates by playlistId in favor of the preview.
+      const blocks = [...(request.preview || []), ...page.blocks.map(prepareRow)];
+      setData(old=>({...page,blocks,preview:request.preview,chips:page.chips?.length ? page.chips : old.chips}));
     }).catch(()=>{
       if (!controller.signal.aborted) setError('No se pudo consultar el catálogo.');
     }).finally(()=>{
@@ -98,9 +107,11 @@ export function useMusicSearch(offline) {
     setMoreError('');
     setMoreLoading(true);
     try {
-      const page = await api.moreYtm(token,controller.signal);
+      const rawPage = await api.moreYtm(token,controller.signal);
       if (controller.signal.aborted) return;
+      const page = filterMusicSearchResult(rawPage);
       const blocks = page.blocks.map(prepareRow);
+      setLoadedMore(true);
       setData(old=>({...old,blocks:[...old.blocks,...blocks],
         continuation:page.continuation === token ? null : page.continuation}));
     } catch {
@@ -113,5 +124,5 @@ export function useMusicSearch(offline) {
     }
   },[data.continuation,offline]);
   return {draft, setDraft, submittedQuery, submit, params:request.params, loading, error,
-    moreLoading, moreError, loadMore, data:offline ? local : data};
+    moreLoading, moreError, loadedMore, loadMore, data:offline ? local : data};
 }
