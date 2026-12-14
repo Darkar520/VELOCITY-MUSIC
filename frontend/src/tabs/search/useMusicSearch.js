@@ -61,9 +61,9 @@ export function useMusicSearch(offline) {
     [needed,favs,recent,savedPlaylists,savedAlbums,playlists,version,downloaded]);
   const local = useMemo(()=>offline ? localResults(deferred,null,null,index) : empty,[deferred,index,offline]);
   const submittedQuery = request.q;
-  const submit = (q,params='') => {
+  const submit = (q,params='',preview) => {
     setDraft(q);
-    setRequest({q:q.trim(),params});
+    setRequest({q:q.trim(),params,preview});
   };
   useEffect(()=>{
     setError('');
@@ -81,8 +81,10 @@ export function useMusicSearch(offline) {
     api.searchYtm(request.q,request.params,controller.signal).then(rawPage=>{
       if (controller.signal.aborted) return;
       const page = filterMusicSearchResult(rawPage);
-      const blocks = page.blocks.map(prepareRow);
-      setData(old=>({...page,blocks,chips:page.chips?.length ? page.chips : old.chips}));
+      // Featured search may omit lists from Todo. Keep verified cards first so
+      // flattenMusicalBlocks deduplicates by playlistId in favor of the preview.
+      const blocks = [...(request.preview || []), ...page.blocks.map(prepareRow)];
+      setData(old=>({...page,blocks,preview:request.preview,chips:page.chips?.length ? page.chips : old.chips}));
     }).catch(()=>{
       if (!controller.signal.aborted) setError('No se pudo consultar el catálogo.');
     }).finally(()=>{

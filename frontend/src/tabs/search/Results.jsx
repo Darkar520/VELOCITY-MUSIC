@@ -119,9 +119,6 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const downloading = useTabSelector(usePlayerStore, s=>s.downloading);
   const {params,submittedQuery,submit,loading,loadedMore} = search;
   const correction = data.correction;
-  const filter = value => {
-    if (value !== params || search.error) submit(submittedQuery, value);
-  };
 
   const chips = useMemo(() => visibleChips(normalizeMusicChips(data.chips)), [data.chips]);
   const activeKind = useMemo(
@@ -206,7 +203,12 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const playlistsChip = chips.find(c => c.kind === 'playlists');
   const candidates = useMemo(() => organized?.playlists ||
     (activeKind === 'playlists' ? filteredItems : []), [organized,activeKind,filteredItems]);
-  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery);
+  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery, data.preview);
+  const filter = value => {
+    if (value === params && !search.error) return;
+    const preview = activeKind === 'all' && value === playlistsChip?.params ? playlists : undefined;
+    submit(submittedQuery, value, preview);
+  };
   const offlineHasSongs = offline && data.blocks.some(item => item.id);
 
   return <>

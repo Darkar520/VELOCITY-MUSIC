@@ -266,7 +266,7 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
     resolveListas({
       chips: noisyRealWorldResult.chips.map(c => ({...c, selected: c.params === PARAMS.featured})),
       blocks: [{type:'playlist',playlistId:'PL1',title:'Kanye Mix',subtitle:'Lista de reproducción • Dripill'},
-        {type:'playlist',playlistId:'RDCLAK42',title:'Kanye West · Out of My Mind'}],
+        {type:'playlist',playlistId:'RDCLAKhiphop',title:'Kanye West · Out of My Mind'}],
     });
   });
   expect(screen.queryByRole('button',{name:'Seleccionar'})).toBeNull();
@@ -359,8 +359,18 @@ it('checks editorial track membership, ignores unrelated lists and uses the feat
   await screen.findByText('Éxitos de los 80');
   expect(api.ytmPlaylist).toHaveBeenCalledTimes(3);
   expect(screen.queryByText(/Stereophonics|fan|Sin datos|Otra lista/)).toBeNull();
+  api.searchYtm.mockResolvedValueOnce({blocks:[
+    {type:'playlist',playlistId:'RDCLAK5',title:'Presentando a Soda Stereo'},
+    {type:'playlist',playlistId:'RDCLAK5',title:'Duplicada'},
+  ]});
   fireEvent.click(screen.getByText('Ver todo'));
   await waitFor(()=>expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.featured));
+  await screen.findByText('Presentando a Soda Stereo');
+  expect(screen.getAllByText('Éxitos de los 80')).toHaveLength(1);
+  expect(screen.queryByText('Duplicada')).toBeNull();
+  expect(api.ytmPlaylist).toHaveBeenCalledTimes(3);
+  type('Otra búsqueda'); key('Enter');
+  await waitFor(()=>expect(screen.queryByText('Éxitos de los 80')).toBeNull());
 });
 
 it('automatically requests the next page only once while pending',async()=>{

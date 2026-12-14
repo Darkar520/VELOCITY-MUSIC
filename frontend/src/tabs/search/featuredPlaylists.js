@@ -25,7 +25,7 @@ function editorial(item) {
     (!item.artist && item.subtitle?.split(/[•·]/).some(part => part.trim() === 'YouTube Music'));
 }
 
-export function useFeaturedPlaylists(items, query) {
+export function useFeaturedPlaylists(items, query, preview) {
   const plan = useMemo(() => {
     const terms = words(query);
     const matches = text => {
@@ -35,11 +35,11 @@ export function useFeaturedPlaylists(items, query) {
     const direct = [], check = [];
     for (const item of items) {
       if (item.type !== 'playlist' || !item.playlistId || !editorial(item)) continue;
-      if (matches(item.title)) direct.push(item);
+      if (preview?.includes(item) || matches(item.title)) direct.push(item);
       else if (check.length < 3) check.push(item);
     }
     return {direct, check, matches};
-  }, [items, query]);
+  }, [items, query, preview]);
   const [verified, setVerified] = useState(null);
   useEffect(() => {
     if (!plan.check.length) return;
