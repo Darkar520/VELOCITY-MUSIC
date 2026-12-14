@@ -134,8 +134,22 @@ export function OfflineBanner() {
   const bannerDismissed = useConnectionStore(s=>s.bannerDismissed);
   const setManualOffline = useConnectionStore(s=>s.setManualOffline);
   const dismissBanner = useConnectionStore(s=>s.dismissBanner);
+  const banner = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const node = banner.current;
+    if (!node) return;
+    const style = document.documentElement.style;
+    const measure = () => style.setProperty('--offline-banner-height', node.offsetHeight + 'px');
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' && new ResizeObserver(measure);
+    if (observer) observer.observe(node);
+    return () => {
+      if (observer) observer.disconnect();
+      style.removeProperty('--offline-banner-height');
+    };
+  }, [offlineReason, bannerDismissed]);
   if (!offlineReason || bannerDismissed) return null;
-  return <aside className="fade-up" aria-label="Estado de conexión" style={{position:'fixed', top:'env(safe-area-inset-top, 0px)',
+  return <aside ref={banner} className="fade-up" aria-label="Estado de conexión" style={{position:'fixed', top:'env(safe-area-inset-top, 0px)',
     left:0,right:0,zIndex:125,display:'flex',alignItems:'center',gap:8,padding:12,background:'var(--surf-0)',boxShadow:'0 4px 16px #0006'}}>
     <div style={{flex:1,fontSize:12,color:'var(--txt-0)'}}><strong>{labels[offlineReason]}</strong>
       <div style={{color:'var(--txt-2)'}}>Busca en tu biblioteca y escucha tus descargas.</div></div>

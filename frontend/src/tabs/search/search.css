@@ -1,8 +1,18 @@
 .vm-find {
+  --txt-2:#97a4b5;
   color:var(--txt-0);
-  padding:4px 0 42px;
+  padding:calc(4px + var(--offline-banner-height, 0px)) 0 42px;
   min-width:0;
-  overflow-x:hidden;
+  /* Keep TabHost as VirtualList's scroll owner on both axes. */
+  overflow-x:clip;
+}
+
+.vm-find [data-window-size] {
+  grid-template-columns:minmax(0, 1fr);
+}
+
+.vm-recording [aria-label="Añadir a Me gusta"] svg {
+  stroke:var(--txt-2);
 }
 
 .vm-find-head,.vm-input,.vm-choice,.vm-choice-main,.vm-entity,.vm-top-main,.vm-actions,.vm-chips,.vm-loading,.vm-section-actions,.vm-hero-quick,.vm-top-items-head {
@@ -228,7 +238,7 @@
 
 .vm-art-artist {
   border-radius:999px;
-  box-shadow:0 8px 22px rgba(0,0,0,.38), 0 0 0 1px rgba(255,255,255,.14);
+  box-shadow:0 8px 22px rgba(0,0,0,.38), 0 0 0 2px color-mix(in srgb,var(--find-accent) 42%,var(--surf-1));
 }
 
 .vm-artist-img {
@@ -277,7 +287,6 @@
   border:1px solid var(--line);
   border-radius:20px;
   padding:16px 14px 12px;
-  margin-bottom:22px;
   box-shadow:0 12px 30px rgba(0,0,0,.28);
 }
 
@@ -318,8 +327,9 @@
   white-space:normal;
 }
 
-.vm-top-sub {
+.vm-find .vm-top-sub {
   white-space:normal;
+  overflow-wrap:anywhere;
   margin-top:4px;
 }
 
@@ -550,6 +560,8 @@
 
 .vm-artist-card .vm-card-sub {
   font-size:11.5px;
+  white-space:normal;
+  overflow-wrap:anywhere;
 }
 
 .vm-card-sub {
@@ -657,12 +669,18 @@
 
 @media (max-width:420px) {
   .vm-chips {
-    gap:6px;
+    gap:5px;
   }
   .vm-find .vm-chips button {
     min-height:36px;
-    padding:8px 10px;
+    padding:8px 9px;
     font-size:12px;
+  }
+}
+
+@media (hover:none) {
+  .vm-find :is(.vm-top,.vm-btn-primary,.vm-media-card .vm-art,.vm-chips button[aria-pressed=true]) {
+    box-shadow:none;
   }
 }
 
