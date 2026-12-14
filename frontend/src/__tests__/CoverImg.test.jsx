@@ -99,4 +99,26 @@ describe('CoverImg', () => {
     fireEvent(document, new Event('visibilitychange'));
     expect(container.querySelector('img').getAttribute('src')).toContain('resume.jpg');
   });
+
+  it('con fallback personalizado y src vacío muestra el fallback sin <img> roto', () => {
+    const { container } = render(
+      <CoverImg src="" alt="" radius={999} fallback={<span>KW</span>} />,
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[data-cover-fallback="active"]').textContent).toBe('KW');
+  });
+
+  it('con fallback personalizado degrada al fallback tras error de carga y se resetea al cambiar src', () => {
+    const { container, rerender } = render(
+      <CoverImg src="https://cdn.test/artist-broken.jpg" alt="" radius={999} fallback={<span>KW</span>} />,
+    );
+    fireEvent.error(container.querySelector('img'));
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[data-cover-fallback="active"]').textContent).toBe('KW');
+
+    rerender(<CoverImg src="https://cdn.test/artist-ok.jpg" alt="" radius={999} fallback={<span>SS</span>} />);
+    const img = container.querySelector('img');
+    expect(img).toBeTruthy();
+    expect(img.getAttribute('src')).toContain('artist-ok.jpg');
+  });
 });
