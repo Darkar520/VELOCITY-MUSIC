@@ -1,4 +1,5 @@
 import { request as networkRequest, isManualOffline } from './store/connectionStore.js';
+import { PLAYBACK_START_MS } from '../../shared/playbackBudget.js';
 // Cliente del backend de Velocity Music.
 // En desarrollo, Vite hace proxy de /api -> http://localhost:3000 (ver vite.config.js).
 // En producción, el backend sirve este frontend como estático, así que /api es el mismo origen.
@@ -123,7 +124,7 @@ async function jsonOrThrow(res, signal) {
 }
 
 // A slow background transfer must never set the deadline of a user tap.
-const PLAYBACK_PREPARE_TIMEOUT_MS = 10000;
+const PLAYBACK_PREPARE_TIMEOUT_MS = PLAYBACK_START_MS;
 const BACKGROUND_PREPARE_TIMEOUT_MS = 45000;
 
 function playbackPrepareTimeoutError(timeoutMs) {
@@ -346,6 +347,7 @@ export const api = {
     const inflight = signal ? null : this._streamSignInflight.get(inflightKey);
     if (inflight) return inflight;
 
+    const startedAt = performance.now();
     const signOnce = () => withPlaybackPrepareDeadline(async (prepareSignal) => {
       const q = new URLSearchParams();
       if (artist) q.set('artist', artist);
@@ -413,6 +415,8 @@ export const api = {
         directExpiresAt: directUrl ? Number(data.directExpiresAt) : 0,
         directCheckedAt: playbackMode === 'proxy' ? 0 : nowSeconds,
       };
+      const elapsed = Math.floor(performance.now() - startedAt);
+      if (!background && elapsed >= PLAYBACK_START_MS) throw playbackPrepareTimeoutError(PLAYBACK_START_MS);
       this._streamSignCache.set(key, entry);
       if (this._streamSignCache.size > 200) {
         const oldest = this._streamSignCache.keys().next().value;

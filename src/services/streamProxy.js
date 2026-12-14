@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { MAX_REDIRECTS, isRedirectStatus, resolveRedirect } from '../lib/redirectPolicy.js';
 import { CONTINUATION_TIMEOUT_MS } from './mediaContinuation.js';
+import { startupBudget } from '../../shared/playbackBudget.js';
 
 /**
  * Stream_Proxy — reenvía audio upstream al cliente con soporte de HTTP Range y
@@ -219,13 +220,14 @@ export function createStreamProxyHandler({
       return;
     }
     const plan = planUpstreamRange(req.headers.range);
-    // Un único presupuesto de arranque cubre resolución, conexión upstream y
-    // primer byte. Antes solo se acotaba el fetch, así que yt-dlp podía dejar
-    // la petición abierta durante resolveTimeoutMs (30 s en la app).
-    // Only the second consecutive block may wait for renewed metadata.
-    // The first block and arbitrary seeks keep their original deadline.
+    // The first range spends only what remains after preparation, including
+    // retries. A user-supplied budget cannot raise the server's maximum.
     const secondBlock = firstBlock?.complete && plan.range?.startsWith('bytes=' + RANGE_CHUNK_BYTES + '-');
-    const rangeBudget = secondBlock && timeoutMs === PROXY_TIMEOUT_MS ? CONTINUATION_TIMEOUT_MS : timeoutMs;
+    let rangeBudget = timeoutMs;
+    if (timeoutMs === PROXY_TIMEOUT_MS) {
+      if (plan.range?.startsWith('bytes=0-')) rangeBudget = startupBudget(req.query.startupMs);
+      else if (secondBlock) rangeBudget = CONTINUATION_TIMEOUT_MS;
+    }
     const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : rangeBudget);
     const remainingStartupMs = () => Math.max(0, startupDeadline - Date.now());
 

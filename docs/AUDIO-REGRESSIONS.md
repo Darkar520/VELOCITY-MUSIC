@@ -423,6 +423,22 @@ contra Express. Para cada éxito contrasta la descarga con Content-Length,
 el ID firmado y el último byte. Para cada bloqueo exige un 503 tipado
 definitivo. Verificar la decodificación del archivo aparte.
 
+## A46 · Presupuesto de arranque en 3.41.0
+
+La preparación interactiva y el primer rango comparten 45 s por intento.
+El servidor reserva 1 s para entregar el resultado de preparación. El cliente
+descuenta el tiempo transcurrido y envía el resto en startupMs sin guardarlo
+en la caché de firmas. El proxy limita ese valor a 45 s. El presupuesto
+acota la espera de red, sin garantizar el instante de reproducción audible.
+Los errores definitivos se entregan en cuanto termina la búsqueda pública.
+El segundo bloque conserva 22 s, las búsquedas de posición y los cortes con
+el reloj ya avanzado conservan 10 s. Pausa, sustitución y cesión de foco
+mantienen sus reglas.
+
+Controles en api.test.jsx, useAudioResumeGuard.test.jsx, server.test.js y
+streamProxy.test.js con respuesta a los 28 s, cancelación a los 45 s,
+primer bloque con 17 s restantes y cortes posteriores al inicio.
+
 ## Operación del Worker velocity-router
 
 El Worker permite hasta dos reintentos adicionales únicamente en lecturas

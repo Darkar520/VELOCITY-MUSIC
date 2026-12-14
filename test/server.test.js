@@ -245,7 +245,7 @@ test('GET /api/playback/prepare autentica, resuelve y firma antes de devolver la
     .query(params)
     .expect(200);
   assert.equal(typeof receivedOptions.timeoutMs, 'number');
-  assert.ok(receivedOptions.timeoutMs <= 9000);
+  assert.ok(receivedOptions.timeoutMs > 42000 && receivedOptions.timeoutMs <= 44000);
   assert.ok(receivedOptions.signal instanceof AbortSignal);
   assert.equal(receivedParams.videoId, 'v1');
   assert.equal(res.body.provider, 'youtube');

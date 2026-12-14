@@ -1,3 +1,4 @@
+import { forPlayback } from '../../../shared/playbackBudget.js';
 import { isManualOffline, isEffectivelyOffline, useConnectionStore } from '../store/connectionStore.js';
 import { planContinuation, queueStep } from '../audio/queueStep.js';
 import { persistAudioEvent } from '../playerSnapshot.js';
@@ -342,6 +343,7 @@ export function usePlaybackController(deps) {
       || (trackRef.current?.id === trackId ? trackRef.current : null)
       || (playSnapRef.current?.id === trackId ? playSnapRef.current : null);
     resolveAbortRef.current?.abort();
+    const startedAt = performance.now();
     const resolveController = new AbortController();
     resolveAbortRef.current = resolveController;
     try {
@@ -470,6 +472,7 @@ export function usePlaybackController(deps) {
       }
       if (resolveController.signal.aborted) return;
       if (getMachine().trackId !== trackId || getMachine().intent !== 'play') return;
+      url = forPlayback(url, performance.now() - startedAt);
       setTrack((prev) => (prev && prev.id === trackId ? { ...prev, url } : { ...t, url }));
       signFailRef.current = { id: null, n: 0 };
       dispatchAudio({ type: 'STREAM_READY', trackId, url });

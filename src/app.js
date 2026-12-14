@@ -1,4 +1,5 @@
 import { clientIpKey } from './lib/clientIp.js';
+import { PLAYBACK_START_MS } from '../shared/playbackBudget.js';
 import cors from 'cors';
 import express from 'express';
 import compression from 'compression';
@@ -72,7 +73,7 @@ export function createApp(deps = {}) {
     cache = new StreamCache(),
     catalogImpl,
     catalogTimeoutMs = 20000,
-    resolveTimeoutMs = 30000,
+  resolveTimeoutMs = PLAYBACK_START_MS,
     extractorImpl,
     artistImpl = null,
     albumImpl = null,
@@ -901,7 +902,8 @@ export function createApp(deps = {}) {
       }
       const background = ['download','prefetch','url-only'].includes(req.query.purpose);
       const recovery = req.query.purpose === 'recovery';
-      const timeoutMs = Math.min(resolveTimeoutMs, background ? 18000 : 9000);
+    // Reserve a second for transport and a typed response to the browser.
+    const timeoutMs = Math.min(resolveTimeoutMs, background ? 18000 : PLAYBACK_START_MS - 1000);
       const abortController = new AbortController();
       const abortOnDisconnect = () => abortController.abort();
       const onResponseClose = () => {

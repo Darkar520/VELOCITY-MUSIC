@@ -90,3 +90,13 @@ it('still resumes an actually paused source on return', async () => {
   await act(() => vi.advanceTimersByTimeAsync(100));
   expect(deps.dispatchAudio).toHaveBeenCalledWith({ type: 'DOC_VISIBLE', currentTime: 42 });
 });
+it.each([[0,'',45000],[0,'?startupMs=17000',17000],[32,'?startupMs=39000',10000]])(
+  'respects the remaining first-byte budget at %s seconds (%s)',async (position,query,limit)=>{
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
+    const {deps,audio}=setup({position});
+    audio.getAttribute=()=>'/second'+query;
+    await act(()=>vi.advanceTimersByTimeAsync(limit));
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    await act(()=>vi.advanceTimersByTimeAsync(3000));
+    expect(deps.onStallTimeout).toHaveBeenCalledTimes(1);
+  });

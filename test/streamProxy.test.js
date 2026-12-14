@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { forPlayback } from '../shared/playbackBudget.js';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { Writable } from 'node:stream';
@@ -20,14 +21,17 @@ import { createPlaybackMetrics } from '../src/services/playbackMetrics.js';
 
 const RUNS = { numRuns: 100 };
 
-test('only the second block can wait longer for metadata renewal', async () => {
-  for (const [offset,limit] of [[0,10000],[RANGE_CHUNK_BYTES,22000],[RANGE_CHUNK_BYTES*2,10000]]) {
+test('startup shares the preparation budget while continuation and seeks remain independent', async () => {
+  const signed='/api/stream-proxy?sig=example';
+  assert.equal(forPlayback(signed,28000),signed+'&startupMs=17000');
+  assert.equal(forPlayback('https://example.com/audio',28000),'https://example.com/audio');
+  for (const [offset,limit,startupMs] of [[0,45000],[0,45000,'90000'],[0,17000,'17000'],[RANGE_CHUNK_BYTES,22000,'5000'],[RANGE_CHUNK_BYTES*2,10000]]) {
     const budgets = [];
     const handler = createStreamProxyHandler({
       firstBlock:{complete:async url=>url},
       resolveUrl:async (_params,options)=>{ budgets.push(options.timeoutMs); return null; },
     });
-    await handler({query:{artist:'artist',title:'title'},headers:{range:'bytes='+offset+'-'}},makeRes());
+    await handler({query:{artist:'artist',title:'title',startupMs},headers:{range:'bytes='+offset+'-'}},makeRes());
     assert.ok(budgets.length>0);
     assert.ok(budgets[0]<=limit && budgets[0]>limit-2000);
   }

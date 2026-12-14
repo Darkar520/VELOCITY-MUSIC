@@ -15,6 +15,7 @@
  *  - forceReacquire no escribe ancla de yield (A10: no clavar posición).
  */
 import { useEffect, useRef } from 'react';
+import { startupBudget } from '../../../shared/playbackBudget.js';
 import { ownsLoadedAudioResource } from '../audio/audioResource.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import {
@@ -193,7 +194,7 @@ export function useAudioResumeGuard({
         foregroundStallRef.current = { trackId: null, src: '', position: 0, since: 0, fired: false, reacquired: false };
       } else if (stall.trackId !== trackId || stall.src !== src || Math.abs(ct - stall.position) > 0.1) {
         foregroundStallRef.current = { trackId, src, position: ct, since: now, fired: false, reacquired: false };
-      } else if (!stall.fired && now - stall.since >= 10000) {
+      } else if (!stall.fired && now - stall.since >= stallLimit(src,ct)) {
         stall.fired = true;
         stallCallbackRef.current?.({ kind: 'stall', position: ct });
       }
@@ -223,3 +224,8 @@ export function useAudioResumeGuard({
 }
 
 export default useAudioResumeGuard;
+
+function stallLimit(src,position) {
+  if (position > 0) return 10000;
+  return startupBudget(new URLSearchParams(src.split('?')[1]).get('startupMs'));
+}

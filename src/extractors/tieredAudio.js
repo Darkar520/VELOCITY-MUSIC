@@ -83,6 +83,9 @@ export function createTieredAudio(fallback, {
 } = {}) {
   async function alternate(args, failure, end, signal) {
     if (signal?.aborted) return null;
+    // A confirmed restriction should not consume the entire slow-source budget.
+    // Keep the normal public search window, also bounded by the caller.
+    if (end - Date.now() > 18000) end = Date.now() + 9000;
     observe?.({tier:'source',code:failure.code});
     const url = await withinDeadline(budget => findPublicAudio(args,{
       signal:budget,deadline:end,searchVideos,observe,
