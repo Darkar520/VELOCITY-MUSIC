@@ -6,6 +6,14 @@ import { createTieredAudio, verifyPublicAudio } from '../src/extractors/tieredAu
 const track = Object.freeze({artist:'Skrillex & DJ Smokey',title:'HOLD ON',videoId:'pps-cnWs1qI',durationSeconds:180,quality:'low'});
 const song = {artist:track.artist,title:'HOLD ON',id:'Abc1234wXyZ',durationSeconds:181};
 const ids = candidates=>selectAlternateVideoCandidates({...track,candidates}).map(c=>c.id);
+test('artist separators and Topic suffixes preserve exact credits across whitespace',()=>{
+  const gap=' '.repeat(4096);
+  for (const separator of ['&','feat.','and','/']) {
+    const artist='Skrillex'+gap+separator+gap+'DJ Smokey'+gap+'-'+gap+'Topic';
+    assert.deepEqual(ids([{...song,artist}]),[song.id]);
+    assert.deepEqual(ids([{...song,artist:artist.replace('DJ Smokey','Other')}]),[]);
+  }
+});
 test('inverted lyric titles require explicit primary credit and a bounded duration gap',()=>{
   const lyric = {...song,artist:'LyricsZone',durationSeconds:188,title:'HOLD ON — Skrillex (Lyrics)'};
   assert.deepEqual(ids([lyric]),[song.id]);

@@ -32,8 +32,9 @@ export function cleanTitle(title, artist) {
 }
 
 function artists(text) {
-  return String(text || '').replace(/\s*-\s*topic$/i,'')
-    .split(/\s*(?:[,;&/]|\b(?:and|x|feat|ft|featuring|with)\b\.?)\s*/i)
+  // comparable already trims every credit. Match the delimiter itself once.
+  return String(text || '').replace(/-\s*topic$/i,'')
+    .split(/[,;&/]|\b(?:and|x|feat|ft|featuring|with)\b\.?/i)
     .map(comparable).filter(Boolean);
 }
 
