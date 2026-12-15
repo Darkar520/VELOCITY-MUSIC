@@ -210,13 +210,25 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const playlistsChip = chips.find(c => c.kind === 'playlists');
   const candidates = useMemo(() => organized?.playlists ||
     (activeKind === 'playlists' ? filteredItems : []), [organized,activeKind,filteredItems]);
-  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery, data.preview);
+  const top = organized?.top;
+  const recordingId = !top?.promoted && top?.entity.type === 'song' ? top.entity.id : null;
+  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery, data.preview, recordingId);
   const filter = value => {
     if (value === params && !search.error) return;
     const preview = activeKind === 'all' && value === playlistsChip?.params ? playlists : undefined;
     submit(submittedQuery, value, preview);
   };
   const offlineHasSongs = offline && data.blocks.some(item => item.id);
+  const firstSong = filteredItems.find(item => item.id);
+  const filteredActions = !offline && !selecting && firstSong && (
+    <div className="vm-section-actions">
+      <button type="button" className="vm-action-link" title={`Radio de ${firstSong.title}`}
+        onClick={() => heroPlay({entity:firstSong}, 'radio')}>Radio</button>
+      {startSelection && (
+        <button type="button" className="vm-action-link" onClick={() => startSelection()}>Seleccionar</button>
+      )}
+    </div>
+  );
   const hasAllContent = Boolean(
     organized && (organized.top || organized.artists.length || organized.songs.length || organized.albums.length || playlists.length),
   );
@@ -287,12 +299,17 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
                 </span>
               </button>
               <div className="vm-actions">
-                <button type="button" className="vm-btn-primary btn-tap" onClick={() => heroPlay(organized.top, false)}>
+                <button type="button" className="vm-btn-primary btn-tap" onClick={() => heroPlay(organized.top)}>
                   <Icon.Play c="var(--find-accent-ink)" sz={15} /> Reproducir
                 </button>
-                <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, true)}>
-                  {isSongHero ? 'Radio' : 'Aleatorio'}
+                <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, 'radio')}>
+                  Radio
                 </button>
+                {!isSongHero && (
+                  <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, 'shuffle')}>
+                    Aleatorio
+                  </button>
+                )}
                 {isSongHero && (
                   <div className="vm-hero-quick">
                     {addToTarget && (
@@ -437,11 +454,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
             <SectionHeader
               label="Canciones"
               accent={T.accent}
-              action={!selecting && startSelection && filteredItems.some(i => i.id) && (
-                <button type="button" className="vm-action-link" onClick={() => startSelection()}>
-                  Seleccionar
-                </button>
-              )}
+              action={filteredActions}
             />
             <div className="vm-song-list">
               <VirtualList items={filteredItems}>{renderRow}</VirtualList>
@@ -481,15 +494,11 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
 
         {activeKind === 'mixed' && (
           <>
-            {filteredItems.some(i => i.id) && (
+            {firstSong && (
               <SectionHeader
                 label="Resultados"
                 accent={T.accent}
-                action={!selecting && startSelection && (
-                  <button type="button" className="vm-action-link" onClick={() => startSelection()}>
-                    Seleccionar
-                  </button>
-                )}
+                action={filteredActions}
               />
             )}
             <VirtualList items={filteredItems}>{renderRow}</VirtualList>

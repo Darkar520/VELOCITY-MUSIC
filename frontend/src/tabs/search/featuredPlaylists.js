@@ -25,7 +25,7 @@ function editorial(item) {
     (!item.artist && item.subtitle?.split(/[•·]/).some(part => part.trim() === 'YouTube Music'));
 }
 
-export function useFeaturedPlaylists(items, query, preview) {
+export function useFeaturedPlaylists(items, query, preview, recordingId) {
   const queryTerms = useMemo(() => words(query), [query]);
   const queryKey = queryTerms.join(' ');
   const [cache, setCache] = useState(() => ({queryKey: '', map: new Map()}));
@@ -67,7 +67,9 @@ export function useFeaturedPlaylists(items, query, preview) {
     // Never block the primary results or scan the whole catalog for one query.
     Promise.allSettled(ids.map(async playlistId => {
       const {tracks} = await api.ytmPlaylist(playlistId, signal);
-      return (tracks || []).some(t => matches([t.artist, t.title].join(' ')));
+      // A corrected query may differ from the exact recording returned by Music.
+      return (tracks || []).some(t => (recordingId && t.id === recordingId) ||
+        matches([t.artist, t.title].join(' ')));
     })).then(results => {
       if (signal.aborted) return;
       setCache(prev => {
@@ -79,7 +81,7 @@ export function useFeaturedPlaylists(items, query, preview) {
       });
     });
     return () => controller.abort();
-  }, [queryKey, checkKey]);
+  }, [queryKey, checkKey, recordingId]);
 
   return {
     playlists: plan.direct,

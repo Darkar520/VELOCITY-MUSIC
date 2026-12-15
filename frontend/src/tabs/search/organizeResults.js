@@ -312,9 +312,8 @@ export function organizeAllView(rawData, { expanded = false } = {}) {
 
   // If YTM returned a non-musical TopResult (e.g. official music video for a
   // song query like "Kanye west out of my mind" or "Artist - Song (Official Video)"),
-  // promote the matching official song into a clean musical Hero card when
-  // additional songs remain for the Canciones list below.
-  if (!top && data.droppedTopTitle && songs.length >= 2) {
+  // prefer the matching official song, even if it is the only result.
+  if (!top && data.droppedTopTitle && songs.length) {
     const wanted = norm(data.droppedTopTitle);
     const cleanedWanted = wanted
       .replace(/[[(]\s*(?:official(?:\s+music)?\s+video|official\s+audio|music\s+video|lyric(?:s)?(?:\s+video)?|letra|visualizer|hd|4k|audio)\s*[\])]/gi, ' ')
@@ -343,6 +342,12 @@ export function organizeAllView(rawData, { expanded = false } = {}) {
       const [promoted] = songs.splice(matchIndex, 1);
       top = { type: 'top', entity: promoted, items: [], promoted: true };
     }
+  }
+
+  // YTM sometimes sends only shelves. Keep Radio reachable using its first
+  // ranked song without displacing an existing artist or album result.
+  if (!top && songs.length) {
+    top = { type: 'top', entity: songs[0], items: [], promoted: true };
   }
 
   // Deduplicate Hero entity and Hero sub-items against the categorized sections.

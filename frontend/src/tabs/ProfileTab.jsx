@@ -6,7 +6,8 @@ import { createPortal } from 'react-dom';
 import { api } from '../api.js';
 import { THEMES, GENRES, FALLBACK_COVER, APP_VERSION } from '../constants.js';
 import { hex2rgba, grad, hiResCover } from '../helpers.js';
-import { usePersisted, useViewport, useDominantColor, useHSwipe } from '../hooks.js';
+import { usePersisted, useViewport, useHSwipe } from '../hooks.js';
+import { artworkMode } from '../hooks/useArtworkTheme.js';
 import { Icon } from '../Icons.jsx';
 import { Spinner, CoverImg, SectionHeader, RangeSlider, SettingCard, ToggleRow, ColorField } from '../components.jsx';
 import { Avatar, PixelAvatar, AVATARS } from '../avatars.jsx';
@@ -85,6 +86,7 @@ export const ProfileTab = React.memo(function ProfileTab({
   removeDownload, clearDownloads, getDownloads, retryDownload, dismissDownload
 }) {
   const set = (k, v) => setSettings(s => ({ ...s, [k]: v }));
+  const mode = artworkMode(settings.artworkMode);
   const [avatarPicker, setAvatarPicker] = useState(false);
   // ── Administrador de descargas ──
   const [dlOpen, setDlOpen] = useState(false);
@@ -109,7 +111,6 @@ export const ProfileTab = React.memo(function ProfileTab({
       <div style={{ fontSize:24, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6, marginBottom:20, paddingTop:4 }}>Perfil</div>
 
       <div style={{ position:'relative', background:`linear-gradient(135deg, ${hex2rgba(T.accent,.18)}, ${hex2rgba(T.accent2,.05)}), var(--surf-0)`, border:`1px solid ${hex2rgba(T.accent,.24)}`, borderRadius:22, padding:19, marginBottom:14, display:'flex', alignItems:'center', gap:15, overflow:'hidden', boxShadow:`0 12px 30px ${hex2rgba(T.accent,.14)}` }}>
-        <div className="profile-glow" aria-hidden="true" style={{ position:'absolute', top:-30, right:-10, width:110, height:110, borderRadius:'50%', background:'radial-gradient(ellipse, '+T.accent+' 0%, '+hex2rgba(T.accent2,.55)+' 32%, transparent 72%)', opacity:.3 }} />
         <button onClick={() => setAvatarPicker(true)} className="btn-tap" aria-label="Cambiar foto de perfil" style={{ position:'relative', background:'none', border:'none', padding:0, cursor:'pointer', flexShrink:0 }}>
           <Avatar avatar={avatar} name={shownName} email={email} T={T} size={54} />
           <div style={{ position:'absolute', bottom:-2, right:-2, width:20, height:20, borderRadius:'50%', background:grad(T), border:'2px solid var(--surf-0)', display:'flex', alignItems:'center', justifyContent:'center' }}><Icon.Edit c="#04060a" sz={10} /></div>
@@ -161,21 +162,38 @@ export const ProfileTab = React.memo(function ProfileTab({
         document.body
       )}
 
-      <button onClick={() => goWrapped?.()} className="btn-tap" style={{ width:'100%', position:'relative', overflow:'hidden', textAlign:'left', cursor:'pointer', borderRadius:20, padding:'16px 18px', marginBottom:14, background:`linear-gradient(135deg, ${T.accent}, ${T.accent2})`, color:'#04060a', border:'none', boxShadow:`0 12px 30px ${hex2rgba(T.accent,.4)}` }}>
-        <div className="profile-glow" aria-hidden="true" style={{ position:'absolute', top:-30, right:-20, width:110, height:110, borderRadius:'50%', background:'radial-gradient(circle,#ffffff55,transparent 70%)', pointerEvents:'none' }} />
+      <button onClick={() => goWrapped?.()} className="btn-tap" style={{ width:'100%', position:'relative', overflow:'hidden', textAlign:'left', cursor:'pointer', borderRadius:20, padding:'16px 18px', marginBottom:14, background:`linear-gradient(135deg, ${T.accent}, ${T.accent2})`, color:'#04060a', border:'none', boxShadow:`0 10px 28px var(--vm-halo)` }}>
         <div style={{ position:'relative' }}><div style={{ fontSize:9, fontWeight:900, letterSpacing:2, textTransform:'uppercase', opacity:.8 }}>Velocity</div><div style={{ fontSize:19, fontWeight:900, letterSpacing:-.4, marginTop:2 }}>Wrapped</div><div style={{ fontSize:11, fontWeight:700, opacity:.85, marginTop:3 }}>Tus artistas, canciones y minutos</div></div>
       </button>
 
       <SectionHeader label="Apariencia" accent={T.accent} />
+      <SettingCard title="Color de la carátula">
+        <div role="group" aria-label="Color de la carátula" style={{ display:'grid', gridTemplateColumns:'0.65fr 1.2fr 1.15fr', gap:3, padding:4, background:'var(--bg-0)', borderRadius:16 }}>
+          {Object.entries({ static:'Fijo', player:'Reproductor', app:'Toda la app' }).map(([key,label]) => (
+            <button type="button" key={key} className="btn-tap" aria-pressed={mode === key}
+              onClick={() => set('artworkMode', key)}
+              style={{ minHeight:44, padding:'4px 2px', borderRadius:12, cursor:'pointer', border:'1px solid transparent',
+                fontWeight:750, fontSize:'clamp(11px, 3vw, 13px)', color:mode === key ? '#04060a' : 'var(--txt-1)',
+                background:mode === key ? T.accent : 'transparent', boxShadow:mode === key ? '0 3px 14px var(--vm-halo)' : 'none' }}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <p style={{ margin:'10px 2px 0', fontSize:12, color:'var(--txt-1)', lineHeight:1.5 }}>
+          {mode === 'static' ? 'Se mantiene tu color de acento en toda la app.'
+            : mode === 'player' ? 'Solo el reproductor ampliado toma el color de la carátula.'
+              : 'Toda la app sigue la carátula. Tu color de acento se conserva para cuando falte la imagen.'}
+        </p>
+      </SettingCard>
       <SettingCard title="Color de Acento">
         <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:9 }}>
           {Object.entries(THEMES).map(([key, th]) => (
-            <button key={key} aria-label={th.name} onClick={() => setThemeKey(key)} className="btn-tap" style={{ height:44, borderRadius:14, background: key===themeKey ? hex2rgba(th.accent,.16) : 'var(--surf-1)', border:`2px solid ${key===themeKey ? th.accent : 'var(--line-soft)'}`, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
+            <button key={key} aria-label={th.name} aria-pressed={key===themeKey} onClick={() => setThemeKey(key)} className="btn-tap" style={{ height:44, borderRadius:14, background: key===themeKey ? hex2rgba(th.accent,.16) : 'var(--surf-1)', border:`2px solid ${key===themeKey ? th.accent : 'var(--line-soft)'}`, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
               <div style={{ width:18, height:18, borderRadius:'50%', background:`linear-gradient(135deg, ${th.accent}, ${th.accent2})`, boxShadow: key===themeKey ? `0 0 12px ${th.accent}` : 'none' }} />
             </button>
           ))}
         </div>
-        <div style={{ fontSize:11, color:T.accent, fontWeight:800, textAlign:'center', marginTop:11 }}>{(THEMES[themeKey] || { name: activePalette.name || 'Personalizado' }).name}</div>
+        <div style={{ fontSize:11, color:THEMES[themeKey]?.accent || activePalette.accent, fontWeight:800, textAlign:'center', marginTop:11 }}>{(THEMES[themeKey] || { name: activePalette.name || 'Personalizado' }).name}</div>
       </SettingCard>
 
       <SettingCard title="Paleta personalizada">

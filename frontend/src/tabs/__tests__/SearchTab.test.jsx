@@ -25,6 +25,7 @@ const PARAMS = {
 
 const song = {type:'song',id:'track-12345',title:'Flashing Lights',artist:'Kanye West'};
 const playlist = {type:'playlist',playlistId:'PL123',title:'Lo mejor'};
+
 const result = {
   chips:[{label:'Canciones',params:'a%3D'}],
   correction:{automatic:true,corrected:'kanye west',original:'kayne weest',params:'strict'},
@@ -110,6 +111,26 @@ const input=()=>screen.getByRole('combobox');
 const type=value=>{fireEvent.focus(input());fireEvent.change(input(),{target:{value}});};
 const key=k=>fireEvent.keyDown(input(),{key:k});
 
+it('muestra una sola sección editorial si Music corrige la búsqueda y confirma la grabación', async () => {
+  const member = {type:'playlist',playlistId:'RDCLAKfound',title:'Clásicos de los 2000'};
+  const other = {type:'playlist',playlistId:'RDCLAKother',title:'Otros éxitos'};
+  api.searchYtm.mockResolvedValueOnce({
+    blocks:[
+      { type:'top', entity:song, items:[member] },
+      { type:'shelf', title:'Listas', items:[member, other, playlist] },
+    ],
+  });
+  api.ytmPlaylist.mockImplementation(async id => ({tracks:id === member.playlistId ? [song] : []}));
+  render(<SearchTab {...props}/>);
+  type('Flasing Ligths'); key('Enter');
+  await screen.findByText(member.title);
+  const section = screen.getByRole('region', {name:'Listas de reproducción destacadas'});
+  expect(within(section).getAllByRole('button')).toHaveLength(1);
+  expect(screen.queryByText(other.title)).toBeNull();
+  expect(screen.queryByText(playlist.title)).toBeNull();
+  expect(api.ytmPlaylist).toHaveBeenCalledTimes(2);
+});
+
 it('edits and deletes previous queries, does not record a partial query on blur',()=>{
   render(<SearchTab {...props}/>);
   fireEvent.focus(input());
@@ -154,6 +175,54 @@ it('opens a suggested entity directly',async()=>{
   fireEvent.click(await screen.findByText('Lo mejor'));
   expect(props.goPlaylist).toHaveBeenCalledWith(playlist);
   expect(api.searchYtm).not.toHaveBeenCalled();
+});
+
+it('offers Radio for a single song without a top card and never repeats it below',async()=>{
+  api.searchYtm.mockResolvedValueOnce({blocks:[{type:'shelf',title:'Canciones',items:[song]}]});
+  render(<SearchTab {...props}/>);
+  type(song.title); key('Enter');
+  const hero = await screen.findByRole('region',{name:'Resultado principal'});
+  expect(screen.getAllByText(song.title)).toHaveLength(1);
+  fireEvent.click(within(hero).getByRole('button',{name:'Reproducir'}));
+  expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],{radio:true,lightRadio:true});
+  fireEvent.click(within(hero).getByRole('button',{name:'Radio'}));
+  expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],{radio:true,lightRadio:true,newRadio:true});
+});
+
+it.each([
+  {type:'artist',artistId:'UC123',title:'Kanye West'},
+  {type:'album',albumId:'MPRE',title:'Graduation'},
+])('preserves $type playback and shuffle while using one track to start Radio',async entity=>{
+  const second={...song,id:'track-23456',title:'Stronger'};
+  api.searchYtm.mockResolvedValueOnce({blocks:[{type:'top',entity,items:[song,second]}]});
+  render(<SearchTab {...props}/>);
+  type(entity.title); key('Enter');
+  const hero = await screen.findByRole('region',{name:'Resultado principal'});
+  fireEvent.click(within(hero).getByRole('button',{name:'Reproducir'}));
+  expect(props.play.mock.calls.at(-1)[1]).toEqual([song.id,second.id]);
+  fireEvent.click(within(hero).getByRole('button',{name:'Aleatorio'}));
+  expect(props.play.mock.calls.at(-1)[1].slice().sort()).toEqual([song.id,second.id]);
+  fireEvent.click(within(hero).getByRole('button',{name:'Radio'}));
+  expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],{radio:true,lightRadio:true,newRadio:true});
+});
+
+it('loads a track for an artist without embedded songs and cancels a stale selection',async()=>{
+  api.searchYtm.mockResolvedValueOnce({blocks:[{...result.blocks[0],items:[]},song]});
+  let finish;
+  api.artist.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}))
+    .mockResolvedValueOnce({tracks:[],topSongs:[song]});
+  render(<SearchTab {...props}/>);
+  type('Kanye West'); key('Enter');
+  const hero = await screen.findByRole('region',{name:'Resultado principal'});
+  const radio = within(hero).getByRole('button',{name:'Radio'});
+  fireEvent.click(radio);
+  fireEvent.click(screen.getByText(song.title));
+  expect(api.artist.mock.calls[0][1].aborted).toBe(true);
+  await act(async()=>finish({topSongs:[{...song,id:'obsolete'}]}));
+  expect(props.play).toHaveBeenCalledTimes(1);
+  fireEvent.click(radio);
+  await waitFor(()=>expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],
+    {radio:true,lightRadio:true,newRadio:true}));
 });
 
 it('excludes videos/episodes/podcasts/profiles, organizes clean sections, starts lightweight radio and follows chips, shelves and continuation',async()=>{
@@ -255,6 +324,8 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
   await waitFor(()=>expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.songs));
   const filteredSongs = screen.getByRole('region',{name:'Canciones'});
   expect(within(filteredSongs).getByRole('button',{name:'Seleccionar'})).toBeTruthy();
+  fireEvent.click(within(filteredSongs).getByRole('button',{name:'Radio'}));
+  expect(props.play).toHaveBeenCalledWith(expect.objectContaining({id:'s1'}),['s1'],{radio:true,lightRadio:true,newRadio:true});
 
   // 9. Listas goes straight to the editorial results, even if community comes first.
   let resolveListas;
@@ -396,6 +467,7 @@ it('filters downloads and favorites instantly offline without calling search or 
   render(<SearchTab {...props}/>);
   type('Kányé');
   expect(screen.getByText(/Sin conexión/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Radio'})).toBeNull();
   expect(screen.getByText('Flashing Lights')).toBeTruthy();
   expect(screen.getByText('Stronger')).toBeTruthy();
   expect(api.searchSuggestions).not.toHaveBeenCalled();

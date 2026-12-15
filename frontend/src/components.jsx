@@ -88,17 +88,21 @@ export const CoverImg = React.memo(function CoverImg(props) {
   return <CoverResource key={`${props.src}:${props.size}:${manual}`} {...props} manual={manual} />;
 });
 
-function CoverResource({ src, alt = '', radius = 12, className = '', style, size = 512, eager = false, priority = 'low', fallback = null, manual }) {
+function CoverResource({ src, alt = '', radius = 12, className = '', style, size = 512, eager = false, priority = 'low', fallback = null, manual, onArtworkReady }) {
   const [step, setStep] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const retries = useRef(0);
   const [cached, setCached] = useState(null);
+  const imageReady = React.useCallback(node => {
+    setLoaded(true);
+    if (onArtworkReady && node.getAttribute('src') !== FALLBACK_COVER) onArtworkReady(node);
+  }, [onArtworkReady]);
   const priorityRef = React.useCallback(node => {
     if (!node) return;
     node.fetchPriority = priority;
-    if (node.complete && node.naturalWidth > 0) setLoaded(true);
-  }, [priority]);
+    if (node.complete && node.naturalWidth > 0) imageReady(node);
+  }, [priority, imageReady]);
   const local = src?.startsWith?.('/offline-artwork/');
   const needsBlob = local && (!navigator.serviceWorker?.controller || step === 1);
   const remote = !local && !/^(data:|blob:)/.test(src);
@@ -155,7 +159,7 @@ function CoverResource({ src, alt = '', radius = 12, className = '', style, size
       )}
       {(!useCustomFallback || !failedOrEmpty) && (
         <img key={attempt} src={real} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" ref={priorityRef} className={className}
-          onLoad={() => setLoaded(true)}
+          onLoad={event => imageReady(event.currentTarget)}
           onError={() => { setLoaded(false); setStep(step === 0 && !needsBlob && (local || hiResCover(src, size) !== src) ? 1 : 2); }}
           referrerPolicy="no-referrer"
           style={{ position: useCustomFallback ? 'relative' : undefined, width:'100%', height:'100%', objectFit:'cover', display:'block', opacity: loaded || real === FALLBACK_COVER ? 1 : 0, transition:'opacity .25s ease' }} />

@@ -1,7 +1,7 @@
 .vm-find {
   --txt-2:#97a4b5;
   color:var(--txt-0);
-  padding:calc(4px + var(--offline-banner-height, 0px)) 0 42px;
+  padding:4px 0 42px;
   min-width:0;
   /* Keep TabHost as VirtualList's scroll owner on both axes. */
   overflow-x:clip;
@@ -214,6 +214,7 @@
 .vm-find .vm-action-link {
   flex:none;
   white-space:nowrap;
+  min-height:40px;
 }
 
 .vm-find .vm-action-link:hover {
@@ -581,9 +582,29 @@
   margin-top:3px;
 }
 
+:is(.vm-section-playlists,.vm-filtered-playlists) .vm-card-title {
+  min-height:2.6em;
+  text-wrap:balance;
+}
+
 :is(.vm-section-playlists,.vm-filtered-playlists) .vm-card-sub {
   white-space:normal;
   overflow-wrap:anywhere;
+  line-height:1.4;
+  text-wrap:pretty;
+  color:var(--txt-1);
+}
+
+@media (max-width:639px) {
+  .vm-section-playlists .vm-card-rail .vm-media-card {
+    width:calc((100% - 14px) / 2);
+  }
+  .vm-section-playlists .vm-card-rail {
+    scroll-snap-type:x proximity;
+  }
+  .vm-section-playlists .vm-media-card {
+    scroll-snap-align:start;
+  }
 }
 
 /* ── Compact Entity Row (Offline / Fallback) ── */
