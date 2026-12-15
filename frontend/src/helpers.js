@@ -2,6 +2,83 @@
 // Utilidades puras (formato, color, deduplicación, parseo de letra).
 // ═══════════════════════════════════════════════════════════════
 
+function parseHexRgb(hex) {
+  if (typeof hex !== 'string') return null;
+  const clean = hex.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    return [
+      parseInt(clean[0] + clean[0], 16),
+      parseInt(clean[1] + clean[1], 16),
+      parseInt(clean[2] + clean[2], 16),
+    ];
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+  return null;
+}
+
+export function relativeLuminance([r, g, b]) {
+  const linear = (channel) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+const DARK_INK_LUMINANCE = relativeLuminance([4, 6, 10]);
+
+function contrastRatio(lumA, lumB) {
+  const hi = Math.max(lumA, lumB);
+  const lo = Math.min(lumA, lumB);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function rgbToHex([r, g, b]) {
+  return `#${[r, g, b].map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * Picks high-contrast ink ('#04060a' or '#ffffff') against an accent color
+ * using WCAG 2.1 relative luminance so active chips and primary CTAs meet AA
+ * across every Velocity theme (emerald, neonBlue, neonPurple, mono, crimson...).
+ */
+export function accentInk(hex) {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return '#04060a';
+  const lum = relativeLuminance(rgb);
+  const darkContrast = contrastRatio(lum, DARK_INK_LUMINANCE);
+  const lightContrast = contrastRatio(1.0, lum);
+  return darkContrast >= lightContrast ? '#04060a' : '#ffffff';
+}
+
+/**
+ * Ensures accent-colored small text (eyebrows, section action links, status)
+ * meets WCAG AA (>= 4.5:1) against dark theme surfaces such as --surf-0.
+ * Leaves already-compliant accents unchanged and gently lifts darker hues
+ * (e.g. neonBlue, neonPurple) toward white only as much as needed.
+ */
+export function accentText(hex, surfaceHex = '#0b0f16') {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return hex || '#f4f7fb';
+  const bgRgb = parseHexRgb(surfaceHex) || [11, 15, 22];
+  const bgLum = relativeLuminance(bgRgb);
+  if (contrastRatio(relativeLuminance(rgb), bgLum) >= 4.5) return hex;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 12; i += 1) {
+    const mid = (lo + hi) / 2;
+    const mixed = rgb.map(ch => ch + (255 - ch) * mid);
+    if (contrastRatio(relativeLuminance(mixed), bgLum) >= 4.55) hi = mid;
+    else lo = mid;
+  }
+  return rgbToHex(rgb.map(ch => ch + (255 - ch) * hi));
+}
+
 // Formatea segundos a m:ss
 export const fmt = (s) => {
   if (!s || isNaN(s) || s < 0) return '0:00';

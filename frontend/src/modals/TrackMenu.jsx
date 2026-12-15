@@ -14,7 +14,7 @@ function RadioIcon({ c, sz }) {
   </svg>;
 }
 
-export function TrackMenu({ trackId, onClose, T, play, addToTarget, onToggleFav, goArtist, goAlbum, shareTrack, addToQueue, download, removeDownload, playingFrom, goToPlayingPlaylist }) {
+export function TrackMenu({ trackId, onClose, T, play, backendDown, addToTarget, onToggleFav, goArtist, goAlbum, shareTrack, addToQueue, download, removeDownload, playingFrom, goToPlayingPlaylist }) {
   // Library store
   const favs = useLibraryStore((s) => s.favs);
   // La mutación duradera llega desde App/useLibraryActions; el store solo expone el estado.
@@ -35,7 +35,7 @@ export function TrackMenu({ trackId, onClose, T, play, addToTarget, onToggleFav,
     { icon: Icon.Disc,  label:'Ir al álbum',      action: () => { goAlbum(tk.albumId, tk.album, tk.artist, tk.title, tk.cover); onClose(); } },
     { icon: Icon.User,  label:'Ir al artista',    action: () => { goArtist(tk.artistId, tk.artist); onClose(); } },
   ];
-  if (play && !offline) {
+  if (play && !offline && !backendDown) {
     items.unshift({ icon: RadioIcon, label:'Iniciar radio', action: () => {
       play(tk, [trackId], { radio:true, lightRadio:true, newRadio:true });
       onClose();

@@ -12,7 +12,7 @@
   box-shadow:0 12px 36px -20px var(--vm-halo);
 }
 .discovery-play,.discovery-mix-play,.discovery-empty button{
-  background:var(--vm-accent,#b6f3d5);color:#04060a;box-shadow:0 6px 22px var(--vm-halo),0 3px 10px #0003;
+  background:var(--vm-accent,#b6f3d5);color:var(--vm-accent-ink, #04060a);box-shadow:0 6px 22px var(--vm-halo),0 3px 10px #0003;
 }
 .discovery-hero-copy{padding:36px 0 36px 36px;align-self:center}.discovery-hero h2{font-size:clamp(35px,4.5vw,66px);line-height:1.03;letter-spacing:-2.5px;margin:18px 0;font-weight:850}.discovery-hero em{font-style:normal;color:var(--home-accent)}.discovery-hero p{font-size:14px;color:#d6dce6;line-height:1.7;max-width:350px}.discovery-tags{display:flex;gap:7px;flex-wrap:wrap;margin:20px 0}.discovery-tags span{font-size:11px;border:1px solid #ffffff25;border-radius:30px;padding:6px 10px;color:var(--txt-0)}
 .discovery-hero-actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.discovery-play{display:flex;align-items:center;gap:9px;border:0;border-radius:30px;min-height:46px;padding:12px 18px;font-weight:800!important;font-size:12px!important}.discovery-link{background:none;border:0;color:var(--txt-0);font-size:12px!important;min-height:44px}

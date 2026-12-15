@@ -13,7 +13,7 @@ import {useSearchHistory} from './hooks/useSearchHistory.js';
 import * as offline from './offline.js';
 
 import { CSS, THEMES, BASE_VARS } from './constants.js';
-import { hex2rgba, grad, dedupeByTitle, capPerArtist, tintedVars } from './helpers.js';
+import { hex2rgba, grad, dedupeByTitle, capPerArtist, tintedVars, accentInk } from './helpers.js';
 import { cacheTrack, trackById, loadPlayerState, normalizeTrack, bestCoverFor } from './catalog.js';
 import {
   shouldPreExtendQueue,
@@ -796,7 +796,8 @@ export default function App() {
 
   const intensity = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
   const shellStyle = {
-    '--vm-accent':T.accent, '--vm-glass':hex2rgba(T.vars?.['--bg-1'] || BASE_VARS['--bg-1'], .84),
+    '--vm-accent':T.accent, '--vm-accent-ink':accentInk(T.accent),
+    '--vm-glass':hex2rgba(T.vars?.['--bg-1'] || BASE_VARS['--bg-1'], .84),
     '--vm-halo':hex2rgba(T.accent, .16 * intensity),
     boxSizing:'border-box', paddingTop:'var(--offline-banner-height, 0px)',
     position:'relative', height:'100dvh', width:'100%', overflow:'hidden',
@@ -828,7 +829,7 @@ export default function App() {
       lyricOffset={lyricOffset} setLyricOffset={setLyricOffset} inLibrary={trackInLibrary} />
   );
   const addModal = <AddToPlaylistModal trackId={addTarget} onClose={() => { setAddTarget(null); if (selecting) clearSelection(); }} playlists={playlists} createPlaylist={createPlaylist} addToPlaylist={addToPlaylist} removeFromPlaylist={removeFromPlaylist} T={T} />;
-  const trackMenu = <TrackMenu play={play} trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
+  const trackMenu = <TrackMenu backendDown={backendDown} play={play} trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
   const queuePanel = <QueuePanel open={showQueue} onClose={() => setShowQueue(false)} queue={queue} current={track} play={play} T={T} reorder={reorderQueue} remove={removeFromQueue} />;
   const selectionBar = selecting ? (
     <div className="fade-up glass" style={{ position:'fixed', left:'50%', transform:'translateX(-50%)', bottom:'calc(env(safe-area-inset-bottom, 16px) + 92px)', zIndex:100, display:'flex', alignItems:'center', gap:12, background:'var(--surf-1)', border:`1px solid ${hex2rgba(T.accent,.4)}`, borderRadius:99, padding:'8px 10px 8px 16px', boxShadow:'0 12px 34px #000a' }}>
