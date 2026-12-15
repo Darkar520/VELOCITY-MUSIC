@@ -173,6 +173,24 @@ describe('ExpandedPlayer', () => {
     expect(props.prev).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false,true])('uses the visible seek control and exposes transport state (desktop=%s)', desktop=>{
+    const {props,rerender}=setup({desktop,glow:0});
+    const progress=screen.getByRole('slider',{name:'Progreso'});
+    const shuffle=screen.getByRole('button',{name:'Aleatorio',pressed:false});
+    const repeat=screen.getByRole('button',{name:'Repetir',pressed:false});
+    expect(progress.classList.contains('player-seek')).toBe(true);
+    expect(progress.style.opacity).toBe('1');
+    const halo=progress.style.getPropertyValue('--seek-halo');
+    fireEvent.click(shuffle);
+    fireEvent.click(repeat);
+    expect(props.setShuffle.mock.calls[0][0](false)).toBe(true);
+    expect(props.setRepeat.mock.calls[0][0](false)).toBe(true);
+    rerender(<ExpandedPlayer {...props} shuffle repeat glow={100}/>);
+    expect(progress.style.getPropertyValue('--seek-halo')).not.toBe(halo);
+    expect(shuffle.getAttribute('aria-pressed')).toBe('true');
+    expect(repeat.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('el slider de progreso llama seek', () => {
     const { props } = setup();
     fireEvent.change(screen.getByLabelText('Progreso'), { target: { value: '99' } });

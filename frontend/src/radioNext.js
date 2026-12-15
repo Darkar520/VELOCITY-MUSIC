@@ -39,13 +39,13 @@ function normArtist(s) {
  *
  * @param {Array<object>} existing pistas ya en la cola (objetos normalizados)
  * @param {Array<object>} candidates pistas nuevas de la radio (normalizadas)
- * @param {{ maxPerArtist?: number }} [opts]
+ * @param {{ maxPerArtist?: number, recentIds?: string[] }} [opts]
  * @returns {Array<object>}
  */
 // Pistas que la cola necesita como mínimo para poder avanzar sin cortes.
 const MIN_TAIL = 20;
 
-export function mergeRadioTail(existing, candidates, { maxPerArtist = 5 } = {}) {
+export function mergeRadioTail(existing, candidates, { maxPerArtist = 5, recentIds = [] } = {}) {
   const exist = Array.isArray(existing) ? existing.filter(Boolean) : [];
   const cands = Array.isArray(candidates) ? candidates.filter((t) => t && t.id) : [];
 
@@ -64,7 +64,23 @@ export function mergeRadioTail(existing, candidates, { maxPerArtist = 5 } = {}) 
     if (!cur) byTitle.set(key, t);
     else if (isLiveOrRemix(cur.title) && !isLiveOrRemix(t.title)) byTitle.set(key, t);
   }
-  const pool = [...byTitle.values()];
+  const pool = [...byTitle.values()].filter(t => {
+    if (seenIds.has(t.id)) return false;
+    seenIds.add(t.id);
+    return true;
+  });
+
+  // Solo rotar las primeras recomendaciones de la misma semilla. Las nuevas
+  // mantienen el orden de afinidad, las ya oídas van de más antigua a reciente.
+  // El resto de la lista y las reglas de diversidad no cambian.
+  if (recentIds.length) {
+    const priority = t => {
+      const index = recentIds.indexOf(t.id);
+      return index === -1 ? 0 : recentIds.length - index;
+    };
+    const opening = pool.slice(0, 9).sort((a, b) => priority(a) - priority(b));
+    pool.splice(0, opening.length, ...opening);
+  }
 
   // (d) El cap se mide sobre la VENTANA NUEVA (igual que el capPerArtist que
   //     esta función sustituyó), no sobre la cola completa: contar la cola ya

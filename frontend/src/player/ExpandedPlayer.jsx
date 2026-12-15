@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api } from '../api.js';
 import * as offline from '../offline.js';
 import { fmt, hex2rgba, grad, hiResCover, dedupeByTitle, capPerArtist, slimTrack, parseLRC, lyricsOverlapRatio, plainFromSyncedLines, tintedVars } from '../helpers.js';
-import { usePersisted, useViewport, useDominantColor, useHSwipe, usePageVisible } from '../hooks.js';
+import { usePersisted, useViewport, useHSwipe, usePageVisible } from '../hooks.js';
 import { FALLBACK_COVER } from '../constants.js';
 import { Icon } from '../Icons.jsx';
 import { EQViz, Spinner, ProgressRing, DownloadAllButton, SectionHeader, TrackRow, MediaCard, MixCard, RangeSlider, SettingCard, ToggleRow, ColorField } from '../components.jsx';
@@ -14,22 +14,8 @@ import { DeviceChip } from './DeviceChip.jsx';
 import './lyrics.css';
 import { translateRecord } from '../lyricsTranslation.js';
 
-function AmbientColor({track,onColor}) {
-  // Color dominante de la portada actual. useDominantColor asume recibir la
-  // imagen por el proxy propio (/img?u=…, mismo origen) para que el canvas no
-  // quede "tainted" y getImageData funcione (ver hooks.js). El enrutado lo hace
-  // hiResCover(): track.cover llega en CRUDO (lh3.googleusercontent.com,
-  // i.ytimg.com…), y con un origen cruzado getImageData lanza SecurityError
-  // siempre → el ambiente caía sistemáticamente al acento del tema.
-  // Reutilizar la misma imagen que CoverSwipe en móvil y escritorio.
-  const dominantColor = useDominantColor(hiResCover(bestCoverFor(track?.id, track?.cover), 900));
-  useEffect(() => { onColor({id:track.id, color:dominantColor}); }, [track.id,dominantColor,onColor]);
-  return null;
-}
-
 export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
   const {open,track,desktop,compact,glow,T,onClose} = props;
-  const [art, setArt] = useState(null);
   const [lyricsCache] = useState(() => new Map());
   const [retained,setRetained] = useState(open);
   React.useLayoutEffect(() => {
@@ -56,29 +42,29 @@ export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
     if (!desktop && startedAtTop && dy > 90) onClose();
   };
   if (!track) return null;
-  const dominantColor = art?.id === track.id ? art.color : null;
-  const ambientR = dominantColor?.r ?? parseInt(T.accent.slice(1,3),16);
-  const ambientG = dominantColor?.g ?? parseInt(T.accent.slice(3,5),16);
-  const ambientB = dominantColor?.b ?? parseInt(T.accent.slice(5,7),16);
-  const ambientRgba = (a) => `rgba(${ambientR},${ambientG},${ambientB},${a})`;
+  const ambientRgba = a => hex2rgba(T.ambient || T.accent, a);
   const glowF = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
   const pad = compact ? 'calc(env(safe-area-inset-top, 14px) + 18px) 22px calc(env(safe-area-inset-bottom, 16px) + 26px)' : '52px 26px 36px';
-  const panelStyle = desktop ? { position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', background:`radial-gradient(120% 90% at 50% -10%, ${ambientRgba(glowF * .5)}, transparent 58%), var(--bg-0)`, fontFamily:'Inter,sans-serif' } : {
-    position:'absolute', inset:0, width:'100%', background: `radial-gradient(130% 80% at 50% 0%, ${ambientRgba(glowF * .44)}, transparent 60%), var(--bg-0)`, pointerEvents:open?'auto':'none',
+  const panelStyle = desktop ? { position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', ...T.vars, isolation:'isolate', background:`radial-gradient(95% 125% at 24% 12%, ${ambientRgba(glowF * .56)}, transparent 76%), var(--bg-0)`, fontFamily:'Inter,sans-serif' } : {
+    position:'absolute', inset:0, width:'100%', ...T.vars, isolation:'isolate', background: `radial-gradient(140% 82% at 30% 0%, ${ambientRgba(glowF * .55)}, transparent 78%), var(--bg-0)`, pointerEvents:open?'auto':'none',
     transform: open ? 'translateY(0)' : 'translateY(100%)', opacity: open ? 1 : 0,
     transition:'transform .46s cubic-bezier(.22,1,.36,1), opacity .3s ease, background 1.4s ease',
     zIndex:90, display:'flex', flexDirection:'column', padding:pad, overflowY:'auto',
     boxSizing:'border-box', touchAction:'pan-y',
   };
   return (
-      <div role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
-        {(open || retained) && <><AmbientColor track={track} onColor={setArt} />
+      <div data-art-accent={T.ambient ? T.accent : ''} role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
+        {(open || retained) && <>
+          <div key={T.ambient || T.accent} className="player-ambient" aria-hidden="true" style={{
+            background:`radial-gradient(85% 72% at 82% 88%, ${ambientRgba(glowF * .23)}, transparent 82%)`,
+            opacity:props.playing ? .94 : .74, pointerEvents:'none',
+          }} />
           <PlayerContent key={track.id} lyricsCache={lyricsCache} {...props} glowF={glowF} ambientRgba={ambientRgba} /></>}
       </div>
   );
 });
 
-function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
+function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
   vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
   const [showLyrics, setShowLyrics] = useState(false);
   const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
@@ -314,36 +300,65 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
   // empujaba los controles fuera de la vista. El término 46vh lo impide sin
   // reducir el tamaño en vertical, que es el caso habitual.
   const art = desktop ? 'clamp(170px, 32vh, 300px)' : 'min(80vw, 46vh, 360px)';
+  // Keep the icon itself sharp. Small local shadows follow the selected glow
+  // without sampling a blur behind each control on every animation frame.
+  const circle = (size, active = false) => ({
+    display:'grid', placeItems:'center', width:size, height:size, flexShrink:0,
+    borderRadius:'50%', cursor:'pointer', padding:0,
+    background:active ? hex2rgba(T.accent,.16) : 'linear-gradient(150deg,#ffffff0e,transparent), var(--surf-1)',
+    border:'1px solid '+(active ? hex2rgba(T.accent,.48) : '#ffffff1a'),
+    boxShadow:`inset 0 1px 0 #ffffff0c, 0 3px 10px #0004, 0 0 18px ${hex2rgba(T.accent,glowF*(active ? .25 : .07))}`,
+  });
+  const minor = {display:'grid',placeItems:'center',width:desktop?40:44,height:desktop?40:44,padding:0,
+    borderRadius:'50%',border:'none',cursor:'pointer',background:'none'};
+  const mode = enabled => enabled ? {
+    ...minor, background:hex2rgba(T.accent,.12), boxShadow:'0 0 16px '+hex2rgba(T.accent,glowF*.2),
+  } : minor;
+  const playSize = desktop ? 60 : 64;
+  const transport = (
+    <div style={{display:'flex',alignItems:'center',flexShrink:0,justifyContent:desktop?'center':'space-between',
+      gap:desktop?12:0,marginBottom:desktop?0:18}}>
+      <button aria-label="Aleatorio" aria-pressed={!!shuffle} onClick={() => setShuffle(s=>!s)} className="btn-tap" style={mode(shuffle)}>
+        <Icon.Shuf c={shuffle ? T.accent : 'var(--txt-1)'} sz={19} />
+      </button>
+      <button aria-label="Anterior" onClick={prev} className="btn-tap" style={minor}><Icon.Prev c="var(--txt-0)" sz={desktop?26:24} /></button>
+      <button aria-label={playing?'Pausar':'Reproducir'} onClick={togglePlay} className="btn-tap" style={{
+        ...minor, width:playSize, height:playSize, background:grad(T),
+        boxShadow:`inset 0 1px 1px #ffffff55, 0 6px 14px #0006, 0 0 18px ${hex2rgba(T.accent,glowF*.42)}, 0 0 40px ${hex2rgba(T.accent2,glowF*.28)}`,
+      }}>
+        {loadingAudio ? <Spinner c="#04060a" sz={desktop?24:26} /> : playing ? <Icon.Pause c="#04060a" sz={26} /> : <Icon.Play c="#04060a" sz={26} />}
+      </button>
+      <button aria-label="Siguiente" onClick={next} className="btn-tap" style={minor}><Icon.Next c="var(--txt-0)" sz={desktop?26:24} /></button>
+      <button aria-label="Repetir" aria-pressed={!!repeat} onClick={() => setRepeat(r=>!r)} className="btn-tap" style={mode(repeat)}>
+        <Icon.Rep c={repeat ? T.accent : 'var(--txt-1)'} sz={19} />
+      </button>
+    </div>
+  );
+  const actionSize = desktop ? 38 : 40;
+  const actions = <>
+    <button aria-label={desktop?'Me gusta':faved?'Quitar de Me gusta':'Añadir a Me gusta'} aria-pressed={!!faved}
+      onClick={() => toggleFav(track.id)} className="btn-tap" style={circle(actionSize,faved)}>
+      <Icon.Heart c={faved ? T.accent : 'var(--txt-1)'} filled={faved} sz={18} />
+    </button>
+    {onAdd && <button aria-label="Añadir" onClick={() => onAdd(track.id)} className="btn-tap" style={circle(actionSize)}><Icon.Plus c="var(--txt-1)" sz={18} /></button>}
+    {onMenu && <button aria-label="Más" onClick={() => onMenu(track.id)} className="btn-tap" style={circle(actionSize)}><Icon.Dots c="var(--txt-1)" sz={18} /></button>}
+  </>;
   // ─────────── LAYOUT DESKTOP (estilo Spotify, pantalla completa) ───────────
   if (desktop) {
     // La portada ocupa su propia columna. La información de la pista y sus
     // acciones viven en el footer, que tiene una fila reservada y no puede
     // quedar recortada por la altura variable de la portada.
     const dArt = 'var(--cover-xl)';
-    const Transport = (
-      <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:26 }}>
-        <button aria-label="Aleatorio" onClick={() => setShuffle(s=>!s)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: shuffle ? 1 : .4 }}><Icon.Shuf c={shuffle ? T.accent : 'var(--txt-1)'} sz={19} /></button>
-        <button aria-label="Anterior" onClick={prev} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.Prev c="var(--txt-0)" sz={26} /></button>
-        <button aria-label={playing?'Pausar':'Reproducir'} onClick={togglePlay} className="btn-tap" style={{ width:60, height:60, borderRadius:'50%', background:grad(T), border:'none', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', boxShadow:`0 0 ${glowF*46}px ${hex2rgba(T.accent,glowF*.55)}, 0 8px 24px #000a` }}>{loadingAudio ? <Spinner c="#04060a" sz={24} /> : (playing ? <Icon.Pause c="#04060a" sz={26} /> : <Icon.Play c="#04060a" sz={26} />)}</button>
-        <button aria-label="Siguiente" onClick={next} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.Next c="var(--txt-0)" sz={26} /></button>
-        <button aria-label="Repetir" onClick={() => setRepeat(r=>!r)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: repeat ? 1 : .4 }}><Icon.Rep c={repeat ? T.accent : 'var(--txt-1)'} sz={19} /></button>
-      </div>
-    );
     return (
       <>
-        {/* Halo ambiental único, fuera del grid de portada/letra: nunca adquiere
-            los límites rectangulares de una columna. Alfas y opacidad por encima
-            del umbral de percepción también EN PAUSA (regresión: con .18*.3 el
-            halo era invisible y el fondo se veía negro plano). */}
-        <div aria-hidden style={{ position:'absolute', top:'10%', left:'6%', width:'min(52vw, 640px)', height:'min(66vh, 640px)', borderRadius:'50%', background:`radial-gradient(ellipse, ${ambientRgba(glowF * .6)} 0%, ${ambientRgba(glowF * .25)} 44%, transparent 72%)`, filter:'blur(72px)', opacity: playing ? .85 : .6, pointerEvents:'none', zIndex:0 }} />
         {/* Barra superior */}
         <div style={{ position:'relative', zIndex:1, display:'flex', alignItems:'center', justifyContent:'space-between', padding:'20px 32px', flexShrink:0 }}>
-          <button aria-label="Minimizar" onClick={onClose} className="btn-tap glass" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:42, height:42, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}><Icon.ChevD c="var(--txt-1)" sz={20} /></button>
+          <button aria-label="Minimizar" onClick={onClose} className="btn-tap" style={circle(42)}><Icon.ChevD c="var(--txt-1)" sz={20} /></button>
           <div style={{ textAlign:'center' }}>
             <div style={{ fontSize:9.5, fontWeight:900, letterSpacing:3, color:'var(--txt-2)', textTransform:'uppercase' }}>Reproduciendo desde</div>
             <div style={{ fontSize:13, fontWeight:800, color:'var(--txt-0)', marginTop:3 }}>{track.album || track.artist}</div>
           </div>
-          <button aria-label="Cola de reproducción" onClick={onQueue} className="btn-tap glass" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:42, height:42, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}><Icon.Queue c={T.accent} sz={19} /></button>
+          <button aria-label="Cola de reproducción" onClick={onQueue} className="btn-tap" style={circle(42)}><Icon.Queue c={T.accent} sz={19} /></button>
         </div>
 
         {/* Cuerpo: portada + letra (bloque centrado con ancho máximo).
@@ -354,7 +369,7 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
               renderizan en la fila inferior, junto a los controles, para que
               nunca compitan con la altura disponible del cuerpo. */}
           <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minWidth:0, minHeight:0 }}>
-            <CoverSwipe next={next} prev={prev} playing={playing} glowF={glowF} ambientRgba={ambientRgba} art={dArt} track={track} loadingAudio={loadingAudio} nextCover={nextCover} prevCover={prevCover} desktop={desktop} />
+            <CoverSwipe onArtworkReady={onArtworkReady} next={next} prev={prev} playing={playing} glowF={glowF} ambientRgba={ambientRgba} art={dArt} track={track} loadingAudio={loadingAudio} nextCover={nextCover} prevCover={prevCover} desktop={desktop} />
           </div>
 
           {/* Columna derecha: letra. height 100% + maxHeight evita que la letra
@@ -390,7 +405,7 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
             información y acciones de la pista quedan en la columna izquierda,
             el transporte centrado y la salida/volumen a la derecha. */}
         <div style={{ position:'relative', zIndex:1, flexShrink:0, padding:'16px clamp(24px,5vw,64px) 28px', display:'flex', flexDirection:'column', gap:18 }}>
-          <ProgressBar variant="desktop" T={T} time={timeProp} dur={dur} seek={seek}/>
+          <ProgressBar variant="desktop" T={T} time={timeProp} dur={dur} seek={seek} glowF={glowF}/>
           <div style={{ display:'grid', gridTemplateColumns:'minmax(200px,1fr) auto minmax(190px,1fr)', alignItems:'center', gap:'clamp(16px,3vw,32px)', minHeight:56 }}>
             <div style={{ display:'flex', alignItems:'center', gap:14, minWidth:0 }}>
               <div style={{ minWidth:0, flex:'1 1 auto' }}>
@@ -398,12 +413,10 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
                 <div style={{ fontSize:11, color:T.accent, marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{track.artist}</div>
               </div>
               <div style={{ display:'flex', alignItems:'center', gap:8, flexShrink:0 }}>
-                <button aria-label="Me gusta" onClick={() => toggleFav(track.id)} className="btn-tap" style={{ background: faved ? hex2rgba(T.accent,.14) : 'var(--surf-1)', border:`1px solid ${faved ? hex2rgba(T.accent,.4) : 'var(--line)'}`, borderRadius:'50%', width:38, height:38, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.Heart c={faved ? T.accent : 'var(--txt-1)'} filled={faved} sz={18} /></button>
-                {onAdd && <button aria-label="Añadir" onClick={() => onAdd(track.id)} className="btn-tap" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:38, height:38, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.Plus c="var(--txt-1)" sz={18} /></button>}
-                {onMenu && <button aria-label="Más" onClick={() => onMenu(track.id)} className="btn-tap" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:38, height:38, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.Dots c="var(--txt-1)" sz={18} /></button>}
+                {actions}
               </div>
             </div>
-            {Transport}
+            {transport}
             <div style={{ display:'flex', alignItems:'center', justifyContent:'flex-end', gap:12, minWidth:0 }}>
               <DeviceChip outputs={outputs} sinkId={sinkId} setOutput={setOutput} T={T} />
               {!isIOS && <div style={{ display:'flex', alignItems:'center', gap:8, flex:1, minWidth:0 }}><Icon.Vol c="var(--txt-2)" sz={17} /><div style={{ flex:1, minWidth:0 }}><RangeSlider value={vol} min={0} max={1} step={0.01} onChange={setVol} accent={T.accent} ariaLabel="Volumen" /></div></div>}
@@ -418,7 +431,7 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
     <>
         {!desktop && <div style={{ width:44, height:5, borderRadius:99, background:'var(--surf-2)', margin:'0 auto 12px', flexShrink:0 }} />}
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexShrink:0 }}>
-          <button aria-label="Cerrar" onClick={onClose} className="btn-tap glass" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:38, height:38, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.ChevD c="var(--txt-1)" sz={18} /></button>
+          <button aria-label="Cerrar" onClick={onClose} className="btn-tap" style={circle(38)}><Icon.ChevD c="var(--txt-1)" sz={18} /></button>
           <div style={{ textAlign:'center', flex:1, minWidth:0 }}>
             <div style={{ fontSize:9, fontWeight:900, letterSpacing:3, color:'var(--txt-2)', textTransform:'uppercase' }}>Reproduciendo desde</div>
             <div style={{ fontSize:12, fontWeight:700, color:'var(--txt-0)', marginTop:3, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{track.album || track.artist}</div>
@@ -441,7 +454,7 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
         </div>
 
         {!showLyrics ? (
-          <CoverSwipe next={next} prev={prev} playing={playing} glowF={glowF} ambientRgba={ambientRgba} art={art} track={track} loadingAudio={loadingAudio} nextCover={nextCover} prevCover={prevCover} />
+          <CoverSwipe onArtworkReady={onArtworkReady} next={next} prev={prev} playing={playing} glowF={glowF} ambientRgba={ambientRgba} art={art} track={track} loadingAudio={loadingAudio} nextCover={nextCover} prevCover={prevCover} />
         ) : (
           <div ref={lyricBoxRef} className="lyrics-scroll lyrics-scroll--mobile" style={{ height:art, marginBottom:22, flexShrink:0 }}>
             {lyricState.status === 'loading' && <div className="lyrics-empty-state"><Spinner c={T.accent} sz={22} /><span>Buscando letra…</span></div>}
@@ -469,21 +482,12 @@ function PlayerContent({ lyricsCache, glowF, ambientRgba, open, onClose, track, 
             <div style={{ fontSize:13, color:T.accent, marginTop:5, fontWeight:700 }}>{track.artist}</div>
           </div>
           <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:12, marginTop:16 }}>
-            <button aria-label={faved?'Quitar de Me gusta':'Añadir a Me gusta'} onClick={() => toggleFav(track.id)} className="btn-tap" style={{ background: faved ? hex2rgba(T.accent,.14) : 'var(--surf-1)', border:`1px solid ${faved ? hex2rgba(T.accent,.4) : 'var(--line)'}`, borderRadius:'50%', width:40, height:40, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.Heart c={faved ? T.accent : 'var(--txt-1)'} filled={faved} sz={18} /></button>
-            {onAdd && <button aria-label="Añadir" onClick={() => onAdd(track.id)} className="btn-tap" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:40, height:40, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.Plus c="var(--txt-1)" sz={18} /></button>}
-            {onMenu && <button aria-label="Más" onClick={() => onMenu(track.id)} className="btn-tap" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:40, height:40, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0 }}><Icon.Dots c="var(--txt-1)" sz={18} /></button>}
+            {actions}
           </div>
         </div>
 
-        <ProgressBar variant="mobile" T={T} time={timeProp} dur={dur} seek={seek}/>
-
-        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:18, flexShrink:0 }}>
-          <button aria-label="Aleatorio" onClick={() => setShuffle(s=>!s)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: shuffle ? 1 : .3 }}><Icon.Shuf c={shuffle ? T.accent : 'var(--txt-1)'} sz={18} /></button>
-          <button aria-label="Anterior" onClick={prev} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.Prev c="var(--txt-0)" sz={24} /></button>
-          <button aria-label={playing?'Pausar':'Reproducir'} onClick={togglePlay} className="btn-tap" style={{ width:64, height:64, borderRadius:'50%', background:grad(T), border:'none', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', boxShadow:`0 0 ${glowF*46}px ${hex2rgba(T.accent,glowF*.55)}, 0 8px 24px #000a` }}>{loadingAudio ? <Spinner c="#04060a" sz={26} /> : (playing ? <Icon.Pause c="#04060a" sz={26} /> : <Icon.Play c="#04060a" sz={26} />)}</button>
-          <button aria-label="Siguiente" onClick={next} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.Next c="var(--txt-0)" sz={24} /></button>
-          <button aria-label="Repetir" onClick={() => setRepeat(r=>!r)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: repeat ? 1 : .3 }}><Icon.Rep c={repeat ? T.accent : 'var(--txt-1)'} sz={18} /></button>
-        </div>
+        <ProgressBar variant="mobile" T={T} time={timeProp} dur={dur} seek={seek} glowF={glowF}/>
+        {transport}
 
         <div className="glass" style={{ display:'flex', alignItems:'center', gap:13, background:'var(--surf-0)', border:'1px solid var(--line-soft)', borderRadius:16, padding:'12px 16px', flexShrink:0 }}>
           <Icon.Vol c="var(--txt-2)" sz={16} />

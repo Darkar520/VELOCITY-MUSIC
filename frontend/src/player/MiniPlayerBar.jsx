@@ -12,7 +12,7 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
   playing: playingProp,
   togglePlay: togglePlayProp,
   loadingAudio: loadingAudioProp,
-  T, pct, setExpanded, setMenuTarget, next, prev,
+  T, pct, setExpanded, setMenuTarget, next, prev, onArtworkReady,
 }) {
   const storeTrack = usePlayerStore((s) => s.track);
   const storePlaying = usePlayerStore((s) => s.playing);
@@ -51,6 +51,7 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
       >
         <CoverImg
           key={track.id}
+          onArtworkReady={onArtworkReady}
           src={bestCoverFor(track.id, track.cover)}
           alt=""
           radius={11}

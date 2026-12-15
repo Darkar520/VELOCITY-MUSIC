@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TrackMenu } from '../TrackMenu.jsx';
 import { usePlayerStore } from '../../store/playerStore.js';
 import { useLibraryStore } from '../../store/libraryStore.js';
+import { useConnectionStore } from '../../store/connectionStore.js';
 import { T, makeTrack, resetStores, seedCatalog } from '../../__tests__/uiFixtures.js';
 
 function setup(over = {}) {
@@ -48,6 +49,25 @@ describe('TrackMenu', () => {
     fireEvent.click(screen.getByText('Añadir a la cola'));
     expect(p.addToQueue).toHaveBeenCalledWith('t1');
     expect(p.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('inicia una radio de la pista elegida y cierra el menú', () => {
+    const p = setup({ play: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar radio' }));
+    expect(p.play).toHaveBeenCalledWith(expect.objectContaining({ id:'t1' }), ['t1'],
+      { radio:true, lightRadio:true, newRadio:true });
+    expect(p.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('oculta la acción de radio sin conexión', () => {
+    useConnectionStore.getState().setManualOffline(true, false);
+    try {
+      setup({ play: vi.fn() });
+      expect(screen.queryByRole('button', { name: 'Iniciar radio' })).toBeNull();
+    } finally {
+      cleanup();
+      useConnectionStore.getState().setManualOffline(false, false);
+    }
   });
 
   it('"Ir al álbum" y "Ir al artista" navegan con los metadatos de la pista', () => {

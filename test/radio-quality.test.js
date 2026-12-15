@@ -71,6 +71,31 @@ test('defecto B: mergeRadioTail no produce duplicados (id ni título)', () => {
   assert.equal(new Set(titleBases).size, titleBases.length, 'títulos base únicos');
 });
 
+test('repetir radio rota solo la cabecera afín y conserva el orden del resto', () => {
+  const source = Array.from({length:20}, (_, i) => ({id:String(i), title:`Track ${i}`, artist:`Artist ${i}`}));
+  const initial = mergeRadioTail(existing, source);
+  const recentIds = initial.slice(0, 3).map(t => t.id);
+  const second = mergeRadioTail(existing, source, {recentIds});
+  const third = mergeRadioTail(existing, source, {recentIds:[...second.slice(0, 3).map(t => t.id), ...recentIds]});
+  assert.deepEqual(initial, source);
+  assert.deepEqual(second.slice(0, 3), source.slice(3, 6));
+  assert.deepEqual(third.slice(0, 3), source.slice(6, 9));
+  for (const next of [second, third]) {
+    assert.deepEqual(next.slice(9), source.slice(9));
+    assert.deepEqual(new Set(next), new Set(source));
+  }
+});
+
+test('rotar con pocas candidatas mantiene las recomendaciones y los filtros de calidad', () => {
+  assert.deepEqual(mergeRadioTail(existing, [candidates[3]], {recentIds:['4']}), [candidates[3]]);
+  const tracks = mergeRadioTail(existing, [...candidates,{...candidates[1],title:'Título alterno'}], {recentIds:['4','6']});
+  const ids = tracks.map(t => t.id);
+  assert.equal(ids.length, new Set(ids).size);
+  assert.ok(!ids.includes('1') && !ids.includes('5') && ids.includes('2'));
+  assert.notEqual(tracks[0].artist, existing[0].artist);
+  for (let i=1;i<tracks.length;i++) assert.notEqual(tracks[i].artist, tracks[i-1].artist);
+});
+
 test('defecto B: mergeRadioTail prefiere la versión de estudio', () => {
   const out = mergeRadioTail(existing, candidates, { maxPerArtist: 5 });
   const ids = out.map((t) => t.id);

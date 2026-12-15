@@ -5,7 +5,7 @@ import {CoverImg,SectionHeader,Spinner,TrackRow} from '../../components.jsx';
 import {Icon} from '../../Icons.jsx';
 import {usePlayerStore} from '../../store/playerStore.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
-import {normalizeMusicChips} from '../../../../shared/musicSearchFilter.js';
+import {classifyChipParams,normalizeMusicChips} from '../../../../shared/musicSearchFilter.js';
 import {FEATURED_TITLE,visibleChips,useFeaturedPlaylists} from './featuredPlaylists.js';
 import {
   artistInitials,
@@ -52,17 +52,17 @@ function Artwork({item, hero = false, card = false}) {
   );
 }
 
-function More({search}) {
+function More({search, autoLoad = true}) {
   const {moreLoading,moreError,loadMore} = search;
   const ref = useRef(null);
   useEffect(()=>{
-    if (!ref.current || moreError || moreLoading || typeof IntersectionObserver === 'undefined') return;
+    if (!autoLoad || !ref.current || moreError || moreLoading || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries=>{
       if (entries.some(e=>e.isIntersecting)) loadMore();
     },{rootMargin:'300px'});
     observer.observe(ref.current);
     return ()=>observer.disconnect();
-  },[loadMore,moreError,moreLoading]);
+  },[autoLoad,loadMore,moreError,moreLoading]);
   return (
     <footer ref={ref} className="vm-more">
       {moreError && <p role="alert">{moreError}</p>}
@@ -180,11 +180,11 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
 
   const renderCard = (item, index) => {
     if (activeKind === 'artists' && item.type === 'artist') {
-      return <ArtistCard key={item.artistId || item.title} item={item} onClick={() => choose(item)} />;
+      return <ArtistCard key={item.artistId || `artist-${index}`} item={item} onClick={() => choose(item)} />;
     }
     if ((activeKind === 'albums' && item.type === 'album') ||
         (activeKind === 'playlists' && item.type === 'playlist')) {
-      return <VisualCard key={item.albumId || item.playlistId || item.title} item={item} onClick={() => choose(item)} />;
+      return <VisualCard key={item.albumId || item.playlistId || `${item.type}-${index}`} item={item} onClick={() => choose(item)} />;
     }
     return renderRow(item, index);
   };
@@ -192,10 +192,17 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const hasExactChipParam = Boolean(params) && chips.some(
     chip => chip.params === params || Boolean(chip.variants?.some(v => v.params === params)),
   );
+  const rawParamKind = params ? classifyChipParams(params) : null;
+  const paramKind = rawParamKind === 'featured_playlists' || rawParamKind === 'community_playlists'
+    ? 'playlists'
+    : rawParamKind;
   const isChipActive = (chip) => {
     if (!params) return false;
     if (hasExactChipParam) {
       return chip.params === params || Boolean(chip.variants?.some(v => v.params === params));
+    }
+    if (paramKind && chips.some(c => c.kind === paramKind)) {
+      return chip.kind === paramKind;
     }
     return Boolean(chip.selected);
   };
@@ -203,13 +210,29 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const playlistsChip = chips.find(c => c.kind === 'playlists');
   const candidates = useMemo(() => organized?.playlists ||
     (activeKind === 'playlists' ? filteredItems : []), [organized,activeKind,filteredItems]);
-  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery, data.preview);
+  const top = organized?.top;
+  const recordingId = !top?.promoted && top?.entity.type === 'song' ? top.entity.id : null;
+  const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery, data.preview, recordingId);
   const filter = value => {
     if (value === params && !search.error) return;
     const preview = activeKind === 'all' && value === playlistsChip?.params ? playlists : undefined;
     submit(submittedQuery, value, preview);
   };
   const offlineHasSongs = offline && data.blocks.some(item => item.id);
+  const firstSong = filteredItems.find(item => item.id);
+  const filteredActions = !offline && !selecting && firstSong && (
+    <div className="vm-section-actions">
+      <button type="button" className="vm-action-link" title={`Radio de ${firstSong.title}`}
+        onClick={() => heroPlay({entity:firstSong}, 'radio')}>Radio</button>
+      {startSelection && (
+        <button type="button" className="vm-action-link" onClick={() => startSelection()}>Seleccionar</button>
+      )}
+    </div>
+  );
+  const hasAllContent = Boolean(
+    organized && (organized.top || organized.artists.length || organized.songs.length || organized.albums.length || playlists.length),
+  );
+  const canAutoLoadMore = !search.emptyMore && !(activeKind === 'playlists' && (pending || !playlists.length));
 
   return <>
     {!offline && !!chips.length && (
@@ -276,12 +299,17 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
                 </span>
               </button>
               <div className="vm-actions">
-                <button type="button" className="vm-btn-primary btn-tap" onClick={() => heroPlay(organized.top, false)}>
+                <button type="button" className="vm-btn-primary btn-tap" onClick={() => heroPlay(organized.top)}>
                   <Icon.Play c="var(--find-accent-ink)" sz={15} /> Reproducir
                 </button>
-                <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, true)}>
-                  {isSongHero ? 'Radio' : 'Aleatorio'}
+                <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, 'radio')}>
+                  Radio
                 </button>
+                {!isSongHero && (
+                  <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, 'shuffle')}>
+                    Aleatorio
+                  </button>
+                )}
                 {isSongHero && (
                   <div className="vm-hero-quick">
                     {addToTarget && (
@@ -335,8 +363,8 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
               <ArtistFeaturedRow item={organized.artists[0]} onClick={() => choose(organized.artists[0])} />
             ) : (
               <div className="vm-artist-rail">
-                {organized.artists.map(artist => (
-                  <ArtistCard key={artist.artistId || artist.title} item={artist} onClick={() => choose(artist)} />
+                {organized.artists.map((artist, idx) => (
+                  <ArtistCard key={artist.artistId || `artist-${idx}`} item={artist} onClick={() => choose(artist)} />
                 ))}
               </div>
             )}
@@ -381,8 +409,8 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
               )}
             />
             <div className="vm-card-rail">
-              {organized.albums.map(album => (
-                <VisualCard key={album.albumId || album.title} item={album} onClick={() => choose(album)} />
+              {organized.albums.map((album, idx) => (
+                <VisualCard key={album.albumId || `album-${idx}`} item={album} onClick={() => choose(album)} />
               ))}
             </div>
           </section>
@@ -400,11 +428,17 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
               )}
             />
             <div className="vm-card-rail">
-              {playlists.map(pl => (
-                <VisualCard key={pl.playlistId || pl.title} item={pl} onClick={() => choose(pl)} />
+              {playlists.map((pl, idx) => (
+                <VisualCard key={pl.playlistId || `playlist-${idx}`} item={pl} onClick={() => choose(pl)} />
               ))}
             </div>
           </section>
+        )}
+
+        {!loading && !search.error && data.blocks.length > 0 && !hasAllContent && (
+          <p role="status">
+            {pending ? 'Comprobando canciones…' : `Sin resultados para «${submittedQuery}».`}
+          </p>
         )}
       </div>
     ) : !loading && filteredItems.length > 0 ? (
@@ -420,11 +454,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
             <SectionHeader
               label="Canciones"
               accent={T.accent}
-              action={!selecting && startSelection && filteredItems.some(i => i.id) && (
-                <button type="button" className="vm-action-link" onClick={() => startSelection()}>
-                  Seleccionar
-                </button>
-              )}
+              action={filteredActions}
             />
             <div className="vm-song-list">
               <VirtualList items={filteredItems}>{renderRow}</VirtualList>
@@ -464,15 +494,11 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
 
         {activeKind === 'mixed' && (
           <>
-            {filteredItems.some(i => i.id) && (
+            {firstSong && (
               <SectionHeader
                 label="Resultados"
                 accent={T.accent}
-                action={!selecting && startSelection && (
-                  <button type="button" className="vm-action-link" onClick={() => startSelection()}>
-                    Seleccionar
-                  </button>
-                )}
+                action={filteredActions}
               />
             )}
             <VirtualList items={filteredItems}>{renderRow}</VirtualList>
@@ -481,6 +507,6 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
       </section>
     ) : null}
 
-    {!offline && data.continuation && <More search={search} />}
+    {!offline && data.continuation && <More search={search} autoLoad={canAutoLoadMore} />}
   </>;
 }

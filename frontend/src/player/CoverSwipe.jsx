@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { fmt, hex2rgba, grad, hiResCover, dedupeByTitle, capPerArtist, slimTrack, parseLRC, lyricsOverlapRatio, plainFromSyncedLines, tintedVars } from '../helpers.js';
 import { bestCoverFor } from '../catalog.js';
-import { usePersisted, useViewport, useDominantColor, useHSwipe } from '../hooks.js';
+import { usePersisted, useViewport, useHSwipe } from '../hooks.js';
 import { Icon } from '../Icons.jsx';
 import { EQViz, Spinner, ProgressRing, DownloadAllButton, CoverImg, SectionHeader, TrackRow, MediaCard, MixCard, RangeSlider, SettingCard, ToggleRow, ColorField } from '../components.jsx';
 
-export function CoverSwipe({ next, prev, playing, glowF, ambientRgba, art, track, loadingAudio, nextCover, prevCover, desktop = false }) {
+export function CoverSwipe({ next, prev, playing, glowF, ambientRgba, art, track, loadingAudio, nextCover, prevCover, onArtworkReady, desktop = false }) {
   const [dragX, setDragX] = useState(0);
   const [slideTo, setSlideTo] = useState(null); // null | 'next' | 'prev' | 'back'
   const sx = useRef(0), sy = useRef(0), lock = useRef(null), wRef = useRef(0);
@@ -46,7 +46,7 @@ export function CoverSwipe({ next, prev, playing, glowF, ambientRgba, art, track
   // rectangulares se perciben como un bloque detrás de la carátula.
   const coverFace = (src, alt, size = 512) => (
     <div style={{ position:'relative', width:'100%', height:'100%', borderRadius:28, overflow:'hidden' }}>
-      <CoverImg src={src} alt={alt || ''} radius={28} size={size} eager={size >= 900} priority={size >= 900 ? 'high' : 'low'} style={{ width:'100%', height:'100%' }} />
+      <CoverImg onArtworkReady={size >= 900 ? onArtworkReady : undefined} src={src} alt={alt || ''} radius={28} size={size} eager={size >= 900} priority={size >= 900 ? 'high' : 'low'} style={{ width:'100%', height:'100%' }} />
       <div style={{ position:'absolute', inset:0, borderRadius:28, boxShadow:'inset 0 1px 0 #ffffff22, inset 0 0 0 1px #ffffff10', pointerEvents:'none' }} />
     </div>
   );
@@ -54,7 +54,7 @@ export function CoverSwipe({ next, prev, playing, glowF, ambientRgba, art, track
   return (
     <div style={{ position:'relative', display:'flex', justifyContent:'center', alignItems:'center', marginBottom:22, flexShrink:0, touchAction:'pan-y' }}>
       {/* Halo circular ambiental; en desktop se pinta en el root para que el grid no lo recorte. */}
-      {!desktop && <div aria-hidden className="breathe" style={{ position:'absolute', width:`calc(${art} * 1.5)`, height:`calc(${art} * 1.5)`, top:'50%', left:'50%', borderRadius:'50%', background:`radial-gradient(circle, ${ambientRgba(.85)}, ${ambientRgba(.4)} 42%, transparent 70%)`, opacity: glowF * (playing ? 1 : .72), transition:'opacity .6s ease, background 1.4s ease', pointerEvents:'none', zIndex:0 }} />}
+      {!desktop && <div aria-hidden className="breathe" style={{ position:'absolute', width:`calc(${art} * 1.5)`, height:`calc(${art} * 1.5)`, top:'50%', left:'50%', borderRadius:'50%', background:`radial-gradient(circle, ${ambientRgba(.56)}, ${ambientRgba(.24)} 42%, transparent 70%)`, opacity: glowF * (playing ? 1 : .72), transition:'opacity .6s ease', transform:'translate(-50%,-50%)', animationPlayState:playing && glowF ? 'running' : 'paused', pointerEvents:'none', zIndex:0 }} />}
       {/* Carrusel: portada actual + vecinas para el peek al deslizar */}
       <div
         ref={boxRef}

@@ -14,6 +14,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('reserva el espacio del aviso sin tapar los controles del reproductor ampliado', () => {
+  state().setManualOffline(true, false);
+  const { rerender } = render(<OfflineBanner />);
+  const banner = screen.getByLabelText('Estado de conexión');
+  const height = () => document.documentElement.style.getPropertyValue('--offline-banner-height');
+  const previous = height();
+  expect(previous).not.toBe('');
+  rerender(<OfflineBanner covered />);
+  expect(banner.style.visibility).toBe('hidden');
+  expect(height()).toBe(previous);
+  rerender(<OfflineBanner />);
+  expect(banner.style.visibility).toBe('visible');
+  expect(state().bannerDismissed).toBe(false);
+});
+
 it('manual mode blocks application fetches and dismissal lasts until a new offline episode', async () => {
   const height = vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(78);
   const spy = vi.fn();

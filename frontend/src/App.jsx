@@ -2,6 +2,7 @@ import {useEventHandlers} from './hooks/useEventHandlers.js';
 import {TabHost} from './tabs/TabHost.jsx';
 import {useTabPress} from './tabs/useTabPress.js';
 import { useConnection } from './hooks/useConnection.js';
+import { useArtworkTheme } from './hooks/useArtworkTheme.js';
 import { OfflineBanner } from './components/Connection.jsx';
 import { watchPlayer, flushPlayer } from './playerSnapshot.js';
 import { saveLocal, capStats, stripLocalImageUrl } from './storage.js';
@@ -333,22 +334,23 @@ export default function App() {
     () => customPalettes.find(p => p.id === activeCustomId) || customPalettes[0] || { name:'Personalizado', accent:'#8b5cf6', accent2:'#ec4899' },
     [customPalettes, activeCustomId],
   );
-  const T = useMemo(() => (themeKey === 'custom'
+  const baseTheme = useMemo(() => (themeKey === 'custom'
     ? { name: activePalette.name || 'Personalizado', accent: activePalette.accent, accent2: activePalette.accent2, vars: activePalette.bg ? tintedVars(activePalette.bg) : undefined }
     : (THEMES[themeKey] || THEMES.emerald)), [themeKey, activePalette]);
+  const { T, playerTheme, onArtworkReady, mode } = useArtworkTheme(track, baseTheme, settings.artworkMode);
   const addPalette = () => { const id = 'p' + Date.now(); setCustomPalettes(ps => [...ps, { id, name:'Nueva paleta', accent:'#39ff14', accent2:'#00ffa3' }]); setActiveCustomId(id); setThemeKey('custom'); };
   const updatePalette = (patch) => setCustomPalettes(ps => ps.map(p => p.id === activeCustomId ? { ...p, ...patch } : p));
   const deletePalette = () => { const next = customPalettes.filter(p => p.id !== activeCustomId); const arr = next.length ? next : [{ id:'p' + Date.now(), name:'Mi paleta', accent:'#8b5cf6', accent2:'#ec4899' }]; setCustomPalettes(arr); setActiveCustomId(arr[0].id); };
 
   // Aplica la paleta del skin (o la base) a las variables CSS del :root.
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const root = document.documentElement;
     const vars = { ...BASE_VARS, ...(T.vars || {}) };
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
     // Color de la barra de estado del navegador/PWA acorde al fondo del tema.
     const tc = document.querySelector('meta[name="theme-color"]');
     if (tc) tc.setAttribute('content', vars['--bg-0']);
-  }, [themeKey, activeCustomId, activePalette.bg]);
+  }, [T]);
   const { w: vw } = useViewport();
   const wide = vw >= 900;
 
@@ -780,7 +782,7 @@ export default function App() {
   // nuevo en cada render, que rompería el memo de Sidebar.
   const NAV = NAV_ITEMS;
 
-  const playerProps = { track, playing, togglePlay:events.togglePlay, next:events.next, prev:events.prev, dur, seek:events.seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav, T, loadingAudio, nextCover, prevCover };
+  const playerProps = { track, playing, togglePlay:events.togglePlay, next:events.next, prev:events.prev, dur, seek:events.seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav, T, loadingAudio, onArtworkReady, nextCover, prevCover };
 
   const Content = <>
     <TabHost tab={navigation.shown} hidden={!!view} libraryView={openPlaylist}>{{
@@ -792,6 +794,16 @@ export default function App() {
     {view && (view.type === 'wrapped' ? <WrappedView T={T} setView={setView} play={play} playStats={playStatsRef.current} /> : <DetailView view={view} T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} setView={setView} detailLoading={detailLoading} detailData={detailData} downloadMany={downloadMany} saveAlbum={saveAlbum} unsaveAlbum={unsaveAlbum} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} />)}
   </>;
 
+  const intensity = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
+  const shellStyle = {
+    '--vm-accent':T.accent, '--vm-glass':hex2rgba(T.vars?.['--bg-1'] || BASE_VARS['--bg-1'], .84),
+    '--vm-halo':hex2rgba(T.accent, .16 * intensity),
+    boxSizing:'border-box', paddingTop:'var(--offline-banner-height, 0px)',
+    position:'relative', height:'100dvh', width:'100%', overflow:'hidden',
+    background:`radial-gradient(100% 64% at 24% -8%, ${hex2rgba(T.ambient || T.accent, .22 * intensity)}, transparent 85%),
+      radial-gradient(78% 56% at 96% 8%, ${hex2rgba(T.accent2, .09 * intensity)}, transparent 88%), var(--bg-0)`,
+    display:'flex', flexDirection:'column', fontFamily:'Inter,-apple-system,sans-serif',
+  };
   const audioEl = (
     <>
     <audio ref={audioRef} preload="none"
@@ -810,13 +822,13 @@ export default function App() {
   );
 
   const expandedPlayer = (
-    <ExpandedPlayer open={expanded} onClose={events.close} {...playerProps} audioRef={audioRef}
+    <ExpandedPlayer open={expanded} onClose={events.close} {...playerProps} T={playerTheme} audioRef={audioRef}
       glow={glow} quality={quality} compact={!wide} desktop={wide} onAdd={setAddTarget} onMenu={setMenuTarget}
       onQueue={events.queue} outputs={outputs} sinkId={sinkId} setOutput={setSinkId}
       lyricOffset={lyricOffset} setLyricOffset={setLyricOffset} inLibrary={trackInLibrary} />
   );
   const addModal = <AddToPlaylistModal trackId={addTarget} onClose={() => { setAddTarget(null); if (selecting) clearSelection(); }} playlists={playlists} createPlaylist={createPlaylist} addToPlaylist={addToPlaylist} removeFromPlaylist={removeFromPlaylist} T={T} />;
-  const trackMenu = <TrackMenu trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
+  const trackMenu = <TrackMenu play={play} trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
   const queuePanel = <QueuePanel open={showQueue} onClose={() => setShowQueue(false)} queue={queue} current={track} play={play} T={T} reorder={reorderQueue} remove={removeFromQueue} />;
   const selectionBar = selecting ? (
     <div className="fade-up glass" style={{ position:'fixed', left:'50%', transform:'translateX(-50%)', bottom:'calc(env(safe-area-inset-bottom, 16px) + 92px)', zIndex:100, display:'flex', alignItems:'center', gap:12, background:'var(--surf-1)', border:`1px solid ${hex2rgba(T.accent,.4)}`, borderRadius:99, padding:'8px 10px 8px 16px', boxShadow:'0 12px 34px #000a' }}>
@@ -826,7 +838,7 @@ export default function App() {
     </div>
   ) : null;
 
-  const offlineBanner = <OfflineBanner />;
+  const offlineBanner = <OfflineBanner covered={expanded && !!track} />;
 
   // Aviso visible de nueva versión: aparece en la parte superior con mayor visibilidad.
   const updateBanner = updateReady ? (
@@ -846,9 +858,8 @@ export default function App() {
   // ───────────── DESKTOP ─────────────
   if (wide) {
     return (
-      <div style={{ position:'relative', height:'100dvh', width:'100%', overflow:'hidden', background:'radial-gradient(circle at 25% 0%, #0d1320, #04060a 55%)', display:'flex', flexDirection:'column', fontFamily:'Inter,-apple-system,sans-serif' }}>
+      <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
         {audioEl}{updateBanner}
-        <div style={{ position:'absolute', top:-120, left:'40%', width:520, height:320, background:'radial-gradient(ellipse, '+T.accent+' 0%, '+hex2rgba(T.accent2,.55)+' 32%, transparent 72%)', opacity:.12, pointerEvents:'none', zIndex:0 }} />
         <div style={{ flex:1, display:'flex', overflow:'hidden', minWidth:0, minHeight:0, position:'relative', zIndex:1 }}>
           <Sidebar tab={tab} setTab={setTab} nav={NAV} T={T} playlists={playlists} setOpenPlaylist={setOpenPlaylist} setView={setView} />
           <main role="main" aria-label="Aplicación" style={{ flex:1, minWidth:0, overflowY:'auto', overflowX:'hidden' }}>
@@ -864,19 +875,18 @@ export default function App() {
 
   // ───────────── MÓVIL ─────────────
   return (
-    <div style={{ position:'relative', height:'100dvh', width:'100%', overflow:'hidden', overflowX:'hidden', background:'radial-gradient(circle at 30% 0%, #0d1320, #04060a 60%)', display:'flex', flexDirection:'column', fontFamily:'Inter,-apple-system,sans-serif' }}>
+    <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
       {audioEl}{updateBanner}
-      <div style={{ position:'absolute', top:-60, left:'50%', transform:'translateX(-50%)', width:300, height:200, background:'radial-gradient(ellipse, '+T.accent+' 0%, '+hex2rgba(T.accent2,.55)+' 32%, transparent 72%)', opacity:.16, pointerEvents:'none', zIndex:0 }} />
       <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0, minHeight:0, paddingTop:'calc(env(safe-area-inset-top, 12px) + 8px)', position:'relative', zIndex:1 }}>
         <main role="main" aria-label="Aplicación" style={{ flex:1, minHeight:0, overflowY:'auto', overflowX:'hidden', padding:'4px var(--pad-page) 0', width:'100%', minWidth:0, boxSizing:'border-box' }}>{Content}</main>
 
         {track && (
           <div style={{ flexShrink:0, padding:'8px var(--pad-page) 6px' }}>
-            <MiniPlayerBar track={track} playing={playing} togglePlay={events.togglePlay} loadingAudio={loadingAudio} T={T} setExpanded={setExpanded} setMenuTarget={setMenuTarget} next={next} prev={prev} />
+            <MiniPlayerBar onArtworkReady={onArtworkReady} track={track} playing={playing} togglePlay={events.togglePlay} loadingAudio={loadingAudio} T={T} setExpanded={setExpanded} setMenuTarget={setMenuTarget} next={next} prev={prev} />
           </div>
         )}
 
-        <div className="glass" style={{ flexShrink:0, display:'flex', justifyContent:'space-around', padding:'10px 0 calc(env(safe-area-inset-bottom, 14px) + 14px)', borderTop:'1px solid var(--line-soft)', background:'#06080faa', userSelect:'none' }}>
+        <div className="glass" style={{ flexShrink:0, display:'flex', justifyContent:'space-around', padding:'10px 0 calc(env(safe-area-inset-bottom, 14px) + 14px)', borderTop:'1px solid var(--line-soft)', background:'var(--vm-glass)', userSelect:'none' }}>
           {NAV.map(({ id, label, I }) => {
             const act = navigation.shown === id;
             return (

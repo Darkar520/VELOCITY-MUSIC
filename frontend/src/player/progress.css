@@ -1,0 +1,38 @@
+/* The native thumb travels within the input. Extend the hit area by one
+   radius on each side to align its center with both ends of the fill. */
+input[type=range].player-seek {
+  --thumb-shadow: 0 1px 4px #0009, 0 0 0 1px #0002, 0 0 12px var(--seek-halo);
+  position: absolute;
+  width: calc(100% + 16px);
+  left: -8px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+}
+
+input[type=range].player-seek:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+input[type=range].player-seek::-webkit-slider-runnable-track {
+  height: 16px;
+}
+
+/* Keep vendor selectors separate, as a foreign pseudo-element invalidates
+   the entire selector list in some browsers. */
+input[type=range].player-seek::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  background: #fff;
+  box-shadow: var(--thumb-shadow);
+}
+
+input[type=range].player-seek::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  background: #fff;
+  box-shadow: var(--thumb-shadow);
+}

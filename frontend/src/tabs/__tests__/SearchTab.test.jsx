@@ -3,12 +3,12 @@ import {it,expect,beforeEach,afterEach,vi} from 'vitest';
 import {SearchTab} from '../SearchTab.jsx';
 import {DetailView} from '../DetailView.jsx';
 import {api} from '../../api.js';
-import {THEMES} from '../../constants.js';
+import {THEMES,BASE_VARS} from '../../constants.js';
 import {useConnectionStore} from '../../store/connectionStore.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
 import {usePlayerStore} from '../../store/playerStore.js';
 import {cacheTrack} from '../../catalog.js';
-import {accentInk} from '../search/organizeResults.js';
+import {accentInk,accentText} from '../search/organizeResults.js';
 import {T,resetStores} from '../../__tests__/uiFixtures.js';
 
 const PARAMS = {
@@ -25,6 +25,7 @@ const PARAMS = {
 
 const song = {type:'song',id:'track-12345',title:'Flashing Lights',artist:'Kanye West'};
 const playlist = {type:'playlist',playlistId:'PL123',title:'Lo mejor'};
+
 const result = {
   chips:[{label:'Canciones',params:'a%3D'}],
   correction:{automatic:true,corrected:'kanye west',original:'kayne weest',params:'strict'},
@@ -110,6 +111,26 @@ const input=()=>screen.getByRole('combobox');
 const type=value=>{fireEvent.focus(input());fireEvent.change(input(),{target:{value}});};
 const key=k=>fireEvent.keyDown(input(),{key:k});
 
+it('muestra una sola sección editorial si Music corrige la búsqueda y confirma la grabación', async () => {
+  const member = {type:'playlist',playlistId:'RDCLAKfound',title:'Clásicos de los 2000'};
+  const other = {type:'playlist',playlistId:'RDCLAKother',title:'Otros éxitos'};
+  api.searchYtm.mockResolvedValueOnce({
+    blocks:[
+      { type:'top', entity:song, items:[member] },
+      { type:'shelf', title:'Listas', items:[member, other, playlist] },
+    ],
+  });
+  api.ytmPlaylist.mockImplementation(async id => ({tracks:id === member.playlistId ? [song] : []}));
+  render(<SearchTab {...props}/>);
+  type('Flasing Ligths'); key('Enter');
+  await screen.findByText(member.title);
+  const section = screen.getByRole('region', {name:'Listas de reproducción destacadas'});
+  expect(within(section).getAllByRole('button')).toHaveLength(1);
+  expect(screen.queryByText(other.title)).toBeNull();
+  expect(screen.queryByText(playlist.title)).toBeNull();
+  expect(api.ytmPlaylist).toHaveBeenCalledTimes(2);
+});
+
 it('edits and deletes previous queries, does not record a partial query on blur',()=>{
   render(<SearchTab {...props}/>);
   fireEvent.focus(input());
@@ -154,6 +175,54 @@ it('opens a suggested entity directly',async()=>{
   fireEvent.click(await screen.findByText('Lo mejor'));
   expect(props.goPlaylist).toHaveBeenCalledWith(playlist);
   expect(api.searchYtm).not.toHaveBeenCalled();
+});
+
+it('offers Radio for a single song without a top card and never repeats it below',async()=>{
+  api.searchYtm.mockResolvedValueOnce({blocks:[{type:'shelf',title:'Canciones',items:[song]}]});
+  render(<SearchTab {...props}/>);
+  type(song.title); key('Enter');
+  const hero = await screen.findByRole('region',{name:'Resultado principal'});
+  expect(screen.getAllByText(song.title)).toHaveLength(1);
+  fireEvent.click(within(hero).getByRole('button',{name:'Reproducir'}));
+  expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],{radio:true,lightRadio:true});
+  fireEvent.click(within(hero).getByRole('button',{name:'Radio'}));
+  expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],{radio:true,lightRadio:true,newRadio:true});
+});
+
+it.each([
+  {type:'artist',artistId:'UC123',title:'Kanye West'},
+  {type:'album',albumId:'MPRE',title:'Graduation'},
+])('preserves $type playback and shuffle while using one track to start Radio',async entity=>{
+  const second={...song,id:'track-23456',title:'Stronger'};
+  api.searchYtm.mockResolvedValueOnce({blocks:[{type:'top',entity,items:[song,second]}]});
+  render(<SearchTab {...props}/>);
+  type(entity.title); key('Enter');
+  const hero = await screen.findByRole('region',{name:'Resultado principal'});
+  fireEvent.click(within(hero).getByRole('button',{name:'Reproducir'}));
+  expect(props.play.mock.calls.at(-1)[1]).toEqual([song.id,second.id]);
+  fireEvent.click(within(hero).getByRole('button',{name:'Aleatorio'}));
+  expect(props.play.mock.calls.at(-1)[1].slice().sort()).toEqual([song.id,second.id]);
+  fireEvent.click(within(hero).getByRole('button',{name:'Radio'}));
+  expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],{radio:true,lightRadio:true,newRadio:true});
+});
+
+it('loads a track for an artist without embedded songs and cancels a stale selection',async()=>{
+  api.searchYtm.mockResolvedValueOnce({blocks:[{...result.blocks[0],items:[]},song]});
+  let finish;
+  api.artist.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}))
+    .mockResolvedValueOnce({tracks:[],topSongs:[song]});
+  render(<SearchTab {...props}/>);
+  type('Kanye West'); key('Enter');
+  const hero = await screen.findByRole('region',{name:'Resultado principal'});
+  const radio = within(hero).getByRole('button',{name:'Radio'});
+  fireEvent.click(radio);
+  fireEvent.click(screen.getByText(song.title));
+  expect(api.artist.mock.calls[0][1].aborted).toBe(true);
+  await act(async()=>finish({topSongs:[{...song,id:'obsolete'}]}));
+  expect(props.play).toHaveBeenCalledTimes(1);
+  fireEvent.click(radio);
+  await waitFor(()=>expect(props.play).toHaveBeenLastCalledWith(expect.objectContaining({id:song.id}),[song.id],
+    {radio:true,lightRadio:true,newRadio:true}));
 });
 
 it('excludes videos/episodes/podcasts/profiles, organizes clean sections, starts lightweight radio and follows chips, shelves and continuation',async()=>{
@@ -255,6 +324,8 @@ it('enforces strict chip order, Artists-before-Songs hierarchy, scoped Seleccion
   await waitFor(()=>expect(api.searchYtm.mock.calls.at(-1)[1]).toBe(PARAMS.songs));
   const filteredSongs = screen.getByRole('region',{name:'Canciones'});
   expect(within(filteredSongs).getByRole('button',{name:'Seleccionar'})).toBeTruthy();
+  fireEvent.click(within(filteredSongs).getByRole('button',{name:'Radio'}));
+  expect(props.play).toHaveBeenCalledWith(expect.objectContaining({id:'s1'}),['s1'],{radio:true,lightRadio:true,newRadio:true});
 
   // 9. Listas goes straight to the editorial results, even if community comes first.
   let resolveListas;
@@ -396,6 +467,7 @@ it('filters downloads and favorites instantly offline without calling search or 
   render(<SearchTab {...props}/>);
   type('Kányé');
   expect(screen.getByText(/Sin conexión/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Radio'})).toBeNull();
   expect(screen.getByText('Flashing Lights')).toBeTruthy();
   expect(screen.getByText('Stronger')).toBeTruthy();
   expect(api.searchSuggestions).not.toHaveBeenCalled();
@@ -449,5 +521,174 @@ it('guarantees WCAG AA contrast (>= 4.5:1) for active chips across every Velocit
     const l2 = Math.min(lum(theme.accent), lum(ink));
     const ratio = (l1 + 0.05) / (l2 + 0.05);
     expect(ratio, `Theme ${keyName} (${theme.accent} vs ${ink})`).toBeGreaterThanOrEqual(4.5);
+
+    const surf0 = theme.vars?.['--surf-0'] || BASE_VARS['--surf-0'];
+    const textAccent = accentText(theme.accent, surf0);
+    const tl1 = Math.max(lum(textAccent), lum(surf0));
+    const tl2 = Math.min(lum(textAccent), lum(surf0));
+    const textRatio = (tl1 + 0.05) / (tl2 + 0.05);
+    expect(textRatio, `Theme ${keyName} text (${textAccent} on ${surf0})`).toBeGreaterThanOrEqual(4.5);
   }
+});
+
+it('keeps the filter chip bar mounted with Todo active when returning from a filtered chip', async () => {
+  api.searchYtm.mockResolvedValueOnce(noisyRealWorldResult);
+  render(<SearchTab {...props} />);
+  type('Kanye west out of my mind'); key('Enter');
+  const nav = await screen.findByRole('navigation', { name: 'Filtros de búsqueda' });
+
+  api.searchYtm.mockResolvedValueOnce({
+    chips: noisyRealWorldResult.chips.map(c => ({ ...c, selected: c.params === PARAMS.artists })),
+    blocks: [{ type: 'artist', artistId: 'UC1', title: 'Kanye West', subtitle: 'Artista • 349 M usuarios mensuales' }],
+  });
+  fireEvent.click(within(nav).getByText('Artistas'));
+  await waitFor(() => expect(api.searchYtm).toHaveBeenCalledTimes(2));
+
+  let resolveTodo;
+  api.searchYtm.mockReturnValueOnce(new Promise(r => { resolveTodo = r; }));
+  fireEvent.click(within(nav).getByText('Todo'));
+
+  // Chip bar must remain mounted while Todo loads, with only Todo pressed.
+  const navWhileLoading = screen.getByRole('navigation', { name: 'Filtros de búsqueda' });
+  const buttons = within(navWhileLoading).getAllByRole('button');
+  expect(buttons.map(b => b.textContent)).toEqual(['Todo', 'Artistas', 'Canciones', 'Álbumes', 'Listas']);
+  expect(buttons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)).toEqual(['Todo']);
+
+  await act(async () => { resolveTodo(noisyRealWorldResult); });
+});
+
+it('preserves the active Listas chip even when YTM omits params on the selected featured chip', async () => {
+  api.searchYtm.mockResolvedValueOnce({
+    chips: [
+      { label: 'Artistas', params: PARAMS.artists, selected: false },
+      { label: 'Listas de reproducción destacadas', params: '', selected: true },
+    ],
+    blocks: [{ type: 'playlist', playlistId: 'RDCLAK_ONLY', title: 'Kanye West Essentials' }],
+  });
+  render(<SearchTab {...props} />);
+  type('Kanye West'); key('Enter');
+  const nav = await screen.findByRole('navigation', { name: 'Filtros de búsqueda' });
+  expect(within(nav).getAllByRole('button').map(b => b.textContent)).toEqual(['Todo', 'Artistas', 'Listas']);
+  expect(within(nav).getByText('Listas').getAttribute('aria-pressed')).toBe('false');
+
+  // When params is set (filtered Listas view) and YTM returns selected featured chip with empty params.
+  api.searchYtm.mockResolvedValueOnce({
+    chips: [
+      { label: 'Artistas', params: PARAMS.artists, selected: false },
+      { label: 'Listas de la comunidad', params: PARAMS.community, selected: false },
+      { label: 'Listas de reproducción destacadas', params: '', selected: true },
+    ],
+    blocks: [{ type: 'playlist', playlistId: 'RDCLAK_ONLY', title: 'Kanye West Essentials' }],
+  });
+  fireEvent.click(within(nav).getByText('Artistas'));
+  await waitFor(() => expect(api.searchYtm).toHaveBeenCalledTimes(2));
+  expect(within(screen.getByRole('navigation', { name: 'Filtros de búsqueda' })).getByText('Listas')).toBeTruthy();
+});
+
+it('does not re-fetch checked playlists on Cargar más, suppresses empty Listas auto-loop and stops cyclic tokens', async () => {
+  let intersect;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(cb) { intersect = cb; }
+    observe() {}
+    disconnect() {}
+  });
+  api.searchYtm.mockResolvedValueOnce({
+    chips: noisyRealWorldResult.chips,
+    blocks: [
+      { type: 'playlist', playlistId: 'RDCLAK_M1', title: 'Clásicos 80' },
+      { type: 'playlist', playlistId: 'RDCLAK_NO1', title: 'Otro Mix' },
+    ],
+    continuation: 'PAGE_2',
+  });
+  api.ytmPlaylist
+    .mockResolvedValueOnce({ tracks: [{ artist: 'Soda Stereo', title: 'Persiana Americana' }] })
+    .mockResolvedValueOnce({ tracks: [{ artist: 'Other', title: 'Unrelated' }] });
+
+  render(<SearchTab {...props} />);
+  type('Soda Stereo'); key('Enter');
+  await screen.findByText('Clásicos 80');
+  expect(api.ytmPlaylist).toHaveBeenCalledTimes(2);
+
+  // Loading more songs in Todo must NOT re-query RDCLAK_M1 / RDCLAK_NO1 or drop Clásicos 80.
+  api.moreYtm
+    .mockResolvedValueOnce({ blocks: [{ type: 'song', id: 'soda-1', title: 'De Música Ligera', artist: 'Soda Stereo' }], continuation: 'PAGE_3' })
+    .mockResolvedValueOnce({ blocks: [{ type: 'song', id: 'soda-2', title: 'Signos', artist: 'Soda Stereo' }], continuation: 'PAGE_2' });
+  fireEvent.click(screen.getByText('Cargar más'));
+  await screen.findByText('De Música Ligera');
+  expect(screen.getByText('Clásicos 80')).toBeTruthy();
+  expect(api.ytmPlaylist).toHaveBeenCalledTimes(2);
+
+  // Cyclic continuation PAGE_3 -> PAGE_2 must terminate pagination cleanly.
+  fireEvent.click(screen.getByText('Cargar más'));
+  await screen.findByText('Signos');
+  expect(screen.queryByText('Cargar más')).toBeNull();
+
+  // In filtered Listas with 0 matches + continuation (new query with no Todo preview),
+  // IntersectionObserver must NOT auto-fire loadMore.
+  intersect = null;
+  api.searchYtm
+    .mockResolvedValueOnce({ chips: noisyRealWorldResult.chips, blocks: [{ type: 'song', id: 's-empty', title: 'Track', artist: 'Rare Artist' }] })
+    .mockResolvedValueOnce({
+      chips: noisyRealWorldResult.chips.map(c => ({ ...c, selected: c.params === PARAMS.featured })),
+      blocks: [{ type: 'playlist', playlistId: 'RDCLAK_MISS', title: 'Jazz Nocturno' }],
+      continuation: 'LISTAS_P2',
+    });
+  api.ytmPlaylist.mockResolvedValueOnce({ tracks: [{ artist: 'Miles Davis', title: 'So What' }] });
+  type('Rare Artist'); key('Enter');
+  await screen.findByText('Track');
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Filtros de búsqueda' })).getByText('Listas'));
+  await screen.findByText('No encontramos listas destacadas relacionadas con esta búsqueda.');
+  expect(intersect).toBeNull();
+});
+
+it('shows empty state in Todo when only non-editorial playlists exist, promotes decorated video titles and frames artist suggestions', async () => {
+  // 1. Artist suggestion wraps CoverImg in visible outer ring container (.vm-choice-artist).
+  api.searchSuggestions.mockResolvedValueOnce([
+    { type: 'artist', artistId: 'UC_KW', title: 'Kanye West', cover: 'https://lh3.googleusercontent.com/black=w120-h120', subtitle: 'Artista • 347 M usuarios mensuales' },
+  ]);
+  const { container } = render(<SearchTab {...props} />);
+  type('kanye');
+  await screen.findByText('Kanye West');
+  expect(container.querySelector('.vm-choice-artist')).toBeTruthy();
+
+  // 2. Decorated video TopResult ("Kanye West - Runaway (Official Music Video)") promotes official song "Runaway".
+  api.searchYtm.mockResolvedValueOnce({
+    chips: noisyRealWorldResult.chips,
+    blocks: [
+      { type: 'top', entity: { type: 'video', id: 'vid-run', title: 'Kanye West - Runaway (Official Music Video)', artist: 'Kanye West' }, items: [] },
+      { type: 'song', id: 'song-run', title: 'Runaway', artist: 'Kanye West' },
+      { type: 'song', id: 'song-pwr', title: 'Power', artist: 'Kanye West' },
+    ],
+  });
+  type('Kanye West Runaway'); key('Enter');
+  const hero = await screen.findByRole('region', { name: 'Resultado principal' });
+  expect(within(hero).getByText('Runaway')).toBeTruthy();
+
+  // 3. Todo with only community playlists renders empty status instead of a blank screen.
+  api.searchYtm.mockResolvedValueOnce({
+    chips: [],
+    blocks: [{ type: 'playlist', playlistId: 'PL_FAN_ONLY', title: 'Random User Mix', artist: 'FanUser' }],
+  });
+  type('consulta rara sin editoriales'); key('Enter');
+  await screen.findByText('Sin resultados para «consulta rara sin editoriales».');
+
+  // 4. Shelf "Ver todo" with a different params token highlights the structurally matching chip (not stale chip.selected).
+  api.searchYtm.mockResolvedValueOnce({
+    chips: [
+      { label: 'Canciones', params: PARAMS.songs, selected: true },
+      { label: 'Álbumes', params: PARAMS.albums, selected: false },
+    ],
+    blocks: [
+      { type: 'shelf', title: 'Álbumes', params: 'albums', items: [{ type: 'album', albumId: 'MPRE_A', title: 'Graduation', artist: 'Kanye West' }] },
+    ],
+  });
+  type('Kanye Graduation'); key('Enter');
+  const albumsSection = await screen.findByRole('region', { name: 'Álbumes' });
+  let resolveAlbums;
+  api.searchYtm.mockReturnValueOnce(new Promise(r => { resolveAlbums = r; }));
+  fireEvent.click(within(albumsSection).getByText('Ver todo'));
+  const nav = screen.getByRole('navigation', { name: 'Filtros de búsqueda' });
+  const pressed = within(nav).getAllByRole('button').filter(b => b.getAttribute('aria-pressed') === 'true');
+  expect(pressed.map(b => b.textContent)).toEqual(['Álbumes']);
+  await act(async () => { resolveAlbums({ chips: [], blocks: [{ type: 'album', albumId: 'MPRE_A', title: 'Graduation', artist: 'Kanye West' }] }); });
 });

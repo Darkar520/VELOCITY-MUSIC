@@ -1,4 +1,3 @@
-import { isManualOffline } from './store/connectionStore.js';
 import { encodeLocal } from './storage.js';
 // ═══════════════════════════════════════════════════════════════
 // Hooks reutilizables.
@@ -82,64 +81,4 @@ export function useViewport() {
     return () => { window.removeEventListener('resize', onResize); window.removeEventListener('orientationchange', onResize); };
   }, []);
   return vp;
-}
-
-// Extrae el color dominante de una imagen (portada) vía Canvas API.
-// Devuelve { r, g, b, hex, isDark } del color más vibrante, o null.
-export function useDominantColor(src) {
-  const [color, setColor] = useState(null);
-  useEffect(() => {
-    if (isManualOffline() || !src || src.startsWith('/offline-artwork/') || src.startsWith('data:')) { setColor(null); return; }
-    let cancelled = false;
-    const img = new Image();
-    // Servimos por nuestro proxy (mismo origen) → el canvas no queda "tainted"
-    // y podemos leer los píxeles sin CORS. No necesita crossOrigin.
-    img.onload = () => {
-      if (cancelled) return;
-      try {
-        const size = 64; // muestrear a resolución pequeña = rápido
-        const canvas = document.createElement('canvas');
-        canvas.width = size; canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-        let rSum = 0, gSum = 0, bSum = 0, count = 0;
-        let bestSat = -1, bestR = 0, bestG = 0, bestB = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i], g = data[i + 1], b = data[i + 2];
-          const brightness = (r + g + b) / 3;
-          if (brightness < 20 || brightness > 235) continue; // descartar negro/blanco puro
-          const max = Math.max(r, g, b), min = Math.min(r, g, b);
-          const sat = max === 0 ? 0 : (max - min) / max;
-          if (sat > bestSat) { bestSat = sat; bestR = r; bestG = g; bestB = b; }
-          rSum += r; gSum += g; bSum += b; count++;
-        }
-        if (!count) { setColor(null); return; }
-        const useVibrant = bestSat > 0.3;
-        let r = useVibrant ? bestR : Math.round(rSum / count);
-        let g = useVibrant ? bestG : Math.round(gSum / count);
-        let b = useVibrant ? bestB : Math.round(bSum / count);
-        const brightness0 = (r + g + b) / 3;
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-        const sat = mx === 0 ? 0 : (mx - mn) / mx;
-        // Carátula muy oscura y sin color (negra/gris) → sin color (usa el tema).
-        if (brightness0 < 28 && sat < 0.22) { setColor(null); return; }
-        // Carátula oscura pero con color → subir brillo para que el fondo se note.
-        if (brightness0 < 110 && sat >= 0.22) {
-          const boost = 110 / Math.max(1, brightness0);
-          r = Math.min(255, Math.round(r * boost));
-          g = Math.min(255, Math.round(g * boost));
-          b = Math.min(255, Math.round(b * boost));
-        }
-        const brightness = (r + g + b) / 3;
-        const isDark = brightness < 128;
-        const hex = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-        setColor({ r, g, b, hex, isDark });
-      } catch { setColor(null); }
-    };
-    img.onerror = () => { if (!cancelled) setColor(null); };
-    img.src = src;
-    return () => { cancelled = true; };
-  }, [src]);
-  return color;
 }

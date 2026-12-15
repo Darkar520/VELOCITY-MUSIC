@@ -1,7 +1,7 @@
 .vm-find {
   --txt-2:#97a4b5;
   color:var(--txt-0);
-  padding:calc(4px + var(--offline-banner-height, 0px)) 0 42px;
+  padding:4px 0 42px;
   min-width:0;
   /* Keep TabHost as VirtualList's scroll owner on both axes. */
   overflow-x:clip;
@@ -43,7 +43,7 @@
 }
 
 .vm-find-head>span {
-  color:var(--find-accent);
+  color:var(--find-accent-text,var(--find-accent));
   font-weight:700;
 }
 
@@ -206,7 +206,7 @@
 .vm-find .vm-action-link {
   padding:4px 0;
   font-size:12px;
-  color:var(--find-accent);
+  color:var(--find-accent-text,var(--find-accent));
   font-weight:800;
   letter-spacing:.01em;
 }
@@ -214,6 +214,7 @@
 .vm-find .vm-action-link {
   flex:none;
   white-space:nowrap;
+  min-height:40px;
 }
 
 .vm-find .vm-action-link:hover {
@@ -246,8 +247,15 @@
   box-shadow:0 8px 22px rgba(0,0,0,.38), 0 0 0 2px color-mix(in srgb,var(--find-accent) 42%,var(--surf-1));
 }
 
-.vm-artist-img {
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);
+.vm-choice-main > .vm-choice-art {
+  display:inline-flex;
+  flex:none;
+  overflow:visible;
+}
+
+.vm-choice-artist {
+  border-radius:999px;
+  box-shadow:0 0 0 1.5px color-mix(in srgb,var(--find-accent) 48%,var(--surf-1));
 }
 
 .vm-artist-fallback {
@@ -315,7 +323,7 @@
   align-items:center;
   gap:6px;
   text-transform:uppercase;
-  color:var(--find-accent);
+  color:var(--find-accent-text,var(--find-accent));
   letter-spacing:.12em;
   font-size:10px;
   font-weight:900;
@@ -574,9 +582,29 @@
   margin-top:3px;
 }
 
+:is(.vm-section-playlists,.vm-filtered-playlists) .vm-card-title {
+  min-height:2.6em;
+  text-wrap:balance;
+}
+
 :is(.vm-section-playlists,.vm-filtered-playlists) .vm-card-sub {
   white-space:normal;
   overflow-wrap:anywhere;
+  line-height:1.4;
+  text-wrap:pretty;
+  color:var(--txt-1);
+}
+
+@media (max-width:639px) {
+  .vm-section-playlists .vm-card-rail .vm-media-card {
+    width:calc((100% - 14px) / 2);
+  }
+  .vm-section-playlists .vm-card-rail {
+    scroll-snap-type:x proximity;
+  }
+  .vm-section-playlists .vm-media-card {
+    scroll-snap-align:start;
+  }
 }
 
 /* ── Compact Entity Row (Offline / Fallback) ── */
@@ -664,6 +692,9 @@
 @media (hover:none) {
   .vm-find :is(.vm-top,.vm-btn-primary,.vm-media-card .vm-art,.vm-chips button[aria-pressed=true]) {
     box-shadow:none;
+  }
+  .vm-art-artist {
+    box-shadow:0 0 0 2px color-mix(in srgb,var(--find-accent) 42%,var(--surf-1));
   }
 }
 

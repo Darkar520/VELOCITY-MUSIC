@@ -52,6 +52,11 @@ export const CSS = `
   .fade-up { animation: fadeUp .5s cubic-bezier(.22,1,.36,1) both; }
   .eq-bar  { transform-origin: bottom; animation: eqBar .55s ease-in-out infinite alternate; }
   .breathe { animation: breathe 5s ease-in-out infinite; }
+  @keyframes ambientIn { from { opacity:.35; } to { opacity:1; } }
+  .player-ambient { position:absolute; inset:0; z-index:-1; pointer-events:none; animation:ambientIn .38s ease-out; }
+  @media (prefers-reduced-motion:reduce) {
+    .player-ambient, .breathe { animation:none; }
+  }
   .spin    { animation: spinSlow 22s linear infinite; }
   .loader-ring {
     display:inline-block;
@@ -86,7 +91,6 @@ export const CSS = `
   .glass { backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
   @media (hover: none) { .glass { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } }
   @media (hover: none) {
-    .profile-glow { display:none; }
     .media-actions .glass { backdrop-filter:none; -webkit-backdrop-filter:none; }
     .media-card .media-actions button { box-shadow:none !important; }
   }

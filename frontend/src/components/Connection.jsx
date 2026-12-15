@@ -128,7 +128,7 @@ export function ConnectionSettings({ T }) {
     </section>
   );
 }
-export function OfflineBanner() {
+export function OfflineBanner({ covered = false }) {
   const offlineReason = useConnectionStore(s=>s.offlineReason);
   const manualOffline = useConnectionStore(s=>s.manualOffline);
   const bannerDismissed = useConnectionStore(s=>s.bannerDismissed);
@@ -149,8 +149,9 @@ export function OfflineBanner() {
     };
   }, [offlineReason, bannerDismissed]);
   if (!offlineReason || bannerDismissed) return null;
+  // Keep the measured space when the player opens, without covering its controls.
   return <aside ref={banner} className="fade-up" aria-label="Estado de conexión" style={{position:'fixed', top:'env(safe-area-inset-top, 0px)',
-    left:0,right:0,zIndex:125,display:'flex',alignItems:'center',gap:8,padding:12,background:'var(--surf-0)',boxShadow:'0 4px 16px #0006'}}>
+    visibility:covered ? 'hidden' : 'visible', left:0,right:0,zIndex:80,display:'flex',alignItems:'center',gap:8,padding:12,background:'var(--surf-0)',boxShadow:'0 4px 16px #0006'}}>
     <div style={{flex:1,fontSize:12,color:'var(--txt-0)'}}><strong>{labels[offlineReason]}</strong>
       <div style={{color:'var(--txt-2)'}}>Busca en tu biblioteca y escucha tus descargas.</div></div>
     <button style={button} onClick={() => manualOffline ? setManualOffline(false) : checkConnection()}>
