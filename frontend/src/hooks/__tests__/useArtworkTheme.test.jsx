@@ -2,6 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CoverImg } from '../../components.jsx';
+import { relativeLuminance } from '../../helpers.js';
 import { FALLBACK_COVER, THEMES } from '../../constants.js';
 import { paletteFromPixels, useArtworkTheme } from '../useArtworkTheme.js';
 
@@ -24,6 +25,42 @@ afterEach(() => {
 });
 
 describe('Color de la carátula', () => {
+  it('suma azules cercanos del cielo por encima de nubes, sombras y un detalle naranja uniforme', () => {
+    const area = (n, rgb) => Array(n).fill([...rgb,255]).flat();
+    const pixels = [
+      ...area(20,[69,182,240]), ...area(20,[69,150,240]), ...area(20,[69,122,240]),
+      ...area(40,[248,250,255]), ...area(28,[250,125,25]), ...area(15,[0,6,16]),
+    ];
+    const {ambient,accent,accent2,vars} = paletteFromPixels(pixels);
+    const rgb = hex => hex.match(/[a-f0-9]{2}/gi).map(v => parseInt(v,16));
+    const [r,g,b] = rgb(ambient);
+    expect(b).toBeGreaterThanOrEqual(245);
+    expect(g).toBeGreaterThan(110);
+    expect(g).toBeLessThan(172);
+    expect(r).toBeLessThan(55);
+    const contrast = (light,dark) => (relativeLuminance(rgb(light))+.05)/(relativeLuminance(rgb(dark))+.05);
+    expect(contrast(accent,vars['--bg-0'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(accent,vars['--surf-2'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(accent2,'#04060a')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('respeta el blanco dominante aunque haya un escudo multicolor, y distingue blanco, gris y negro', () => {
+    const surface = rgb => [...Array(70).fill([...rgb,255]), ...Array(16).fill(red), ...Array(14).fill(blue)].flat();
+    const white = paletteFromPixels(surface([250,248,246]));
+    const gray = paletteFromPixels(surface([142,142,142]));
+    const black = paletteFromPixels(surface([4,4,4]));
+    expect(white.ambient).toBe('#fafafa');
+    expect(gray.ambient).toBe('#8e8e8e');
+    expect(black.ambient).toBe('#404040');
+    expect(white.accent).toBe('#fafafa');
+    expect(white.vars['--bg-0']).not.toBe(black.vars['--bg-0']);
+  });
+
+  it('agrupa los rojos de ambos extremos del círculo cromático', () => {
+    const { ambient } = paletteFromPixels([230,0,30,255, 230,30,0,255, 0,220,0,255]);
+    expect(ambient.startsWith('#fa')).toBe(true);
+  });
+
   it('agrupa tonos por superficie y descarta el píxel más saturado y los bordes transparentes', () => {
     const dark = paletteFromPixels(blue);
     const mixed = paletteFromPixels([...blue, ...blue, 255, 0, 0, 255, 255, 0, 0, 0]);
@@ -59,6 +96,38 @@ describe('Color de la carátula', () => {
     expect(result.current.T.accent).toBe(derived.accent);
     expect(ctx.drawImage).toHaveBeenCalledWith(image, 20, 0, 80, 80, 0, 0, 32, 32);
     expect(ctx.getImageData).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['player','app'])('mantiene la paleta visible hasta que llega la siguiente en %s', mode => {
+    const ctx = canvas();
+    const { result, rerender } = renderHook(t => useArtworkTheme(t, pink, mode), { initialProps:track });
+    act(() => result.current.onArtworkReady(image));
+    const first = result.current.playerTheme;
+    expect(first).not.toBe(pink);
+    const check = expected => {
+      expect(result.current.playerTheme).toBe(expected);
+      expect(result.current.T).toBe(mode === 'app' ? expected : pink);
+    };
+    rerender({ id:'sin-portada' });
+    check(first);
+    rerender({ id:'b', cover:'blob:skipped' });
+    const late = result.current.onArtworkReady;
+    check(first);
+    rerender({ id:'c', cover:'blob:target' });
+    check(first);
+    ctx.getImageData.mockReturnValueOnce({data:[20,200,10,255]});
+    act(() => late(image));
+    check(first);
+    ctx.getImageData.mockReturnValueOnce({data:red});
+    act(() => result.current.onArtworkReady(image));
+    expect(result.current.playerTheme.accent).toBe(paletteFromPixels(red).accent);
+    rerender(track);
+    expect(result.current.playerTheme.accent).toBe(first.accent);
+    expect(result.current.onArtworkReady).toBeUndefined();
+    rerender(null);
+    check(pink);
+    rerender({ id:'d', cover:'blob:pending' });
+    check(pink);
   });
 
   it('una carátula tardía no puede cambiar el color de la canción actual', () => {

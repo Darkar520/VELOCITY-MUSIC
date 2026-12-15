@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMediaContinuation} from '../src/services/mediaContinuation.js';
+import {StreamCache} from '../src/services/streamCache.js';
 import {createAudioPriority} from '../src/services/audioPriority.js';
 
 const initial = 'https://media.googlevideo.com/videoplayback?c=WEB_REMIX&itag=251&clen=750000&mime=audio%2Fwebm&lmt=2017&expire=2200000000';
@@ -9,6 +10,41 @@ const params = {videoId:'abcdefghijk',quality:'high'};
 const opts = {priority:createAudioPriority(),background:true};
 const ok = () => new Response('x',{status:206,headers:{'content-range':'bytes 749999-749999/750000'}});
 const reject = () => new Response(null,{status:403});
+
+test('failed second block evicts only the tested WEB_REMIX URL, even when shared with prefetch', async () => {
+  const key = 'yt:abcdefghijk#high';
+  for (const refreshed of [false, true]) {
+    const streamCache = new StreamCache();
+    streamCache.set(key, initial);
+    streamCache.set('yt:abcdefghijk#low', initial);
+    let attempts = 0;
+    const complete = createMediaContinuation({
+      streamCache, fetchImpl:reject,
+      extract:async () => {
+        attempts++;
+        if (refreshed) streamCache.set(key, alternate);
+        return null;
+      },
+    });
+    const results = await Promise.all([
+      complete(initial, params, opts),
+      complete(initial, params, {...opts, background:false, invalidateOnFailure:true}),
+    ]);
+    assert.deepEqual(results,[null,null]);
+    assert.equal(attempts,2);
+    assert.equal(streamCache.get(key), refreshed ? alternate : null);
+    assert.equal(streamCache.get('yt:abcdefghijk#low'),initial);
+  }
+});
+
+test('prefetch failures and cancelled requests do not evict the cached prefix', async () => {
+  const streamCache = new StreamCache();
+  streamCache.set('yt:abcdefghijk#high',initial);
+  const complete = createMediaContinuation({streamCache, fetchImpl:reject, extract:async()=>null});
+  assert.equal(await complete(initial,params,opts),null);
+  assert.equal(await complete(initial,params,{...opts, signal:AbortSignal.abort(), invalidateOnFailure:true}),null);
+  assert.equal(streamCache.get('yt:abcdefghijk#high'), initial);
+});
 
 test('a transient empty result can be renewed with only the time left after the queue and probe', async () => {
   let time = 1000;

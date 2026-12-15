@@ -16,10 +16,35 @@ import {
   RANGE_CHUNK_BYTES, DOWNLOAD_CHUNK_BYTES,
 } from '../src/services/streamProxy.js';
 import { createFirstAudioBlock } from '../src/services/firstAudioBlock.js';
+import { createMediaContinuation } from '../src/services/mediaContinuation.js';
+import { StreamCache } from '../src/services/streamCache.js';
 import { createAudioPriority } from '../src/services/audioPriority.js';
 import { createPlaybackMetrics } from '../src/services/playbackMetrics.js';
 
 const RUNS = { numRuns: 100 };
+
+test('a cached WEB_REMIX second block failure frees the next resolution without resetting the deadline', async () => {
+  const url = 'https://media.googlevideo.com/videoplayback?c=WEB_REMIX&itag=251&clen=1750000&mime=audio%2Fwebm&lmt=2017&expire=2200000000';
+  const key = 'yt:abcdefghijk#high';
+  const cache = new StreamCache();
+  const complete = createMediaContinuation({
+    streamCache:cache, fetchImpl:async()=>new Response(null,{status:403}), extract:async()=>null,
+  });
+  for (const [offset,fromCache,evict] of [[2*RANGE_CHUNK_BYTES,true,false],[RANGE_CHUNK_BYTES,false,false],[RANGE_CHUNK_BYTES,true,true]]) {
+    cache.set(key,url);
+    const calls = [];
+    const handler = createStreamProxyHandler({
+      firstBlock:{complete},
+      resolveUrl:async (_,options)=>{ calls.push(options); return {url,fromCache}; },
+    });
+    const res = makeRes();
+    await handler({query:{artist:'test',title:'track',id:'abcdefghijk',quality:'high'},headers:{range:'bytes='+offset+'-'}},res);
+    assert.equal(res.statusCode,503);
+    assert.equal(calls.length,1);
+    assert.ok(calls[0].timeoutMs <= (offset === RANGE_CHUNK_BYTES ? 22000 : 10000));
+    assert.equal(cache.get(key),evict ? null : url);
+  }
+});
 
 test('startup shares the preparation budget while continuation and seeks remain independent', async () => {
   const signed='/api/stream-proxy?sig=example';

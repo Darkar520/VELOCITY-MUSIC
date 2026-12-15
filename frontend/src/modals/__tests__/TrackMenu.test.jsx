@@ -51,6 +51,13 @@ describe('TrackMenu', () => {
     expect(p.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('oculta la radio si el backend cae aunque la conexión siga activa', () => {
+    expect(useConnectionStore.getState().effectiveOffline).toBe(false);
+    setup({ play:vi.fn(), backendDown:true });
+    expect(screen.queryByRole('button', { name:'Iniciar radio' })).toBeNull();
+    expect(screen.getByText('Añadir a la cola')).toBeTruthy();
+  });
+
   it('inicia una radio de la pista elegida y cierra el menú', () => {
     const p = setup({ play: vi.fn() });
     fireEvent.click(screen.getByRole('button', { name: 'Iniciar radio' }));
