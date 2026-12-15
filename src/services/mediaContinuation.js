@@ -32,7 +32,7 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
       return res.status === 206 && res.headers.get('content-range') === 'bytes ' + last + '-' + last + '/' + total;
     } finally { await res.body?.cancel(); }
   }
-  return async function complete(url, {videoId, quality}, {priority, background, signal}) {
+  return async function complete(url, {videoId, quality}, {priority, background, signal, invalidateOnFailure = false}) {
     const ref = representation(url);
     if (ref?.client !== 'WEB_REMIX' || !/^[\w-]{11}$/.test(videoId)) return url;
     const key = videoId + ':' + ref.key;
@@ -44,7 +44,8 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
         return hit.url;
       }
     }
-    return share(key, async shared => {
+    const streamKey = 'yt:' + videoId + (quality ? '#' + quality : '');
+    const result = await share(key, async shared => {
       if (active >= 8) return null;
       active++;
       try {
@@ -76,7 +77,6 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
           // Keep a verified continuation across the five-minute in-memory
           // lookup window and server restarts. A late prefetch must not
           // replace a newer resolution of this quality or extend its TTL.
-          const streamKey = 'yt:' + videoId + (quality ? '#' + quality : '');
           if (candidate !== url && streamCache && !shared.aborted) {
             const current = streamCache.getEntry(streamKey);
             const ttl = Math.floor((Math.min(current?.expiresAt, expires) - now()) / 1000);
@@ -85,8 +85,17 @@ export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.
           cache.set(key, {url:candidate, until});
           if (cache.size > 128) cache.delete(cache.keys().next().value);
         }
-        return candidate;
+        // Distinguish a failed verification from admission limits or cancellation.
+        // Prefetch and playback may share work for different signed URLs.
+        return candidate || { failedUrl:url };
       } finally { active--; }
     }, signal).catch(() => null);
+    if (result?.failedUrl) {
+      if (invalidateOnFailure && !signal?.aborted && result.failedUrl === url) {
+        streamCache?.invalidateContinuation?.(streamKey, url);
+      }
+      return null;
+    }
+    return result;
   };
 }

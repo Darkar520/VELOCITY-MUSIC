@@ -32,8 +32,8 @@ class Silent:
 
 def new_client():
     return YoutubeDL({
-        "logger": Silent(), "quiet": True, "noplaylist": True, "socket_timeout": 4,
-        "source_address": "0.0.0.0", "retries": 0, "extractor_retries": 0, "skip_download": True,
+        "logger": Silent(), "quiet": True, "noplaylist": True, "socket_timeout": 8,
+        "source_address": "0.0.0.0", "retries": 1, "extractor_retries": 1, "skip_download": True,
         # Resolve only player and audio metadata.
         "js_runtimes": {"node": {}},
         "extractor_args": {"youtube": {

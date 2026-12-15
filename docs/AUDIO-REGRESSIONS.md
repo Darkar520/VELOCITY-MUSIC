@@ -439,6 +439,17 @@ Controles en api.test.jsx, useAudioResumeGuard.test.jsx, server.test.js y
 streamProxy.test.js con respuesta a los 28 s, cancelación a los 45 s,
 primer bloque con 17 s restantes y cortes posteriores al inicio.
 
+Si el segundo bloque de una URL WEB_REMIX en caché falla tras verificar la
+continuación, se invalida únicamente esa URL para el vídeo y la calidad
+solicitados. El 503 termina ese intento. La siguiente resolución puede
+obtener una URL nueva. El proxy conserva el plazo de 22 s sin añadir otro
+intento. La precarga, la cancelación y la falta de cupo no invalidan la
+entrada. Una URL más reciente queda protegida por comparación exacta.
+El proceso Python admite un reintento de red y de extracción con 8 s de
+espera de socket, siempre sujeto al tiempo restante del proceso supervisor.
+Las pruebas de streamProxy y mediaContinuation cubren la invalidación,
+el trabajo compartido y la conservación de otras calidades.
+
 ## Operación del Worker velocity-router
 
 El Worker permite hasta dos reintentos adicionales únicamente en lecturas

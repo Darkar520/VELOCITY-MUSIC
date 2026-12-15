@@ -173,7 +173,7 @@ export const ProfileTab = React.memo(function ProfileTab({
             <button type="button" key={key} className="btn-tap" aria-pressed={mode === key}
               onClick={() => set('artworkMode', key)}
               style={{ minHeight:44, padding:'4px 2px', borderRadius:12, cursor:'pointer', border:'1px solid transparent',
-                fontWeight:750, fontSize:'clamp(11px, 3vw, 13px)', color:mode === key ? '#04060a' : 'var(--txt-1)',
+                fontWeight:750, fontSize:'clamp(11px, 3vw, 13px)', color:mode === key ? 'var(--vm-accent-ink, #04060a)' : 'var(--txt-1)',
                 background:mode === key ? T.accent : 'transparent', boxShadow:mode === key ? '0 3px 14px var(--vm-halo)' : 'none' }}>
               {label}
             </button>
@@ -182,7 +182,7 @@ export const ProfileTab = React.memo(function ProfileTab({
         <p style={{ margin:'10px 2px 0', fontSize:12, color:'var(--txt-1)', lineHeight:1.5 }}>
           {mode === 'static' ? 'Se mantiene tu color de acento en toda la app.'
             : mode === 'player' ? 'Solo el reproductor ampliado toma el color de la carátula.'
-              : 'Toda la app sigue la carátula. Tu color de acento se conserva para cuando falte la imagen.'}
+              : 'Toda la app sigue la carátula. Si falta la imagen, se mantiene el último color disponible.'}
         </p>
       </SettingCard>
       <SettingCard title="Color de Acento">

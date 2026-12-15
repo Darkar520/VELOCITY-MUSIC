@@ -165,6 +165,14 @@ export class StreamCache {
     return true;
   }
 
+  // A delayed range check must never discard a newer URL or another quality.
+  invalidateContinuation(key, failedUrl) {
+    if (!key.startsWith('yt:') || !failedUrl || this.cache.get(key)?.value !== failedUrl) return false;
+    this.cache.delete(key);
+    this._scheduleSave();
+    return true;
+  }
+
   /** Alias semántico para integradores que llaman a la operación invalidateUrl. */
   invalidateUrl(key, failedUrl = undefined) {
     return this.invalidateFailedUrl(key, failedUrl);

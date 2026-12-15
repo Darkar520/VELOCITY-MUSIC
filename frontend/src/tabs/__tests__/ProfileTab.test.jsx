@@ -18,6 +18,9 @@ vi.mock('../../offline.js', () => ({
 }));
 
 import { ProfileTab } from '../ProfileTab.jsx';
+import { THEMES } from '../../constants.js';
+import { accentInk } from '../../helpers.js';
+import { readFileSync } from 'node:fs';
 import { useConnectionStore } from '../../store/connectionStore.js';
 import { useLibraryStore } from '../../store/libraryStore.js';
 import { usePlayerStore } from '../../store/playerStore.js';
@@ -75,6 +78,39 @@ function setup(over = {}) {
 }
 
 describe('ProfileTab', () => {
+  it('mantiene contraste AA en el selector activo y los botones de Inicio para los 22 temas', () => {
+    const luminance = hex => {
+      const [r,g,b] = hex.match(/[a-f0-9]{2}/gi).map(pair => {
+        const x = parseInt(pair,16) / 255;
+        return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
+      });
+      return .2126*r + .7152*g + .0722*b;
+    };
+    const sheet = document.createElement('style');
+    sheet.textContent = readFileSync('src/components/homeDiscovery.css', 'utf8');
+    document.head.append(sheet);
+    try {
+      const selectors = ['.discovery-play','.discovery-mix-play','.discovery-empty button'];
+      const rule = [...sheet.sheet.cssRules].find(r => selectors.every(s => r.selectorText?.split(',').map(x=>x.trim()).includes(s)));
+      expect(rule.style.getPropertyValue('background')).toContain('var(--vm-accent,');
+      expect(rule.style.getPropertyValue('color')).toBe('var(--vm-accent-ink, #04060a)');
+      expect(Object.keys(THEMES)).toHaveLength(22);
+      for (const [name, theme] of Object.entries(THEMES)) {
+        const { container, unmount } = setup({ T:theme, themeKey:name });
+        const active = container.querySelector('[aria-label="Color de la carátula"] button[aria-pressed=true]');
+        expect(active.style.color).toBe('var(--vm-accent-ink, #04060a)');
+        const rgb = active.style.backgroundColor.match(/\d+/g).map(Number);
+        const background = '#' + rgb.map(n=>n.toString(16).padStart(2,'0')).join('');
+        expect(background).toBe(theme.accent.toLowerCase());
+        const ink = luminance(accentInk(theme.accent));
+        for (const bg of [background, theme.accent]) {
+          const surface = luminance(bg);
+          expect((Math.max(ink,surface)+.05)/(Math.min(ink,surface)+.05), name).toBeGreaterThanOrEqual(4.5);
+        }
+        unmount();
+      }
+    } finally { sheet.remove(); }
+  }, 20000);
   beforeEach(() => {
     vi.clearAllMocks();
     useLibraryStore.getState().reset();
