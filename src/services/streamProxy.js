@@ -631,6 +631,7 @@ export function createStreamProxyHandler({
           targetUrl = await raceWithTimeout(
             firstBlock.complete(targetUrl, {videoId, quality}, {
               priority, background:plan.kind === 'full', signal:resolveController.signal,
+              invalidateOnFailure: Boolean(secondBlock && resolved.fromCache),
             }), remainingStartupMs(), abortResolve,
           );
           if (!targetUrl) return {kind:'resolveError',status:503};
