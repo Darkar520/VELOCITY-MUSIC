@@ -9,9 +9,9 @@ export function visibleChips(chips) {
   return chips.flatMap(chip => {
     if (chip.kind !== 'playlists') return [chip];
     const featured = chip.variants?.find(v => v.variant === 'featured') ||
-      (classifyChipParams(chip.params) === 'featured_playlists' ? chip : null);
-    return featured?.params
-      ? [{kind:'playlists',label:'Listas',params:featured.params,selected:featured.selected}]
+      (chip.variant === 'featured' || classifyChipParams(chip.params) === 'featured_playlists' ? chip : null);
+    return featured && (featured.params || featured.selected)
+      ? [{kind:'playlists',label:'Listas',params:featured.params || '',selected:Boolean(featured.selected)}]
       : [];
   });
 }
@@ -26,39 +26,63 @@ function editorial(item) {
 }
 
 export function useFeaturedPlaylists(items, query, preview) {
+  const queryTerms = useMemo(() => words(query), [query]);
+  const queryKey = queryTerms.join(' ');
+  const [cache, setCache] = useState(() => ({queryKey: '', map: new Map()}));
+  const activeMap = cache.queryKey === queryKey ? cache.map : null;
+
   const plan = useMemo(() => {
-    const terms = words(query);
+    const matches = text => {
+      const tokens = new Set(words(text));
+      return queryTerms.length > 0 && queryTerms.every(term => tokens.has(term));
+    };
+    const previewIds = new Set((preview || []).map(p => p?.playlistId).filter(Boolean));
+    const checkedCount = activeMap ? activeMap.size : 0;
+    const direct = [], check = [];
+    for (const item of items) {
+      if (item.type !== 'playlist' || !item.playlistId || !editorial(item)) continue;
+      if (previewIds.has(item.playlistId) || matches(item.title)) {
+        direct.push(item);
+      } else if (activeMap?.has(item.playlistId)) {
+        if (activeMap.get(item.playlistId)) direct.push(item);
+      } else if (checkedCount + check.length < 3) {
+        check.push(item);
+      }
+    }
+    return {direct, check};
+  }, [items, queryTerms, preview, activeMap]);
+
+  const checkKey = plan.check.map(item => item.playlistId).join(',');
+
+  useEffect(() => {
+    if (!checkKey) return;
+    const ids = checkKey.split(',');
+    const terms = queryKey ? queryKey.split(' ') : [];
     const matches = text => {
       const tokens = new Set(words(text));
       return terms.length > 0 && terms.every(term => tokens.has(term));
     };
-    const direct = [], check = [];
-    for (const item of items) {
-      if (item.type !== 'playlist' || !item.playlistId || !editorial(item)) continue;
-      if (preview?.includes(item) || matches(item.title)) direct.push(item);
-      else if (check.length < 3) check.push(item);
-    }
-    return {direct, check, matches};
-  }, [items, query, preview]);
-  const [verified, setVerified] = useState(null);
-  useEffect(() => {
-    if (!plan.check.length) return;
     const controller = new AbortController();
     const {signal} = controller;
     // Never block the primary results or scan the whole catalog for one query.
-    Promise.allSettled(plan.check.map(async item => {
-      const {tracks} = await api.ytmPlaylist(item.playlistId, signal);
-      return tracks.some(t => plan.matches([t.artist,t.title].join(' ')));
+    Promise.allSettled(ids.map(async playlistId => {
+      const {tracks} = await api.ytmPlaylist(playlistId, signal);
+      return (tracks || []).some(t => matches([t.artist, t.title].join(' ')));
     })).then(results => {
       if (signal.aborted) return;
-      const matches = plan.check.filter((_,i) => results[i].value === true);
-      setVerified({plan, matches});
+      setCache(prev => {
+        const nextMap = prev.queryKey === queryKey ? new Map(prev.map) : new Map();
+        ids.forEach((playlistId, i) => {
+          nextMap.set(playlistId, results[i].value === true);
+        });
+        return {queryKey, map: nextMap};
+      });
     });
     return () => controller.abort();
-  }, [plan]);
-  const ready = verified?.plan === plan;
+  }, [queryKey, checkKey]);
+
   return {
-    playlists:ready ? [...plan.direct,...verified.matches] : plan.direct,
-    pending:!ready && plan.check.length > 0,
+    playlists: plan.direct,
+    pending: plan.check.length > 0,
   };
 }

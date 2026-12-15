@@ -57,6 +57,18 @@ function relativeLuminance([r, g, b]) {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
+const DARK_INK_LUMINANCE = relativeLuminance([4, 6, 10]);
+
+function contrastRatio(lumA, lumB) {
+  const hi = Math.max(lumA, lumB);
+  const lo = Math.min(lumA, lumB);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function rgbToHex([r, g, b]) {
+  return `#${[r, g, b].map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`;
+}
+
 /**
  * Picks high-contrast ink ('#04060a' or '#ffffff') against an accent color
  * using WCAG 2.1 relative luminance so active chips and primary CTAs meet AA
@@ -66,9 +78,32 @@ export function accentInk(hex) {
   const rgb = parseHexRgb(hex);
   if (!rgb) return '#04060a';
   const lum = relativeLuminance(rgb);
-  const darkContrast = (lum + 0.05) / (0.0029 + 0.05);
-  const lightContrast = (1.0 + 0.05) / (lum + 0.05);
+  const darkContrast = contrastRatio(lum, DARK_INK_LUMINANCE);
+  const lightContrast = contrastRatio(1.0, lum);
   return darkContrast >= lightContrast ? '#04060a' : '#ffffff';
+}
+
+/**
+ * Ensures accent-colored small text (eyebrows, section action links, status)
+ * meets WCAG AA (>= 4.5:1) against dark theme surfaces such as --surf-0.
+ * Leaves already-compliant accents unchanged and gently lifts darker hues
+ * (e.g. neonBlue, neonPurple) toward white only as much as needed.
+ */
+export function accentText(hex, surfaceHex = '#0b0f16') {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return hex || '#f4f7fb';
+  const bgRgb = parseHexRgb(surfaceHex) || [11, 15, 22];
+  const bgLum = relativeLuminance(bgRgb);
+  if (contrastRatio(relativeLuminance(rgb), bgLum) >= 4.5) return hex;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 12; i += 1) {
+    const mid = (lo + hi) / 2;
+    const mixed = rgb.map(ch => ch + (255 - ch) * mid);
+    if (contrastRatio(relativeLuminance(mixed), bgLum) >= 4.55) hi = mid;
+    else lo = mid;
+  }
+  return rgbToHex(rgb.map(ch => ch + (255 - ch) * hi));
 }
 
 export function artistInitials(name) {
@@ -276,15 +311,34 @@ export function organizeAllView(rawData, { expanded = false } = {}) {
   }
 
   // If YTM returned a non-musical TopResult (e.g. official music video for a
-  // song query like "Kanye west out of my mind"), promote the exact official
-  // song match into a clean musical Hero card when additional songs remain for
-  // the Canciones list below.
+  // song query like "Kanye west out of my mind" or "Artist - Song (Official Video)"),
+  // promote the matching official song into a clean musical Hero card when
+  // additional songs remain for the Canciones list below.
   if (!top && data.droppedTopTitle && songs.length >= 2) {
     const wanted = norm(data.droppedTopTitle);
-    const matchIndex = songs.findIndex(s => {
-      const candidate = norm(s.title);
-      return candidate === wanted || (wanted.length >= 4 && candidate.includes(wanted));
-    });
+    const cleanedWanted = wanted
+      .replace(/[[(]\s*(?:official(?:\s+music)?\s+video|official\s+audio|music\s+video|lyric(?:s)?(?:\s+video)?|letra|visualizer|hd|4k|audio)\s*[\])]/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const wantedSegments = new Set([wanted, cleanedWanted].filter(Boolean));
+    for (const seg of cleanedWanted.split(/\s+[-–—]\s+/)) {
+      const trimmed = seg.trim();
+      if (trimmed.length >= 3) wantedSegments.add(trimmed);
+    }
+    const wordBoundedIncludes = (haystack, needle) => {
+      if (needle.length < 4) return false;
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack);
+    };
+    let matchIndex = songs.findIndex(s => wantedSegments.has(norm(s.title)));
+    if (matchIndex < 0) {
+      matchIndex = songs.findIndex(s => {
+        const candidate = norm(s.title);
+        return [...wantedSegments].some(
+          seg => wordBoundedIncludes(candidate, seg) || wordBoundedIncludes(seg, candidate),
+        );
+      });
+    }
     if (matchIndex >= 0) {
       const [promoted] = songs.splice(matchIndex, 1);
       top = { type: 'top', entity: promoted, items: [], promoted: true };

@@ -46,7 +46,9 @@ export function useMusicSearch(offline) {
   const [moreError,setMoreError] = useState('');
   const [moreLoading,setMoreLoading] = useState(false);
   const [loadedMore,setLoadedMore] = useState(false);
+  const [emptyMore,setEmptyMore] = useState(false);
   const moreRef = useRef();
+  const seenTokensRef = useRef(new Set());
   const deferred = useDeferredValue(draft);
   const needed = offline && !!deferred.trim();
   const favs = useTabSelector(useLibraryStore,s=>needed && s.favs);
@@ -63,17 +65,21 @@ export function useMusicSearch(offline) {
   const submittedQuery = request.q;
   const submit = (q,params='',preview) => {
     setDraft(q);
-    // Clear results in the same render as the filter change. Otherwise the new
-    // filter briefly processes the previous page and repeats playlist lookups.
-    setData(old=>params ? {...empty,chips:old.chips} : empty);
-    const retry = error && request.q === q.trim() && request.params === params;
-    setRequest({q:q.trim(),params,preview:retry ? request.preview : preview});
+    const nextQ = q.trim();
+    const sameQuery = Boolean(nextQ) && nextQ === request.q;
+    // Clear results in the same render as the filter change while keeping the
+    // chip bar stable across filters for the same query (including returning to Todo).
+    setData(old => sameQuery ? {...empty,chips:old.chips} : empty);
+    const retry = error && request.q === nextQ && request.params === params;
+    setRequest({q:nextQ,params,preview:retry ? request.preview : preview});
   };
   useEffect(()=>{
     setError('');
     setMoreError('');
     setMoreLoading(false);
     setLoadedMore(false);
+    setEmptyMore(false);
+    seenTokensRef.current = new Set();
     if (!request.q || offline) {
       setData(empty);
       setLoading(false);
@@ -107,13 +113,18 @@ export function useMusicSearch(offline) {
     setMoreError('');
     setMoreLoading(true);
     try {
+      seenTokensRef.current.add(token);
       const rawPage = await api.moreYtm(token,controller.signal);
       if (controller.signal.aborted) return;
       const page = filterMusicSearchResult(rawPage);
       const blocks = page.blocks.map(prepareRow);
       setLoadedMore(true);
+      setEmptyMore(blocks.length === 0);
+      const nextToken = page.continuation && !seenTokensRef.current.has(page.continuation)
+        ? page.continuation
+        : null;
       setData(old=>({...old,blocks:[...old.blocks,...blocks],
-        continuation:page.continuation === token ? null : page.continuation}));
+        continuation:nextToken}));
     } catch {
       if (!controller.signal.aborted) setMoreError('No se pudo cargar la siguiente página.');
     } finally {
@@ -124,5 +135,5 @@ export function useMusicSearch(offline) {
     }
   },[data.continuation,offline]);
   return {draft, setDraft, submittedQuery, submit, params:request.params, loading, error,
-    moreLoading, moreError, loadedMore, loadMore, data:offline ? local : data};
+    moreLoading, moreError, loadedMore, emptyMore, loadMore, data:offline ? local : data};
 }

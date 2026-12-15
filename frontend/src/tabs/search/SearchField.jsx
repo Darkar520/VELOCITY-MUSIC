@@ -67,10 +67,11 @@ export function SearchField({draft,setDraft,submit,history,removeSearch,choose,o
         const subtitle = row.subtitle ? cleanEntitySubtitle(row, {stripKind:false}) : '';
         return <div key={i} className="vm-choice" role="option" aria-selected={active===i} id={'vm-choice-'+i}>
         <button className="vm-choice-main" onClick={()=>pick(row)}>
-          {row.cover || isArtist ? <CoverImg src={row.cover || ''} radius={isArtist?999:8} size={128} alt=""
-              className={isArtist ? 'vm-artist-img' : ''}
-              fallback={isArtist ? <span className="vm-artist-fallback vm-artist-fallback-sm" aria-hidden="true">{initials || <Icon.User c="var(--txt-1)" sz={16}/>}</span> : null}
-              style={{width:38,height:38}}/>
+          {row.cover || isArtist ? <span className={isArtist ? 'vm-choice-art vm-choice-artist' : 'vm-choice-art'}>
+              <CoverImg src={row.cover || ''} radius={isArtist?999:8} size={128} alt=""
+                fallback={isArtist ? <span className="vm-artist-fallback vm-artist-fallback-sm" aria-hidden="true">{initials || <Icon.User c="var(--txt-1)" sz={16}/>}</span> : null}
+                style={{width:38,height:38}}/>
+            </span>
             : row.type==='history' ? <Icon.Clock c="var(--txt-2)" sz={17}/> : <Icon.Search c="var(--txt-2)" sz={17}/>}
           <span>{row.type==='query'?<Completion title={row.title} term={term}/>:row.title}
             {subtitle && <small>{subtitle}</small>}</span>
