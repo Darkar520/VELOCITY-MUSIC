@@ -13,6 +13,7 @@ const apiMock = vi.hoisted(() => ({
   saveTracks: vi.fn(async () => {}),
   warmStreamUrl: vi.fn(),
   radio: vi.fn(async () => []),
+  upNext: vi.fn(async () => []),
 }));
 
 vi.mock('../../api.js', () => ({ api: apiMock }));
@@ -26,6 +27,7 @@ vi.mock('../../audio/runAudioEffects.js', () => ({
 
 import { usePlaybackController } from '../usePlaybackController.js';
 import { usePlayerStore } from '../../store/playerStore.js';
+import { useConnectionStore } from '../../store/connectionStore.js';
 import { initialState } from '../../audio/audioMachine.js';
 import { makeTrack, resetStores, seedCatalog } from '../../__tests__/uiFixtures.js';
 
@@ -64,7 +66,7 @@ function setup({ intent = 'play', ended = false, readyState = 4, error = null, l
     recordPlayStat, setMediaSessionState: vi.fn(),
   };
   const hook = renderHook(() => usePlaybackController(deps));
-  return { ...hook, audio, track, other, ids, recordPlayStat };
+  return { ...hook, audio, track, other, ids, recordPlayStat, deps };
 }
 
 describe('selecting the current track', () => {
@@ -76,6 +78,7 @@ describe('selecting the current track', () => {
   });
   afterEach(() => {
     cleanup();
+    useConnectionStore.getState().setManualOffline(false, false);
     usePlayerStore.getState().setPolicyEffectCtx(null);
     usePlayerStore.getState().patchMachine(initialState());
     vi.clearAllTimers();
@@ -103,6 +106,108 @@ describe('selecting the current track', () => {
     expect(usePlayerStore.getState().loadingAudio).toBe(true);
     expect(result.current.playGenRef.current).toBe(0);
     expect(audio.pause).not.toHaveBeenCalled();
+  });
+
+  const radioOptions = { radio:true, lightRadio:true, newRadio:true };
+  const suggestions = Array.from({length:10}, (_, i) => makeTrack({
+    id:`song-${i}`, title:`Song ${i}`, artist:`Artist ${i}`,
+  }));
+
+  it('changes the opening of repeated radio requests without restarting the current track', async () => {
+    const { result, track, audio, recordPlayStat, deps } = setup();
+    apiMock.upNext.mockResolvedValueOnce(suggestions).mockResolvedValueOnce(suggestions);
+    await act(async () => result.current.play(track, [track.id], radioOptions));
+    const first = usePlayerStore.getState().queue;
+    expect(first).toEqual([track.id,...suggestions.map(t => t.id)]);
+    await act(async () => result.current.play(track, [track.id], radioOptions));
+    const next = usePlayerStore.getState().queue;
+    expect(next[0]).toBe(track.id);
+    expect(next[1]).not.toBe(first[1]);
+    expect(new Set(next)).toEqual(new Set(first));
+    expect(deps.radioSeedRef.current).toBe(track.id);
+    expect(deps.radioRef.current).toBe(true);
+    expect(deps.setPlayingFrom).toHaveBeenCalledWith(null);
+    expect(apiMock.radio).not.toHaveBeenCalled();
+    expect(usePlayerStore.getState().time).toBe(32);
+    expect(result.current.playGenRef.current).toBe(0);
+    expect(audio.pause).not.toHaveBeenCalled();
+    expect(recordPlayStat).not.toHaveBeenCalled();
+  });
+
+  it('falls back to full radio when up-next only returns the seed', async () => {
+    const { result, track, other } = setup();
+    apiMock.upNext.mockResolvedValueOnce([other]);
+    apiMock.radio.mockResolvedValueOnce([track]);
+    await act(async () => result.current.play(other, [other.id], radioOptions));
+    expect(apiMock.radio).toHaveBeenCalledWith(other.id, 40, expect.any(AbortSignal));
+    expect(usePlayerStore.getState().queue).toEqual([other.id,track.id]);
+  });
+
+  it('keeps the old queue and origin if both radio requests fail', async () => {
+    const { result, track, ids, deps } = setup();
+    apiMock.upNext.mockRejectedValueOnce(new Error('network'));
+    apiMock.radio.mockRejectedValueOnce(new Error('network'));
+    await act(async () => result.current.play(track, [track.id], radioOptions));
+    expect(usePlayerStore.getState().queue).toBe(ids);
+    expect(deps.setPlayingFrom).not.toHaveBeenCalled();
+    expect(deps.radioSeedRef.current).toBeNull();
+    expect(deps.showToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps manual queue edits made while a new radio is pending', async () => {
+    const { result, track, ids, deps } = setup();
+    let finish;
+    apiMock.upNext.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    act(() => result.current.play(track, [track.id], radioOptions));
+    const edited = [...ids, 'manually-added'];
+    act(() => usePlayerStore.setState({ queue:edited }));
+    await act(async () => finish(suggestions));
+    expect(usePlayerStore.getState().queue).toBe(edited);
+    expect(deps.radioSeedRef.current).toBeNull();
+    expect(apiMock.radio).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late result after switching seed and does not duplicate pending requests', async () => {
+    const { result, track, other, deps } = setup();
+    let finish;
+    apiMock.upNext.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce([suggestions[0]]);
+    act(() => {
+      result.current.play(track, [track.id], radioOptions);
+      result.current.play(track, [track.id], radioOptions);
+    });
+    expect(apiMock.upNext).toHaveBeenCalledTimes(1);
+    const firstRequest = apiMock.upNext.mock.calls[0][1];
+    await act(async () => result.current.play(other, [other.id], radioOptions));
+    expect(firstRequest.aborted).toBe(true);
+    await act(async () => finish(suggestions));
+    expect(usePlayerStore.getState().queue).toEqual([other.id,suggestions[0].id]);
+    expect(deps.radioSeedRef.current).toBe(other.id);
+  });
+
+  it('cancels a pending request when going offline, even if connectivity returns before the response', async () => {
+    const { result, track, ids } = setup();
+    let finish;
+    apiMock.upNext.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    act(() => result.current.play(track, [track.id], radioOptions));
+    act(() => {
+      useConnectionStore.getState().setNetworkDown(true);
+      useConnectionStore.getState().setNetworkDown(false);
+    });
+    expect(apiMock.upNext.mock.calls[0][1].aborted).toBe(true);
+    await act(async () => finish([]));
+    expect(usePlayerStore.getState().queue).toBe(ids);
+    expect(apiMock.radio).not.toHaveBeenCalled();
+  });
+
+  it('never starts radio requests or switches tracks when offline', async () => {
+    useConnectionStore.getState().setManualOffline(true, false);
+    const { result, track, other, ids } = setup();
+    await act(async () => result.current.play(other, [other.id], radioOptions));
+    expect(usePlayerStore.getState().track.id).toBe(track.id);
+    expect(usePlayerStore.getState().queue).toBe(ids);
+    expect(apiMock.upNext).not.toHaveBeenCalled();
+    expect(apiMock.radio).not.toHaveBeenCalled();
   });
 
   it('preserves the DOM effect context and epoch across React renders', () => {

@@ -5,8 +5,16 @@ import { Icon } from '../Icons.jsx';
 import { CoverImg } from '../components.jsx';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
+import { useConnectionStore } from '../store/connectionStore.js';
 
-export function TrackMenu({ trackId, onClose, T, addToTarget, onToggleFav, goArtist, goAlbum, shareTrack, addToQueue, download, removeDownload, playingFrom, goToPlayingPlaylist }) {
+function RadioIcon({ c, sz }) {
+  return <svg aria-hidden="true" width={sz} height={sz} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="2" strokeLinecap="round">
+    <circle cx="12" cy="12" r="1.5" fill={c} />
+    <path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" />
+  </svg>;
+}
+
+export function TrackMenu({ trackId, onClose, T, play, addToTarget, onToggleFav, goArtist, goAlbum, shareTrack, addToQueue, download, removeDownload, playingFrom, goToPlayingPlaylist }) {
   // Library store
   const favs = useLibraryStore((s) => s.favs);
   // La mutación duradera llega desde App/useLibraryActions; el store solo expone el estado.
@@ -14,6 +22,7 @@ export function TrackMenu({ trackId, onClose, T, addToTarget, onToggleFav, goArt
   // Player store
   const track = usePlayerStore((s) => s.track);
   const downloaded = usePlayerStore((s) => s.downloaded);
+  const offline = useConnectionStore((s) => s.effectiveOffline);
 
   if (!trackId) return null;
   const tk = trackById(trackId);
@@ -26,6 +35,12 @@ export function TrackMenu({ trackId, onClose, T, addToTarget, onToggleFav, goArt
     { icon: Icon.Disc,  label:'Ir al álbum',      action: () => { goAlbum(tk.albumId, tk.album, tk.artist, tk.title, tk.cover); onClose(); } },
     { icon: Icon.User,  label:'Ir al artista',    action: () => { goArtist(tk.artistId, tk.artist); onClose(); } },
   ];
+  if (play && !offline) {
+    items.unshift({ icon: RadioIcon, label:'Iniciar radio', action: () => {
+      play(tk, [trackId], { radio:true, lightRadio:true, newRadio:true });
+      onClose();
+    } });
+  }
   // "Ir a la playlist/mix/álbum" — solo si la pista actual se reprodujo desde
   // un origen trackeable (playingFrom != null) Y la pista del menú es la que
   // se está reproduciendo ahora mismo.

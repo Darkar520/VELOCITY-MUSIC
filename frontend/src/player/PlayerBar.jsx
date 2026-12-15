@@ -16,7 +16,7 @@ export const PlayerBar = React.memo(function PlayerBar({
   next, prev, time: timeProp, dur: durProp, seek: seekProp,
   vol: volProp, setVol: setVolProp, shuffle: shuffleProp, setShuffle: setShuffleProp,
   repeat: repeatProp, setRepeat: setRepeatProp, faved, toggleFav, T,
-  onExpand, onMenu, loadingAudio: loadingAudioProp, onQueue,
+  onExpand, onMenu, loadingAudio: loadingAudioProp, onQueue, onArtworkReady,
 }) {
   const sTrack = usePlayerStore((s) => s.track);
   const sPlaying = usePlayerStore((s) => s.playing);
@@ -52,14 +52,14 @@ export const PlayerBar = React.memo(function PlayerBar({
     : hiResCover(coverSrc, 128);
 
   if (!track) return (
-    <div className="glass" style={{ flexShrink:0, height:90, borderTop:'1px solid var(--line-soft)', background:'#06080fcc', display:'flex', alignItems:'center', justifyContent:'center', color:'var(--txt-2)', fontSize:12.5 }}>Selecciona una canción para empezar</div>
+    <div className="glass" style={{ flexShrink:0, height:90, borderTop:'1px solid var(--line-soft)', background:'var(--vm-glass, #06080fcc)', display:'flex', alignItems:'center', justifyContent:'center', color:'var(--txt-2)', fontSize:12.5 }}>Selecciona una canción para empezar</div>
   );
 
   return (
-    <div role="region" aria-label="Reproductor" className="glass" style={{ flexShrink:0, minWidth:0, height:90, borderTop:'1px solid var(--line-soft)', background:'#06080fcc', display:'grid', gridTemplateColumns:'minmax(170px,1fr) minmax(260px,2fr) minmax(140px,1fr)', alignItems:'center', gap:16, padding:'0 clamp(12px, 1.5vw, 22px)' }}>
+    <div role="region" aria-label="Reproductor" className="glass" style={{ flexShrink:0, minWidth:0, height:90, borderTop:'1px solid var(--line-soft)', background:'var(--vm-glass, #06080fcc)', display:'grid', gridTemplateColumns:'minmax(170px,1fr) minmax(260px,2fr) minmax(140px,1fr)', alignItems:'center', gap:16, padding:'0 clamp(12px, 1.5vw, 22px)' }}>
       <div style={{ display:'flex', alignItems:'center', gap:12, minWidth:0 }}>
         <div className="press" onClick={onExpand} style={{ width:52, height:52, flexShrink:0, borderRadius:12, overflow:'hidden', cursor:'pointer', boxShadow:`0 4px 14px ${hex2rgba(T.accent,.3)}` }}>
-          <CoverImg key={`${track.id}-${String(coverDisplay).slice(0,40)}`} src={coverDisplay} alt="" radius={12} size={128} style={{ width:52, height:52 }} />
+          <CoverImg onArtworkReady={onArtworkReady} key={`${track.id}-${String(coverDisplay).slice(0,40)}`} src={coverDisplay} alt="" radius={12} size={128} style={{ width:52, height:52 }} />
         </div>
         <div style={{ minWidth:0 }}>
           <div style={{ fontSize:13, fontWeight:700, color:'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', cursor:'pointer' }} onClick={onExpand}>{track.title}</div>
