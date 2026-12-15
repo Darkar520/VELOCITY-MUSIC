@@ -159,3 +159,39 @@ test('handles legacy Innertube params, synthetic params, selected featured playl
   assert.deepEqual(filterMusicSearchResult(null), { chips: [], blocks: [], correction: null, continuation: null });
   assert.deepEqual(filterMusicSuggestions(null), []);
 });
+
+test('preserves single featured playlist variant, drops MPSP podcast shelves, and skips 64-bit protobuf varints', () => {
+  // Single selected featured playlist chip without params keeps its variant and stays idempotent.
+  const singleFeatured = normalizeMusicChips([
+    { label: 'Listas de reproducción destacadas', params: '', selected: true },
+  ]);
+  assert.equal(singleFeatured.length, 1);
+  assert.equal(singleFeatured[0].variant, 'featured');
+  assert.equal(singleFeatured[0].selected, true);
+  assert.deepEqual(normalizeMusicChips(singleFeatured), singleFeatured);
+
+  // Podcast show shelves (browseId starting with MPSP) are dropped even if they lack excluded params.
+  const podcastShelf = filterMusicSearchResult({
+    chips: [],
+    blocks: [
+      {
+        type: 'shelf',
+        title: 'Show',
+        browseId: 'MPSP_podcast_show',
+        items: [{ type: 'song', id: 's1', title: 'Should drop' }],
+      },
+      { type: 'song', id: 's2', title: 'Keep Song', artist: 'Artist' },
+    ],
+  });
+  assert.deepEqual(podcastShelf.blocks.map(b => b.id), ['s2']);
+
+  // Protobuf params with a 64-bit varint (>5 bytes) in field 1 before field 2 -> field 17 (field 4 = artists).
+  const bytes = Uint8Array.from([
+    0x08, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, // field 1, 9-byte varint
+    0x12, 0x05, // field 2, len 5
+    0x8a, 0x01, 0x02, // field 17, len 2
+    0x20, 0x01, // field 4 (artists) = 1
+  ]);
+  const token = Buffer.from(bytes).toString('base64');
+  assert.equal(classifyChipParams(token), 'artists');
+});

@@ -15,7 +15,9 @@ describe('CoverImg', () => {
 
   it('sin src usa directamente el fallback', () => {
     const { container } = render(<CoverImg src="" alt="" />);
-    expect(container.querySelector('img').getAttribute('src')).toBe(FALLBACK_COVER);
+    const img = container.querySelector('img');
+    expect(img.getAttribute('src')).toBe(FALLBACK_COVER);
+    expect(img.style.opacity).toBe('1');
   });
 
   it('regresión: tras un fallo, cambiar de src reintenta (no queda pegado el fallback)', () => {

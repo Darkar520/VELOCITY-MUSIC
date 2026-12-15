@@ -158,7 +158,7 @@ function CoverResource({ src, alt = '', radius = 12, className = '', style, size
           onLoad={() => setLoaded(true)}
           onError={() => { setLoaded(false); setStep(step === 0 && !needsBlob && (local || hiResCover(src, size) !== src) ? 1 : 2); }}
           referrerPolicy="no-referrer"
-          style={{ position: useCustomFallback ? 'relative' : undefined, width:'100%', height:'100%', objectFit:'cover', display:'block', opacity: loaded ? 1 : 0, transition:'opacity .25s ease' }} />
+          style={{ position: useCustomFallback ? 'relative' : undefined, width:'100%', height:'100%', objectFit:'cover', display:'block', opacity: loaded || real === FALLBACK_COVER ? 1 : 0, transition:'opacity .25s ease' }} />
       )}
     </div>
   );

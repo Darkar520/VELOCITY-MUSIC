@@ -118,8 +118,14 @@ function readVarint(bytes, start) {
 
 function skipWireValue(bytes, pos, wireType) {
   if (wireType === 0) {
-    const v = readVarint(bytes, pos);
-    return v ? v.next : null;
+    let cursor = pos;
+    let count = 0;
+    while (cursor < bytes.length && count < 10) {
+      const byte = bytes[cursor++];
+      count += 1;
+      if ((byte & 0x80) === 0) return cursor;
+    }
+    return null;
   }
   if (wireType === 1) return pos + 8 <= bytes.length ? pos + 8 : null;
   if (wireType === 2) {
@@ -264,7 +270,11 @@ export function normalizeMusicChips(rawChips = []) {
         }
         continue;
       }
-      const variant = raw === 'featured_playlists' ? 'featured' : raw === 'community_playlists' ? 'community' : 'all';
+      const variant = raw === 'featured_playlists' || chip.variant === 'featured'
+        ? 'featured'
+        : raw === 'community_playlists' || chip.variant === 'community'
+          ? 'community'
+          : 'all';
       if (!buckets.playlists.some(entry => entry.variant === variant)) {
         buckets.playlists.push({
           variant,
@@ -312,6 +322,7 @@ export function normalizeMusicChips(rawChips = []) {
       selected: Boolean(selectedEntry),
     };
     if (entries.length > 1) chip.variants = entries;
+    else if (primary.variant !== 'all') chip.variant = primary.variant;
     normalized.push(chip);
   }
   return normalized;
@@ -353,6 +364,7 @@ export function filterMusicSearchResult(page) {
     if (block.type === 'shelf') {
       const shelfKind = classifyChipParams(block.params);
       if (shelfKind && EXCLUDED_CHIP_KINDS.has(shelfKind)) continue;
+      if (typeof block.browseId === 'string' && block.browseId.startsWith('MPSP')) continue;
       const items = (Array.isArray(block.items) ? block.items : []).filter(isMusicEntity);
       if (items.length) blocks.push({ ...block, items });
       continue;
