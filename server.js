@@ -41,6 +41,7 @@ import {
 } from './src/repositories/postgres.js';
 import * as errorRepoModule   from './src/repositories/errorRepo.js';
 import * as sessionRepoModule from './src/repositories/sessionRepo.js';
+import { createAccessHistory } from './src/services/accessHistory.js';
 import * as syncServiceModule from './src/services/syncService.js';
 import * as healthServiceModule from './src/services/healthService.js';
 import * as retentionServiceModule from './src/services/retentionService.js';
@@ -97,6 +98,7 @@ export async function bootstrap() {
   const repos = USE_POSTGRES
     ? {
         userRepo: createPgUserRepo(query),
+        observeAccess: createAccessHistory(query),
         playlistRepo: createPgPlaylistRepo(query),
         favoritesRepo: createPgFavoritesRepo(query),
         historyRepo: createPgHistoryRepo(query),

@@ -33,6 +33,10 @@ export async function run(query) {
   console.log('[retention] Iniciando ciclo de retención…');
 
   // ── 1. Eliminar datos de más de 365 días ────────────────────────
+  await safeRun('account_access (>30d)', () => query(
+    "DELETE FROM account_access WHERE observed_at < now() - INTERVAL '30 days'",
+  ));
+
   await safeRun('listening_history (>365d)', () => query(
     `DELETE FROM listening_history WHERE played_at < now() - INTERVAL '${RETENTION_DAYS} days'`,
   ));

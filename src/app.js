@@ -110,6 +110,7 @@ export function createApp(deps = {}) {
     // ── Nuevos repos y servicios de trazabilidad ──
     errorRepo   = null,
     sessionRepo = null,
+    observeAccess = null,
     syncSvc     = null,
     healthSvc   = null,
     nowPlayingSvc = null,
@@ -312,7 +313,7 @@ export function createApp(deps = {}) {
     }
   }
   const authService = userRepo ? createAuthService({ userRepo, jwtSecret: streamSecret }) : null;
-  const requireAuth = authService ? createRequireAuth(authService, userRepo, revocationService) : null;
+  const requireAuth = authService ? createRequireAuth(authService, userRepo, revocationService, observeAccess) : null;
   // Auth opcional: devuelve el userId si hay un token válido, si no null (sin bloquear).
   const optionalUserId = (req) => {
     if (!authService) return null;
@@ -1102,6 +1103,7 @@ export function createApp(deps = {}) {
     app.post('/api/auth/guest', async (req, res) => {
       try {
         const result = await authService.guest();
+        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'guest');
         if (statsRepo) statsRepo.incr('logins').catch(() => {});
         return res.json(result);
       } catch (err) {
@@ -1112,6 +1114,7 @@ export function createApp(deps = {}) {
     app.post('/api/auth/login', async (req, res) => {
       try {
         const result = await authService.login(req.body || {});
+        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'login');
         if (statsRepo) statsRepo.incr('logins').catch(() => {});
         return res.json(result);
       } catch (err) {
@@ -1160,6 +1163,7 @@ export function createApp(deps = {}) {
         }
         if (!verified.ok) return res.status(verified.status).json({ error: verified.error });
         const result = await authService.googleAuth({ email: verified.email });
+        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'google');
         if (statsRepo) statsRepo.incr('logins').catch(() => {});
         if (result.created) sendWelcomeEmail(result.email, result.displayName).catch(() => {});
         return res.json(result);
