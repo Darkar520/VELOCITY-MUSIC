@@ -20,16 +20,60 @@ function brighten(rgb, target) {
   return toHex(mix(hi));
 }
 
+const hueGroups = () => Array.from({ length: 36 }, () => ({ weight:0, r:0, g:0, b:0 }));
+
+function addHue(groups, r, g, b, peak, range, weight) {
+  const hue = peak === r ? (g - b) / range
+    : peak === g ? 2 + (b - r) / range : 4 + (r - g) / range;
+  const group = groups[(Math.round(hue * 6) + 36) % 36];
+  group.weight += weight;
+  group.r += r * weight;
+  group.g += g * weight;
+  group.b += b * weight;
+}
+
+function strongestHue(groups) {
+  // Pool adjacent hues so shadows and highlights vote together. Red wraps around zero.
+  return groups.reduce((winner, group, i) => {
+    const left = groups[(i + 35) % 36], right = groups[(i + 1) % 36];
+    const weight = group.weight + left.weight + right.weight;
+    if (weight <= winner.weight) return winner;
+    const rgb = ['r','g','b'].map(k => (group[k] + left[k] + right[k]) / weight);
+    return { weight, rgb };
+  }, { weight:0 });
+}
+
+// On a dark field a title or a lit subject can identify the cover even when
+// it occupies little space. Require separation from the actual shadow level.
+function darkForeground(data, coverage, shadowLevel) {
+  const groups = hueGroups();
+  const minPeak = Math.max(80, shadowLevel + 48);
+  let vivid = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2], alpha = data[i + 3] / 255;
+    const peak = Math.max(r, g, b), range = peak - Math.min(r, g, b);
+    if (alpha < .25 || peak < minPeak || range < 48 || range / peak < .4) continue;
+    vivid += alpha;
+    addHue(groups, r, g, b, peak, range, alpha);
+  }
+  const { weight, rgb } = strongestHue(groups);
+  // A single pixel or competing hues cannot establish a foreground.
+  if (weight < 2 || weight < .6 * vivid) return null;
+  // A pure hue needs 2% coverage, a less saturated one proportionally more.
+  const chroma = (Math.max(...rgb) - Math.min(...rgb)) / 255;
+  return weight * chroma >= .02 * coverage ? rgb : null;
+}
+
 export function paletteFromPixels(data) {
-  // Count coverage by hue, grouping shadows and highlights of the same color.
-  // Transparent edges do not vote. Ignore tiny colored logos on grayscale art.
-  const groups = Array.from({ length: 36 }, () => ({ weight:0, r:0, g:0, b:0 }));
+  const groups = hueGroups();
   let coverage = 0, whites = 0, blacks = 0, grays = 0, graySum = 0;
+  let dark = 0, darkSum = 0;
   for (let i = 0; i < data.length; i += 4) {
     const r = data[i], g = data[i + 1], b = data[i + 2], alpha = data[i + 3] / 255;
     if (alpha < .25) continue;
     coverage += alpha;
     const peak = Math.max(r, g, b), range = peak - Math.min(r, g, b);
+    if (peak < 100) { dark += alpha; darkSum += alpha * peak; }
     // White space is part of the composition. Count it separately from dark
     // shadows and middle grays so a small colorful crest cannot repaint it.
     if (peak >= 214 && range <= 32) { whites += alpha; continue; }
@@ -40,36 +84,24 @@ export function paletteFromPixels(data) {
       graySum += alpha * (r + g + b) / 3;
       continue;
     }
-    const hue = peak === r ? (g - b) / range
-      : peak === g ? 2 + (b - r) / range : 4 + (r - g) / range;
-    const group = groups[(Math.round(hue * 6) + 36) % 36];
     const weight = alpha * (.62 + .38 * saturation) * Math.min(1, peak / 100);
-    group.weight += weight;
-    group.r += r * weight;
-    group.g += g * weight;
-    group.b += b * weight;
+    addHue(groups, r, g, b, peak, range, weight);
   }
   if (!coverage) return null;
-  // Pool adjacent hues before choosing the winner so a sky gradient can
-  // outweigh a smaller, uniformly colored object. Red wraps around zero.
-  const best = groups.reduce((winner, group, i) => {
-    const left = groups[(i + 35) % 36], right = groups[(i + 1) % 36];
-    const weight = group.weight + left.weight + right.weight;
-    if (weight <= winner.weight) return winner;
-    const rgb = ['r','g','b'].map(k => (group[k] + left[k] + right[k]) / weight);
-    return { weight, rgb };
-  }, { weight:0 });
+  const best = strongestHue(groups);
+  const foreground = dark >= .5 * coverage ? darkForeground(data, coverage, darkSum / dark) : null;
   const neutral = Math.max(whites, grays, blacks);
   const neutralWins = neutral >= coverage * .4 && neutral > best.weight;
+  const color = foreground || (!neutralWins && best.weight >= coverage * .04 ? best.rgb : null);
   let light;
-  if (neutralWins || best.weight < coverage * .04) {
+  if (!color) {
     const shade = whites === neutral ? 250 : blacks === neutral ? 64 : Math.max(96, graySum / grays);
     light = [shade, shade, shade];
   } else {
-    const peak = Math.max(...best.rgb), floor = Math.min(...best.rgb);
+    const peak = Math.max(...color), floor = Math.min(...color);
     // Preserve hue, restoring chroma before lifting text for legibility.
     const chroma = 250 * (1 - .64 * floor / peak);
-    light = best.rgb.map(c => 250 - chroma * (peak - c) / (peak - floor));
+    light = color.map(c => 250 - chroma * (peak - c) / (peak - floor));
   }
   const ambient = toHex(light);
   const vars = { ...tintedVars(ambient), '--txt-2':'#b2becd', '--txt-3':'#a4afc0' };
