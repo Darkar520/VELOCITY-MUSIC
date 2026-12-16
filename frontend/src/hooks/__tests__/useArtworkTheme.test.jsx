@@ -25,6 +25,69 @@ afterEach(() => {
 });
 
 describe('Color de la carátula', () => {
+  describe('figuras y tipografía sobre fondos oscuros', () => {
+    const area = (n, rgb) => Array(n).fill([...rgb,255]).flat();
+    const channels = hex => hex.match(/[a-f0-9]{2}/gi).map(v => parseInt(v,16));
+    const black = [4,4,4];
+
+    it('recoge el azul iluminado entre sombras, espuma blanca y un detalle cálido', () => {
+      const pixels = [
+        ...area(61,black), ...area(16,[8,33,49]), ...area(8,[225,235,246]),
+        ...area(7,[4,109,160]), ...area(6,[33,150,198]), ...area(2,[246,70,20]),
+      ];
+      const { ambient, accent } = paletteFromPixels(pixels);
+      for (const hex of [ambient, accent]) {
+        const [r,g,b] = channels(hex);
+        expect(b).toBeGreaterThan(240);
+        expect(g).toBeGreaterThan(125);
+        expect(g).toBeLessThan(b - 30);
+        expect(r).toBeLessThan(65);
+      }
+    });
+
+    it('agrupa letras amarillas y reflejos dorados aunque predomine el negro', () => {
+      const { ambient } = paletteFromPixels([
+        ...area(53,black), ...area(7,[36,21,15]), ...area(14,[210,199,190]),
+        ...area(12,[185,105,32]), ...area(8,[219,154,64]), ...area(6,[255,207,60]),
+      ]);
+      const [r,g,b] = channels(ambient);
+      expect(r).toBeGreaterThan(240);
+      expect(g).toBeGreaterThan(145);
+      expect(g).toBeLessThan(210);
+      expect(b).toBeLessThan(80);
+    });
+
+    it.each([
+      ['rojas', [252,10,26]], ['amarillas', [255,224,10]], ['verdes', [0,240,30]],
+      ['azules', [15,66,255]], ['violetas', [190,5,251]],
+    ])('reconoce letras %s y protege el contraste de los controles', (_, ink) => {
+      const expected = paletteFromPixels(area(1,ink));
+      for (const bg of [black, [54,52,57], [5,28,61]]) {
+        const palette = paletteFromPixels([...area(97,bg), ...area(3,ink)]);
+        expect(palette.ambient).toBe(expected.ambient);
+        const lum = hex => relativeLuminance(channels(hex)) + .05;
+        expect(lum(palette.accent) / lum(palette.vars['--surf-2'])).toBeGreaterThanOrEqual(4.5);
+        expect(lum(palette.accent2) / lum('#04060a')).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it('descarta marcas minúsculas, píxeles transparentes y ruido tenue', () => {
+      const neutral = paletteFromPixels(area(1,black));
+      const field = area(99,black);
+      expect(paletteFromPixels([...field,255,10,5,255])).toEqual(neutral);
+      expect(paletteFromPixels([...field,...Array(50).fill([255,10,5,24]).flat()])).toEqual(neutral);
+      expect(paletteFromPixels([...field,...area(20,[11,36,54])])).toEqual(neutral);
+      expect(paletteFromPixels([...field,...area(20,[106,100,110])])).toEqual(neutral);
+    });
+
+    it('mantiene un fondo blanco con el mismo motivo que resalta sobre negro', () => {
+      const mark = area(12,[6,133,230]);
+      const on = bg => paletteFromPixels([...area(88,bg), ...mark]).ambient;
+      expect(on(black)).toBe(paletteFromPixels(mark).ambient);
+      expect(on([250,250,250])).toBe('#fafafa');
+    });
+  });
+
   it('suma azules cercanos del cielo por encima de nubes, sombras y un detalle naranja uniforme', () => {
     const area = (n, rgb) => Array(n).fill([...rgb,255]).flat();
     const pixels = [
