@@ -87,7 +87,8 @@ export function artistTopSongsItems(page) {
 // Only accept labelled play counts. A duration or an album year is not a play count.
 export function catalogPlays(value) {
   const text = normalizeText(value);
-  const parts = text.match(/^([\d., ]+?)\s*(mil millones|mil|[kmb])?\s*(?:plays?|reproducciones|escuchas)$/);
+  if (text.length > 64) return null;
+  const parts = text.match(/^(\d[\d.,]*(?: [\d.,]+)*) ?(mil millones|mil|[kmb])? ?(?:plays?|reproducciones|escuchas)$/);
   if (!parts) return null;
   const unit = parts[2];
   const raw = parts[1].replace(/ /g, '');
