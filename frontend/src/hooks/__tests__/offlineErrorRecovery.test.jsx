@@ -93,6 +93,36 @@ it('requests a different extraction path on a proxy stall and resumes at the int
   expect(dispatchAudio).toHaveBeenCalledWith(expect.objectContaining({type:'STREAM_READY',resumeAt:25}));
 });
 
+it.each(['recover','progress','pause','yield','replace'])('shares an in-flight renewal and rechecks the source before %s',async action=>{
+  vi.useFakeTimers();
+  const track={id:'test-id',artist:'Artist',title:'Song'};
+  const machine={trackId:track.id,intent:'play',focus:'own',srcStatus:'ready'};
+  let src='/api/stream-proxy?original';
+  const audio={getAttribute:()=>src,currentTime:15,duration:110};
+  const dispatchAudio=vi.fn();
+  let finish;
+  api.ensureStreamUrl.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+  const {result}=renderHook(()=>useAudioErrorRecovery({
+    audioRef:{current:audio}, effectCtxRef:{current:{}}, selfPauseRef:{current:false},
+    playingRef:{current:true}, trackRef:{current:track}, playErrorRef:{current:{id:null,n:0}},
+    consecutiveFailsRef:{current:0}, track, queue:[track.id], quality:'high',
+    getMachine:()=>machine, dispatchAudio, setTrack:vi.fn(), setLoadingAudio:vi.fn(),
+    setPlaying:vi.fn(), showToast:vi.fn(), next:vi.fn(),
+  }));
+  result.current.handleAudioError({kind:'stall',position:15});
+  await vi.advanceTimersByTimeAsync(300);
+  result.current.handleAudioError({kind:'play-rejected'});
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(api.ensureStreamUrl).toHaveBeenCalledOnce();
+  if(action==='progress')audio.currentTime=17;
+  if(action==='pause')machine.intent='pause';
+  if(action==='yield')machine.focus='yielded';
+  if(action==='replace')src='/api/stream-proxy?another';
+  finish('/api/stream-proxy?renewed');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(dispatchAudio).toHaveBeenCalledTimes(action==='recover'?1:0);
+});
+
 it('does not start proxy fallback after another app has received audio focus', async () => {
   vi.useFakeTimers();
   const directUrl = 'https://rr1.googlevideo.com/videoplayback?expire=1900000000';

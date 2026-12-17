@@ -496,6 +496,69 @@ describe('App shell — flujos críticos', () => {
     await waitFor(() => expect(playSpy.mock.calls.length).toBeGreaterThan(0));
   });
 
+  it('does not starve the event loop when a prefetched next URL rejects play and emits error', async () => {
+    vi.useFakeTimers();
+    const {a,b}=seedTracks();
+    const {container}=render(<App/>);
+    const audio=mainAudio(container);
+    const broken=SIGNED.replace('id=t1','id=t2');
+    await act(async()=>{
+      usePlayerStore.setState({queue:[a.id,b.id],track:a});
+      usePlayerStore.getState().dispatchPolicy({type:'TRACK_SET',trackId:a.id,intent:'play'});
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    apiMock.peekPlaybackUrl.mockImplementation(p=>p.id===b.id?broken:null);
+    apiMock.ensureStreamUrl.mockResolvedValue(broken);
+    let attempts=0;
+    playSpy.mockImplementation(function(){
+      if(this.getAttribute('src')===broken && ++attempts<=8){
+        return Promise.reject(new DOMException('bad response','NotSupportedError'));
+      }
+      return Promise.resolve();
+    });
+    Object.defineProperties(audio,{readyState:{value:4,configurable:true},ended:{value:true,configurable:true}});
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    try{
+      await act(async()=>{fireEvent.ended(audio);});
+      Object.defineProperties(audio,{readyState:{value:0,configurable:true},ended:{value:false,configurable:true},error:{value:{code:4},configurable:true}});
+      await act(async()=>{fireEvent.error(audio);await vi.advanceTimersByTimeAsync(900);});
+      expect(attempts).toBeLessThanOrEqual(2);
+      expect(apiMock.ensureStreamUrl.mock.calls.filter(([,o])=>o?.forceRefresh)).toHaveLength(1);
+      expect(audio.getAttribute('src')).toContain('_r=');
+      expect(usePlayerStore.getState().track.id).toBe(b.id);
+    }finally{delete document.visibilityState;}
+  });
+
+  it.each(['YT_FORMAT_UNAVAILABLE','PLAYBACK_NETWORK_ERROR','auth'])('handles a failed prefetch recovery without losing the queue (%s)',async code=>{
+    vi.useFakeTimers();
+    const {a,b}=seedTracks();
+    const c=makeTrack({id:'t3',title:'Third'});
+    cacheTrack(c);
+    const ids=[a.id,b.id,c.id];
+    const {container}=render(<App/>);
+    const audio=mainAudio(container);
+    apiMock.peekPlaybackUrl.mockImplementation(({id})=>SIGNED.replace('id=t1','id='+id));
+    apiMock.ensureStreamUrl.mockRejectedValue(Object.assign(new Error('recovery failed'),{
+      code:code==='auth'?'YT_AUTH_REQUIRED':code,status:code==='auth'?401:503,
+    }));
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    try{
+      await act(async()=>{
+        usePlayerStore.setState({queue:ids,track:a});
+        usePlayerStore.getState().dispatchPolicy({type:'TRACK_SET',trackId:a.id,intent:'play'});
+      });
+      Object.defineProperties(audio,{readyState:{value:4,configurable:true},ended:{value:true,configurable:true}});
+      await act(async()=>{fireEvent.ended(audio);});
+      Object.defineProperties(audio,{readyState:{value:0,configurable:true},ended:{value:false,configurable:true},error:{value:{code:4},configurable:true}});
+      await act(async()=>{fireEvent.error(audio);await vi.advanceTimersByTimeAsync(1000);});
+      const state=usePlayerStore.getState();
+      const advance=code==='YT_FORMAT_UNAVAILABLE';
+      expect(state.track.id).toBe(advance?c.id:b.id);
+      expect(state.playing).toBe(advance);
+      expect(state.queue.slice(0,3)).toEqual(ids);
+    }finally{delete document.visibilityState;}
+  });
+
   it('onEnded en segundo plano firma la segunda pista y vuelve a intención play', async () => {
     const {a,b}=seedTracks();
     const {container}=render(<App/>);

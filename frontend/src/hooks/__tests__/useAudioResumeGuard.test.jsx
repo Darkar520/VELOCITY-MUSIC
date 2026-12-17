@@ -4,8 +4,8 @@ import { useAudioResumeGuard } from '../useAudioResumeGuard.js';
 
 function setup({ status = 'ready', paused = false, position = 0.8 } = {}) {
   const machine = { trackId: 'second', intent: 'play', focus: 'own', srcStatus: status };
-  const audio = { paused, ended: false, readyState: status === 'ready' ? 4 : 0,
-    currentTime: position, volume: 1, getAttribute: () => status === 'ready' ? '/second' : '' };
+  const audio = Object.assign(new EventTarget(), { paused, ended: false, readyState: status === 'ready' ? 4 : 0,
+    currentTime: position, volume: 1, getAttribute: () => status === 'ready' ? '/second' : '' });
   const deps = { audioRef: { current: audio }, onStallTimeout:vi.fn(), preloadAudioRef: { current: null }, preloadAudio2Ref: { current: null },
     playingRef: { current: true }, selfPauseRef: { current: false }, systemPausedRef: { current: false },
     reacquireInFlight: { current: false }, lastTimeRef: { current: 170 }, stuckCheckRef: { current: null },
@@ -44,6 +44,58 @@ it('does not classify the paused element during next-track preparation as loss o
   await act(() => vi.advanceTimersByTimeAsync(12000));
   expect(deps.dispatchAudio).not.toHaveBeenCalled();
 });
+
+it.each([[0,0,45000],[0,1,17000],[26,2,10000]])(
+  'recovers a hidden online stream stuck at %s with readyState %s once within its %s ms budget',async(position,readyState,limit)=>{
+    const {deps,audio}=setup({position});
+    audio.readyState=readyState;
+    audio.getAttribute=()=>'/second?startupMs='+limit;
+    await act(()=>vi.advanceTimersByTimeAsync(limit));
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    await act(()=>vi.advanceTimersByTimeAsync(6000));
+    expect(deps.onStallTimeout).toHaveBeenCalledExactlyOnceWith({kind:'stall',position});
+    expect(deps.dispatchAudio).not.toHaveBeenCalled();
+  });
+
+it.each(['stalled','playing','yielded','paused','replace','progress','unmount'])(
+  'enforces the waiting deadline when background polling stops, case %s',async action=>{
+    const {deps,audio,machine,unmount,rerender}=setup({position:0});
+    audio.readyState=0;
+    audio.dispatchEvent(new Event('waiting'));
+    await act(()=>vi.advanceTimersByTimeAsync(42000));
+    clearInterval(deps.stuckCheckRef.current);
+    audio.dispatchEvent(new Event('waiting'));
+    deps.vol=0.65;
+    rerender();
+    if(action==='playing')audio.dispatchEvent(new Event('playing'));
+    if(action==='yielded')machine.focus='yielded';
+    if(action==='paused')audio.paused=true;
+    if(action==='replace')audio.getAttribute=()=>'/new';
+    if(action==='progress')audio.currentTime=4;
+    if(action==='unmount')unmount();
+    await act(()=>vi.advanceTimersByTimeAsync(2999));
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    await act(()=>vi.advanceTimersByTimeAsync(1));
+    expect(deps.onStallTimeout).toHaveBeenCalledTimes(action==='stalled'?1:0);
+  });
+
+it.each(['yielded','pause','gesture','seeking','wrong-source','local','progress'])(
+  'does not renew a hidden stream for %s',async(reason)=>{
+    const {deps,audio,machine}=setup({position:0});
+    audio.readyState=1;
+    if(reason==='yielded')machine.focus='yielded';
+    if(reason==='pause')machine.intent='pause';
+    if(reason==='gesture')machine.pendingGestureResume=true;
+    if(reason==='seeking')audio.seeking=true;
+    if(reason==='wrong-source')audio.currentSrc=new URL('/old',location.href).href;
+    if(reason==='local')audio.getAttribute=()=>'blob:song';
+    for(let i=0;i<12;i++){
+      if(reason==='progress')audio.currentTime+=5;
+      await act(()=>vi.advanceTimersByTimeAsync(5000));
+    }
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    expect(deps.dispatchAudio).not.toHaveBeenCalled();
+  });
 
 it('starts a fresh progress baseline when a new source resets currentTime', async () => {
   const { deps, audio } = setup();

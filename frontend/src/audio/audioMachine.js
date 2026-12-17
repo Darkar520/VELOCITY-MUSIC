@@ -423,6 +423,7 @@ export function reduce(state, event) {
     }
 
     case 'PLAY_FAILED': {
+      if (state.focus === 'yielded' || state.pendingGestureResume) break;
       if (state.intent !== 'play') {
         // A13: sin intención de play — limpiar src stale, no reintentar
         const resumePosition = typeof event.position === 'number'
@@ -448,10 +449,13 @@ export function reduce(state, event) {
         });
         break;
       }
-      // con intent play: re-ensure una vez (adapter cuenta reintentos)
-      if (state.trackId) {
-        push(effects, { type: 'ensureStream', trackId: state.trackId });
-        push(effects, { type: 'syncReact', patch: { loadingAudio: true } });
+      // A47: play() can reject on an already cached URL. Re-entering
+      // ensureStream synchronously would starve the native error and UI tasks.
+      if (state.trackId && state.srcStatus === 'ready') {
+        push(effects, { type: 'recoverSource', trackId: state.trackId });
+      } else if (state.trackId && state.srcStatus === 'none') {
+        // The new track is already resolving. Ignore a stale rejection.
+        break;
       } else {
         next = { ...state, intent: 'pause' };
         push(effects, { type: 'syncReact', patch: { playing: false, loadingAudio: false } });

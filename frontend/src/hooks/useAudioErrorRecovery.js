@@ -28,9 +28,9 @@ const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', St
 export function useAudioErrorRecovery({
   audioRef, effectCtxRef, selfPauseRef, playingRef, trackRef,
   playErrorRef, consecutiveFailsRef,
-  track, queue, quality,
+  track: renderedTrack, queue: renderedQueue, quality, getPlayerState,
   getMachine, dispatchAudio, setTrack, setLoadingAudio, setPlaying,
-  showToast, next, retrySource, allowOfflineAdvance = false,
+  showToast, next, retrySource, advanceUnavailable, allowOfflineAdvance = false,
 }) {
   const handleAudioError = (failure) => {
     // Ignorar errores al vaciar src o sin URL real (cambio de pista).
@@ -41,11 +41,17 @@ export function useAudioErrorRecovery({
     // Queued events from a cleared/replaced resource do not establish a
     // failure of the new song. A fresh load resets the native MediaError.
     const depleted = failure?.kind === 'offline-stall';
-    if (!depleted && failure?.kind !== 'stall' && !a.error) return;
-    if (a.currentSrc && a.currentSrc !== new URL(rawSrc, location.href).href) return;
+    if (!depleted && failure?.kind !== 'stall' && failure?.kind !== 'play-rejected' && !a.error) return;
+    // A rejected play promise was already scoped to the current epoch and
+    // sequence by the runner. currentSrc can still point to the old resource.
+    if (failure?.kind !== 'play-rejected' && a.currentSrc && a.currentSrc !== new URL(rawSrc, location.href).href) return;
     // A broken range can deliver MediaError (already paused) before 'pause',
     // or wait indefinitely with no data. Never treat a pause alone as EOF.
     const machine = getMachine();
+    // ended can synchronously mount the next song before the React render.
+    const player = getPlayerState?.();
+    const track = player?.track ?? renderedTrack;
+    const queue = player?.queue ?? renderedQueue;
     const lostNetwork = navigator.onLine === false || useConnectionStore.getState().netDown;
     if (lostNetwork && !isManualOffline() && allowOfflineAdvance && !selfPauseRef.current &&
         playingRef.current && canStartPlayback(machine) && machine.trackId === track?.id &&
@@ -60,10 +66,10 @@ export function useAudioErrorRecovery({
     selfPauseRef.current = false;
     const cur = track?.id;
     if (getMachine().trackId && getMachine().trackId !== cur) return;
-    if (!cur) {
-      dispatchAudio({ type: 'PLAY_FAILED', reason: 'no-el' });
-      return;
-    }
+    if (!cur) return;
+    // The promise rejection and native error may describe a single failure,
+    // even when the second signal arrives while the request is in flight.
+    if (playErrorRef.current.id === cur && playErrorRef.current.pending === rawSrc) return;
     // A13: sin intención de play → machine limpia, no auto-play.
     if (directSource) api.recordDirectPlaybackFailure(rawSrc);
     if (getMachine().intent !== 'play') {
@@ -114,23 +120,23 @@ export function useAudioErrorRecovery({
     }
     if (n < MAX_PLAY_RETRIES && !isBlob) {
       const attempt = n + 1;
-      if (st.pending === rawSrc) return;
       const retry = { id:cur, n:attempt, pending:rawSrc, kind:stalled ? 'stall' : 'media_error' };
       playErrorRef.current = retry;
       setLoadingAudio(true);
       // A failed proxy must not repeat the same prefix-only player request.
       const delay = RETRY_DELAYS[Math.min(attempt - 1, RETRY_DELAYS.length - 1)];
-      setTimeout(async () => {
-        if (playErrorRef.current !== retry || !audioRef.current || trackRef.current?.id !== cur) return;
-        delete retry.pending;
-        if (!playingRef.current || getMachine().focus === 'yielded') { setLoadingAudio(false); return; }
+      const current = () => playErrorRef.current === retry && audioRef.current === a
+        && (getPlayerState ? getPlayerState().track : trackRef.current)?.id === cur
+        && getMachine().trackId === cur && canStartPlayback(getMachine()) && playingRef.current
+        && (a.getAttribute ? a.getAttribute('src') : a.currentSrc || a.src) === rawSrc
+        && (failure?.kind !== 'stall' || Math.abs(a.currentTime - interruptedAt) < 0.1);
+      const renew = async () => {
         try {
+          if (!current()) return;
           const base = await api.ensureStreamUrl(sp, {
             forceRefresh:!directSource, playbackMode:'proxy', purpose:directSource ? 'playback' : 'recovery',
           });
-          if (playErrorRef.current !== retry || audioRef.current !== a) return;
-          if (trackRef.current?.id !== cur) return;
-          if (!playingRef.current || getMachine().intent !== 'play' || getMachine().focus === 'yielded') { setLoadingAudio(false); return; }
+          if (!current()) return;
           const url = base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now();
           // Reanudar donde se interrumpió si el elemento conoce la duración.
           // La fuente nueva se monta primero; USER_SEEK aplica el seek al nuevo src.
@@ -146,33 +152,43 @@ export function useAudioErrorRecovery({
             }).catch(() => {});
           }
         } catch (err) {
-          if (playErrorRef.current !== retry || trackRef.current?.id !== cur || !getMachine().intent
-            || getMachine().intent !== 'play' || getMachine().focus === 'yielded') return;
-          if (attempt < MAX_PLAY_RETRIES) {
+          if (!current()) return;
+          delete retry.pending;
+          if (err?.status !== 401 && attempt < MAX_PLAY_RETRIES) {
             handleAudioError({kind:failure?.kind, position:interruptedAt});
             return;
           }
           setLoadingAudio(false);
-          dispatchAudio({ type: 'USER_PAUSE' });
-          setPlaying(false);
           const detail = typeof err?.message === 'string' && err.message.trim()
             ? err.message
             : 'Falló la re-resolución de la fuente de audio.';
-          showToast(detail);
           api.reportPlaybackError({
             trackId: cur,
             errorCode: err?.code || `http_${err?.status || 'network'}`,
             errorMessage: detail,
           }).catch(() => {});
+          if (advanceUnavailable?.(cur, err)) {
+            showToast('Pista no disponible · siguiente…');
+            return;
+          }
+          dispatchAudio({ type: 'USER_PAUSE' });
+          setPlaying(false);
+          showToast(detail);
+        } finally {
+          delete retry.pending;
         }
-      }, delay);
+      };
+      // A full stall deadline has already elapsed. Avoid a second timer
+      // that could be deferred as soon as the background tab is silent.
+      if (failure?.kind === 'stall' && attempt === 1) void renew();
+      else setTimeout(renew, delay);
       return;
     }
     // Agotados los reintentos: detener o saltar con protección anti-cascada.
     playErrorRef.current = { id: cur, n: 0 };
     consecutiveFailsRef.current += 1;
     const message = stalled
-      ? 'La reproducción no avanzó durante 10 segundos, incluso después de renovar la fuente. El navegador no informa la causa exacta de la interrupción.'
+      ? 'La reproducción sigue detenida después de renovar la fuente. El navegador no informa la causa exacta de la interrupción.'
       : 'El navegador no recibió audio del stream incluso después de una nueva resolución. Puede ser un bloqueo upstream o un fallo de red.';
     api.reportPlaybackError({
       trackId: cur,

@@ -262,7 +262,7 @@ export default function App() {
   // Slots de audio ocultos que usa el modo de precarga elegido por el usuario.
   // Reintento por pista ante error de reproducción (URL de audio expirada, etc.).
   const playErrorRef = useRef({ id: null, n: 0 });
-  const stallRecoveryRef = useRef(null);
+  const audioRecoveryRef = useRef(null);
   const consecutiveFailsRef = useRef(0);
   const sustainedPlayRef = useRef(false);
   const playingRef = useRef(false);
@@ -307,7 +307,7 @@ export default function App() {
 
   // ── Playback controller: play/toggle/next/seek + dispatch unificado al store ──
   const {
-    play, togglePlay, next, prev, seek, retrySource,
+    play, togglePlay, next, prev, seek, retrySource, advanceUnavailable,
     dispatchAudio, getMachine,
     restoreInterruptPosition, applySessionResume,
     fadeInAudio, effectCtxRef, nextCover, prevCover,
@@ -321,7 +321,7 @@ export default function App() {
     quality, playbackMode, prebufferMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
     setTrack, setPlaying, setTime, setPlaySrc, setLoadingAudio, setMediaInterrupted,
     setQueue, setRecent, setPlayingFrom, showToast, recordPlayStat, setMediaSessionState,
-    playErrorRef, consecutiveFailsRef,
+    playErrorRef, consecutiveFailsRef, audioRecoveryRef,
   });
   // Publicar el controlador para las acciones de Media Session (ver arriba).
   mediaCtlRef.current = { getMachine, dispatchAudio, seek };
@@ -499,12 +499,12 @@ export default function App() {
 
   // ── Reanudación tras interrupción / zombie silencioso: useAudioResumeGuard ──
   useAudioResumeGuard({
-    audioRef,
+    audioRef, authed,
     playingRef, selfPauseRef, systemPausedRef,
     reacquireInFlight, lastTimeRef, stuckCheckRef,
     bgLastCtRef, bgLastProgressRef,
     vol, getMachine, dispatchAudio,
-    onStallTimeout: (failure) => stallRecoveryRef.current?.(failure),
+    playErrorRef, onStallTimeout: (failure) => audioRecoveryRef.current?.(failure),
   });
 
   useTrackPrebuffer({
@@ -642,11 +642,11 @@ export default function App() {
   const { handleAudioError } = useAudioErrorRecovery({
     audioRef, effectCtxRef, selfPauseRef, playingRef, trackRef,
     playErrorRef, consecutiveFailsRef,
-    track, queue, quality,
+    track, queue, quality, getPlayerState: usePlayerStore.getState,
     getMachine, dispatchAudio, setTrack, setLoadingAudio, setPlaying,
-    showToast, next, retrySource, allowOfflineAdvance: settings.autoplay && !repeat,
+    showToast, next, retrySource, advanceUnavailable, allowOfflineAdvance: settings.autoplay && !repeat,
   });
-  stallRecoveryRef.current = handleAudioError;
+  audioRecoveryRef.current = handleAudioError;
 
   // ── Acciones de biblioteca (fav, playlist, albums, mixes): extraídas a useLibraryActions ──
   const {
