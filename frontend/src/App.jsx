@@ -13,7 +13,9 @@ import {useSearchHistory} from './hooks/useSearchHistory.js';
 import * as offline from './offline.js';
 
 import { CSS, THEMES, BASE_VARS } from './constants.js';
-import { hex2rgba, grad, dedupeByTitle, capPerArtist, tintedVars, accentInk } from './helpers.js';
+import { hex2rgba, grad, tintedVars, accentInk } from './helpers.js';
+import { mergeRadioTail, withinStation } from './radioNext.js';
+import { isEffectivelyOffline } from './store/connectionStore.js';
 import { cacheTrack, trackById, loadPlayerState, normalizeTrack, bestCoverFor } from './catalog.js';
 import {
   shouldPreExtendQueue,
@@ -515,7 +517,10 @@ export default function App() {
   const autoExtendRef = useRef(null);
   const continuationRef = useRef({ key: null, ids: [] });
   useEffect(() => {
-    if (!track || !settings.autoplay || backendDown || repeat || temporaryDownloadRef.current?.queue === queue) {
+    // The radio controller owns its queue. A second continuation here raced
+    // the original seed and could append a different station after one track.
+    if (!track || !settings.autoplay || backendDown || isEffectivelyOffline() || repeat ||
+        radioRef.current || temporaryDownloadRef.current?.queue === queue) {
       autoExtendRef.current = null;
       continuationRef.current = {key:null,ids:[]};
       return;
@@ -531,7 +536,8 @@ export default function App() {
     (async () => {
       try {
         const addIds = await buildContinuation(track, ids);
-        if (!addIds.length || autoExtendRef.current !== key || usePlayerStore.getState().track?.id !== track.id) return;
+        if (!addIds.length || isEffectivelyOffline() || radioRef.current || autoExtendRef.current !== key ||
+            usePlayerStore.getState().track?.id !== track.id || usePlayerStore.getState().queue !== queue) return;
         continuationRef.current = { key, ids: addIds };
         setQueue(q => {
           const base = q && q.length ? q : [track.id];
@@ -552,38 +558,27 @@ export default function App() {
   const { download, downloadMany, removeDownload, clearDownloads, getDownloads, dismissDownload } = useDownloads({ quality, showToast, pendingRef, savePending, authed, downloadsHydratedRef });
 
 
-  // Construye la continuación de la cola al llegar al final: si venimos de una
-  // mezcla, salta a OTRA mezcla relacionada del feed (más variedad); si no,
-  // radio de la última pista. Devuelve IDs nuevos a añadir (no reproduce).
+  // Los mixes conservan su primera pista como referencia al terminar.
   const buildContinuation = async (currentTrack, ids) => {
-    const sess = mixSessionRef.current;
-    if (sess && sess.label) {
-      const allMixes = useLibraryStore.getState().homeRows.flatMap(s => s.mixes || []);
-      const recentArtists = new Set(ids.slice(-12).map(id => (trackById(id)?.artist || '').toLowerCase()).filter(Boolean));
-      const candidates = allMixes.filter(m => m.label && !sess.used.has(m.label) && (m.tracks || []).length >= 4);
-      const related = candidates.find(m => (m.tracks || []).some(t => recentArtists.has((t.artist || '').toLowerCase())))
-        || candidates[Math.floor(Math.random() * candidates.length)];
-      if (related) {
-        sess.used.add(related.label);
-        const newIds = (related.tracks || []).map(t => { cacheTrack(t); return t.id; }).filter(id => id && !ids.includes(id));
-        if (newIds.length >= 4) return newIds;
+    const seed = trackById(mixSessionRef.current?.seedId) || currentTrack;
+    const existing = ids.map(trackById).filter(Boolean);
+    const additions = rows => mergeRadioTail(existing, rows.filter(t => t?.id && !ids.includes(t.id)))
+      .slice(0, 40).map(t => normalizeTrack(t).id);
+    try {
+      const direct = await api.radio(seed.id, 100);
+      const more = additions(direct);
+      if (more.length) return more;
+      if (seed.id !== currentTrack.id && !isEffectivelyOffline()) {
+        const related = await api.upNext(currentTrack.id);
+        const tail = additions(withinStation(related, [seed,...direct.slice(0,40)]));
+        if (tail.length) return tail;
       }
-    }
-    // Radio de la última pista (endless clásico).
-    try {
-      const rel = await api.radio(currentTrack.id, 50);
-      const more = capPerArtist(dedupeByTitle(rel.map(normalizeTrack)), 3).filter(t => t.id && t.id !== currentTrack.id && !ids.includes(t.id));
-      if (more.length) { const out = more.slice(0, 50); out.forEach(cacheTrack); return out.map(t => t.id); }
     } catch {}
-    // Respaldo: búsqueda por artista.
+    if (isEffectivelyOffline() || !seed.artist) return [];
     try {
-      const raw = await api.search(currentTrack.artist || currentTrack.title);
-      const more = raw.map(normalizeTrack).filter(t => t.id && t.id !== currentTrack.id && !ids.includes(t.id));
-      if (more.length) { const out = more.slice(0, 20); out.forEach(cacheTrack); return out.map(t => t.id); }
-    } catch {}
-    return [];
+      return additions(withinStation(await api.search(seed.artist), [seed]));
+    } catch { return []; }
   };
-
   // ── Fin de pista: repeat / autoplay / continuación ya precargada ──
   // Este handler debe ser síncrono: con la pantalla bloqueada no puede esperar
   // radio/búsqueda de red. La continuación se prepara por autoExtend mientras

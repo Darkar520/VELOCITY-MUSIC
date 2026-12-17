@@ -51,12 +51,12 @@ function UpNext({query, account, goMix, ...controls}) {
     });
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, account, retry, cacheKey]);
-  if (!result) return <p role="status">Buscando recomendaciones de YouTube Music…</p>;
+  if (!result) return <p role="status">Buscando canciones relacionadas…</p>;
   const {tracks} = result;
   if (!tracks.length) return <p role="status">No hay recomendaciones para «{query}» en este momento.{' '}
     <button className="discovery-link" onClick={() => { setResult(null); setRetry(n => n+1); }}>Reintentar</button></p>;
   const label = 'Porque buscaste «' + query + '»';
-  return <DiscoverySongs {...controls} tracks={tracks} title={label} eyebrow="YOUTUBE MUSIC · A CONTINUACIÓN"
+  return <DiscoverySongs {...controls} tracks={tracks} title={label} eyebrow="A CONTINUACIÓN"
     action={<button className="discovery-link" onClick={() => goMix({label, tracks})}>Ver todas ({tracks.length})</button>} />;
 }
 
@@ -66,7 +66,7 @@ export function SearchRecommendations({searches, account, onEditPrefs, ...contro
   const [selected, select] = useState(null);
   const query = queries.includes(selected) ? selected : queries[0];
   if (!query || offline) return null;
-  return <section className="discovery search-recs" aria-label="Recomendaciones de YouTube Music">
+  return <section className="discovery search-recs" aria-label="Recomendaciones según tus búsquedas">
     {queries.length > 1 && <div role="group" aria-label="Elegir búsqueda">
       {queries.map(q => <button key={q} aria-pressed={q === query} onClick={() => select(q)}>{q}</button>)}
     </div>}

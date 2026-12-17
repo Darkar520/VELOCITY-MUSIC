@@ -88,7 +88,7 @@ export const SearchTab = React.memo(function SearchTab({T, play, onToggleFav, re
       {actionError && <p role="alert">{actionError}</p>}
       {error && !offline && <p role="alert">{error} <button onClick={()=>submit(query,params)}>Reintentar</button></p>}
       <Results {...actions} T={T} data={data} search={search} offline={offline} choose={choose}
-        heroPlay={heroPlay} toggleFav={toggleFav} send={send} goPlaylist={goPlaylist}/>
+        heroPlay={heroPlay} toggleFav={toggleFav} send={send} goPlaylist={goPlaylist} goMix={goMix}/>
       {!loading && !error && !data.blocks.length && <p role="status">Sin resultados para «{query}».</p>}
     </> : offline ? <p>Busca por canción, artista, álbum o lista guardada.</p> : <>
       <SectionHeader label="Explorar géneros" accent={T.accent} />

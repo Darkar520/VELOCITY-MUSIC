@@ -5,6 +5,7 @@ import {normalizeTrack,trackById} from '../../catalog.js';
 import {useLibraryStore} from '../../store/libraryStore.js';
 import {usePlayerStore} from '../../store/playerStore.js';
 import {filterMusicSearchResult} from '../../../../shared/musicSearchFilter.js';
+import {flattenMusicalBlocks,resolveActiveFilterKind} from './organizeResults.js';
 
 const empty = {blocks:[],chips:[],continuation:null};
 const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
@@ -48,6 +49,7 @@ export function useMusicSearch(offline) {
   const [loadedMore,setLoadedMore] = useState(false);
   const [emptyMore,setEmptyMore] = useState(false);
   const moreRef = useRef();
+  const artistPreview = useRef(null);
   const seenTokensRef = useRef(new Set());
   const deferred = useDeferredValue(draft);
   const needed = offline && !!deferred.trim();
@@ -80,6 +82,7 @@ export function useMusicSearch(offline) {
     setLoadedMore(false);
     setEmptyMore(false);
     seenTokensRef.current = new Set();
+    if (offline || artistPreview.current?.query !== request.q) artistPreview.current = null;
     if (!request.q || offline) {
       setData(empty);
       setLoading(false);
@@ -92,7 +95,13 @@ export function useMusicSearch(offline) {
       const page = filterMusicSearchResult(rawPage);
       // Featured search may omit lists from Todo. Keep verified cards first so
       // flattenMusicalBlocks deduplicates by playlistId in favor of the preview.
-      const blocks = [...(request.preview || []), ...page.blocks.map(prepareRow)];
+      let blocks = [...(request.preview || []), ...page.blocks.map(prepareRow)];
+      if (page.rankedArtistId && !request.params) {
+        artistPreview.current = {query:request.q, hits:flattenMusicalBlocks(blocks).filter(t=>t.type==='song')};
+      } else if (artistPreview.current && request.params &&
+          resolveActiveFilterKind(request.params,page.chips,blocks)==='songs') {
+        blocks = [...artistPreview.current.hits, ...blocks];
+      }
       setData(old=>({...page,blocks,preview:request.preview,chips:page.chips?.length ? page.chips : old.chips}));
     }).catch(()=>{
       if (!controller.signal.aborted) setError('No se pudo consultar el catálogo.');

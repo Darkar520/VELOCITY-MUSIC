@@ -694,7 +694,7 @@ export function createApp(deps = {}) {
   });
 
   // ---- Artista (perfil: top canciones + álbumes reales) ----
-  // Caché en memoria para artistas, álbumes y radio: TTL 45 min, máx 150 entradas.
+  // Artistas y álbumes duran 45 min. La radio se renueva con la vista previa.
   const detailCache = new Map();
   const DETAIL_CACHE_TTL = 45 * 60 * 1000;
   const DETAIL_CACHE_MAX = 150;
@@ -705,9 +705,9 @@ export function createApp(deps = {}) {
     }
     detailCache.set(key, { data: val, at: Date.now() });
   };
-  const detailCacheGet = (key) => {
+  const detailCacheGet = (key, ttl = DETAIL_CACHE_TTL) => {
     const e = detailCache.get(key);
-    if (e && Date.now() - e.at < DETAIL_CACHE_TTL) return e.data;
+    if (e && Date.now() - e.at < ttl) return e.data;
     if (e) detailCache.delete(key);
     return null;
   };
@@ -759,12 +759,12 @@ export function createApp(deps = {}) {
     if (!id) return res.status(400).json({ error: 'Se requiere id de pista.' });
     if (typeof radioImpl !== 'function') return res.status(501).json({ error: 'No disponible.' });
     const cacheKey = `radio:${id}:${limit}`;
-    const cached = detailCacheGet(cacheKey);
+    const cached = detailCacheGet(cacheKey, 5 * 60 * 1000);
     if (cached) { res.setHeader('X-Cache', 'HIT'); return res.json(cached); }
     try {
       const tracks = await withTimeout(radioImpl(id, limit), 20000);
       const result = { tracks: Array.isArray(tracks) ? tracks : [] };
-      detailCacheSet(cacheKey, result);
+      if (result.tracks.length) detailCacheSet(cacheKey, result);
       res.setHeader('X-Cache', 'MISS');
       return res.json(result);
     } catch {

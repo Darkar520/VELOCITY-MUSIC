@@ -118,7 +118,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
       : songs;
     // Origen para el botón "Ir a la playlist" del menú de 3 puntitos
     const mixFrom = remote ? {kind:'ytm-playlist',playlistId:view.playlistId, title:view.label,cover:view.cover,tracks:songs}
-      : { kind:'mix', label: view.label, tracks: view.tracks };
+      : { kind:'mix', label: view.label, tracks: view.tracks, playlistId:view.playlistId, cover:view.cover };
     let covers = [...new Set(songs.map(s => s.cover).filter(c => c && c !== FALLBACK_COVER))].slice(0, 4);
     if (!covers.length) covers = [FALLBACK_COVER];
     while (covers.length < 4) covers.push(covers[covers.length - 1]);
