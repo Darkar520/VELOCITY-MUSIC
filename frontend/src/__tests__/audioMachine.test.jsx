@@ -165,11 +165,12 @@ describe('audioMachine reduce', () => {
   });
 
   describe('PLAY_FAILED', () => {
-    it('intent=play → ensureStream (retry)', () => {
+    it('intent=play → bounded source recovery instead of remounting the failed URL', () => {
       const s0 = { ...initialState(), trackId: 't1', intent: 'play', srcStatus: 'ready' };
       const { effects } = reduce(s0, { type: 'PLAY_FAILED', reason: 'test' });
       const types = effects.map((e) => e.type);
-      expect(types).toContain('ensureStream');
+      expect(types).toContain('recoverSource');
+      expect(types).not.toContain('ensureStream');
     });
 
     it('intent=pause → clearSrc, no retry', () => {

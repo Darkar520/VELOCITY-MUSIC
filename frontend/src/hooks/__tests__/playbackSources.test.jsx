@@ -121,6 +121,30 @@ it('keeps a known download local even with a prepared remote URL', async () => {
   expect(mocks.ensure).not.toHaveBeenCalled();
 });
 
+it.each(['online','paused','offline'])('bounds a suspended known-download read on automatic advance (%s)',async mode=>{
+  Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});
+  let release;
+  mocks.blob.mockImplementation(()=>new Promise(resolve=>{release=resolve;}));
+  const {result,track,audio}=setup(true);
+  try{
+    if(mode==='offline')useConnectionStore.getState().setManualOffline(true,false);
+    act(()=>result.current.play(track,[track.id],{keepMix:true,automatic:true}));
+    await act(()=>vi.advanceTimersByTimeAsync(1000));
+    expect(mocks.ensure).not.toHaveBeenCalled();
+    if(mode==='paused')act(()=>result.current.dispatchAudio({type:'USER_PAUSE'}));
+    await act(()=>vi.advanceTimersByTimeAsync(3000));
+    expect(mocks.ensure).toHaveBeenCalledTimes(mode==='online'?1:0);
+    const src=audio.getAttribute('src');
+    if(mode==='online')expect(src).toContain('stream-proxy');
+    await act(async()=>release(new Blob(['audio'],{type:'audio/webm'})));
+    if(mode==='offline')expect(audio.getAttribute('src')).toContain('blob:');
+    else expect(audio.getAttribute('src')).toBe(src);
+  }finally{
+    useConnectionStore.getState().setManualOffline(false,false);
+    delete document.visibilityState;
+  }
+});
+
 it('advances two ended events while hidden without waiting for storage or React ref mirrors', () => {
   mocks.peek.mockImplementation(params => '/api/stream-proxy?track=' + params.id);
   mocks.blob.mockImplementation(() => new Promise(() => {}));
