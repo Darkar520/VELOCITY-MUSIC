@@ -143,6 +143,20 @@ describe('selecting the current track', () => {
     expect(usePlayerStore.getState().queue).toEqual([other.id,track.id]);
   });
 
+  it('refills from the original station and filters a drifting neighbor when the seed is exhausted', async () => {
+    const { result, track, other, ids, deps } = setup();
+    deps.radioRef.current = true;
+    deps.radioSeedRef.current = track.id;
+    const related = makeTrack({id:'related', title:'Another hit', artist:other.artist});
+    const unrelated = makeTrack({id:'noise',title:'Outlier',artist:'Unrelated',artistId:'foreign'});
+    apiMock.radio.mockResolvedValueOnce([other]);
+    apiMock.upNext.mockResolvedValueOnce([unrelated,related]);
+    await act(async () => result.current.play(other, ids, {keepMix:true}));
+    expect(apiMock.radio).toHaveBeenCalledWith(track.id,100,expect.any(AbortSignal));
+    expect(apiMock.upNext).toHaveBeenCalledWith(other.id,expect.any(AbortSignal));
+    expect(usePlayerStore.getState().queue).toEqual([...ids,related.id]);
+  });
+
   it('keeps the old queue and origin if both radio requests fail', async () => {
     const { result, track, ids, deps } = setup();
     apiMock.upNext.mockRejectedValueOnce(new Error('network'));

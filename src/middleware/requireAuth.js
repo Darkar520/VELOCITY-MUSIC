@@ -15,7 +15,7 @@
  * verificación de revocación se omite (comportamiento anterior, para
  * no romper tests que no lo configuran).
  */
-export function createRequireAuth(authService, userRepo, revocationService = null) {
+export function createRequireAuth(authService, userRepo, revocationService = null, observeAccess = null) {
   return async function requireAuth(req, res, next) {
     const header = req.headers.authorization || '';
     const match = /^Bearer\s+(.+)$/i.exec(header);
@@ -65,6 +65,7 @@ export function createRequireAuth(authService, userRepo, revocationService = nul
     req.jti = result.jti;
     req.tokenIat = result.iat;
     req.tokenExp = result.exp;
+    observeAccess?.(req, req.userId);
     return next();
   };
 }

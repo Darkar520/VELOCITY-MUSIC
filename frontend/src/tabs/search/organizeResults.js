@@ -51,9 +51,9 @@ export function cleanEntitySubtitle(item, { stripKind = true } = {}) {
   const rawParts = String(item.subtitle || '')
     .split(/[•·]/)
     .map(part => part.replace(/\u00a0/g, ' ').trim())
-    .filter(Boolean);
+    .filter(part => part && !/^youtube music$/i.test(part));
   if (!rawParts.length) {
-    return item.artist || TYPE_LABELS[item.type] || '';
+    return (item.artist && !/^youtube music$/i.test(item.artist) ? item.artist : TYPE_LABELS[item.type]) || '';
   }
   const matcher = stripKind ? STRIP_LEADING_KIND[item.type] : null;
   const cleaned = matcher && rawParts.length > 1 && matcher.test(rawParts[0])

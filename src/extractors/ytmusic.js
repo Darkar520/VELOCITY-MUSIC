@@ -14,19 +14,14 @@ import YTMusic from 'ytmusic-api';
 import { parseYtmSearch, parseSuggestions, parsePlaylistPage } from '../lib/ytmSearchParser.js';
 import { filterMusicSearchResult, filterMusicSuggestions } from '../../shared/musicSearchFilter.js';
 import { verifiedArtistProfile } from '../lib/artistRelations.js';
-import { artistDiscographyCards, artistDiscographyEndpoints, artistTopSongsEndpoint, artistTopSongsItems, mapArtistDiscographyItems, mapArtistTopSongs } from '../lib/artistDiscography.js';
+import { artistDiscographyCards, artistDiscographyEndpoints, artistTopSongsEndpoint, artistTopSongsItems, mapArtistDiscographyItems, mapArtistTopSongs, rankArtistSongs } from '../lib/artistDiscography.js';
 import { belongsToArtist, exactArtistMatch, rankAlbumsByTopSongs, rankArtistResults } from '../lib/catalogSearchRanking.js';
 
 import { normalizeText } from '../lib/normalize.js';
 import { artistNameMatches } from '../lib/lyricsMatch.js';
 import { createLimiter } from '../lib/concurrency.js';
-import {
-  RADIO_CONFIG,
-  assembleRadio,
-  classifyCandidate,
-  buildNeighborArtistSet,
-  requestedRadioLength,
-} from '../lib/radioCohesion.js';
+import { RADIO_CONFIG, requestedRadioLength } from '../lib/radioCohesion.js';
+import { radioRows, radioAnchors, orderRecordingRadio } from '../lib/recordingRadio.js';
 import { SEARCH_FILTERS, parseSearchRows } from '../lib/searchPagination.js';
 
 let _client = null;
@@ -393,15 +388,17 @@ export async function getArtistDataWithClient(client, artistId) {
         return alArtist === key || alArtist.startsWith(key + ' ') || alArtist.split(/,\s*/).some(p => p === key);
       })
       .filter((al) => { if (seenAlb.has(al.albumId)) return false; seenAlb.add(al.albumId); return true; });
-    const rankedSongs = [...(a.topSongs || []), ...catalog.songs];
+    const hits = rankArtistSongs(catalog.songs).map(song => ({
+      ...song, durationSeconds: parseDuration(song.durationSeconds),
+    }));
+    const rankedSongs = [...hits, ...(a.topSongs || [])];
     const rankedAlbums = rankAlbumsByTopSongs(mappedAlbums, rankedSongs);
 
     // La lib getArtistSongs está rota para el browseId Top songs actual (HTTP
     // 400); conservamos topSongs y completamos con una búsqueda por nombre,
     // aceptando sólo créditos del artista exacto.
     let rawSongs = Array.isArray(a.topSongs) ? a.topSongs.slice() : [];
-    const mappedCatalogSongs = catalog.songs;
-    if (artistName && typeof client.searchSongs === 'function') {
+    if (hits.length < 25 && artistName && typeof client.searchSongs === 'function') {
       try {
         const searched = await client.searchSongs(artistName);
         const seen = new Set(rawSongs.map((song) => song.videoId || song.id).filter(Boolean));
@@ -415,15 +412,8 @@ export async function getArtistDataWithClient(client, artistId) {
       .map(mapYTMusicSong)
       .filter((s) => s.id && s.title)
       .filter((s) => !key || belongsToArtist(s, { artistId, name: artistName }));
-    for (const song of mappedCatalogSongs) mappedSongs.push(song);
-    // Deduplicar por título normalizado (misma canción, distintas subidas).
-    const seenTitle = new Set();
-    const topSongs = mappedSongs.filter((s) => {
-      const k = `${normalizeText(s.title)}|${normalizeText(s.artist)}`;
-      if (seenTitle.has(k)) return false;
-      seenTitle.add(k);
-      return true;
-    });
+    // Text search can fill gaps but must never displace the artist's top shelf.
+    const topSongs = rankArtistSongs([...hits, ...mappedSongs]);
     return {
       artistId,
       name: artistName,
@@ -574,18 +564,7 @@ function mapUpNext(s) {
   };
 }
 
-/**
- * Radio / "reproducir a continuación": dado un videoId, devuelve canciones
- * relacionadas (misma línea/estilo) tal como las agrupa YouTube Music.
- * Es la base de la reproducción tipo Spotify (seguir la canción elegida).
- *
- * Mejoras v2:
- *  - Soporta hasta 100 canciones (antes 25).
- *  - Expansión de grafo con hasta 10 semillas secundarias.
- *  - Diversidad de artistas: máximo 3 canciones consecutivas del mismo artista
- *    y máximo 5 canciones en total por artista (antes sin límite).
- *  - Deduplicación estricta por videoId.
- */
+// Direct recording radios use at most three supporting first-hop stations.
 /** Timeout por llamada de red que resuelve a `fallback` si expira. (Req 9.4) */
 function withTimeoutPerCall(promise, ms, fallback) {
   return new Promise((resolve) => {
@@ -597,185 +576,51 @@ function withTimeoutPerCall(promise, ms, fallback) {
   });
 }
 
-/**
- * Construye el Seed_Profile de la radio: artista + género + Neighbor_Artist_Set
- * (artistas relacionados) + mainstreamIds (topSongs del artista semilla).
- * Tolerante a fallos: si no hay relacionados, el vecindario es solo la semilla.
- * (Req 1.3, 2.1, 2.5, 4.1, 7.1, 9.2, 9.4)
- */
-async function getRadioArtistProfile(client, artistId) {
-  if (!artistId) return null;
-  const artist = await verifiedArtistProfile(client, artistId);
-  if (!artist) return null;
-  return {
-    name: artist.name ?? null,
-    topSongs: Array.isArray(artist.topSongs)
-      ? artist.topSongs.map(mapYTMusicSong).filter((s) => s.id && s.title)
-      : [],
-    similarArtists: Array.isArray(artist.similarArtists)
-      ? artist.similarArtists
-        .map((a) => ({ id: a?.artistId ?? null, name: a?.name ?? null }))
-        .filter((a) => a.id && a.name)
-      : [],
+// Share the same bounded station between search previews, playback and feed.
+const stations = new WeakMap();
+export async function recordingStation(client, videoId) {
+  let cache = stations.get(client);
+  if (!cache) { cache = new Map(); stations.set(client, cache); }
+  const hit = cache.get(videoId);
+  if (hit && hit.until > Date.now()) return hit.work;
+  const load = async id => {
+    const rows = await client.getUpNexts(id);
+    return (rows || []).filter(t => t && (!t.type || t.type === 'SONG')).map(mapUpNext);
   };
+  const work = (async () => {
+    const direct = radioRows(await load(videoId), videoId);
+    if (!direct.length) return [];
+    // Never block on all secondary radios. Late or failed neighbors cannot
+    // discard the direct list, or introduce a third hop.
+    const batches = await Promise.all(radioAnchors(direct).map(t =>
+      withTimeoutPerCall(load(t.id), 1400, [])));
+    return orderRecordingRadio(videoId, direct, batches, 100);
+  })();
+  cache.set(videoId, {work, until: Date.now() + 300000});
+  if (cache.size > 128) cache.delete(cache.keys().next().value);
+  try {
+    const tracks = await work;
+    if (!tracks.length && cache.get(videoId)?.work === work) cache.delete(videoId);
+    return tracks;
+  } catch (err) {
+    if (cache.get(videoId)?.work === work) cache.delete(videoId);
+    throw err;
+  }
 }
 
-/**
- * Construye el Seed_Profile usando la respuesta real de getArtist().similarArtists.
- * No usa searchArtists como sustituto de relaciones: esa búsqueda devuelve
- * resultados nominales, no necesariamente artistas del mismo vecindario.
- */
-async function buildSeedProfile(client, videoId, config) {
-  const seed = await getSongByIdWithClient(client, videoId);
-  if (!seed) throw new Error(`No se encontró la semilla ${videoId}`);
-
-  const seedArtist = seed.artist || '';
-  const seedArtistId = seed.artistId || null;
-  const genre = seed.genre || null;
-  const artistData = seedArtistId
-    ? await withTimeoutPerCall(getRadioArtistProfile(client, seedArtistId), 5000, null)
-    : null;
-  const relatedArtists = (Array.isArray(artistData?.similarArtists) ? artistData.similarArtists : [])
-    // VLRDCLAK... son playlists/estaciones de YT Music, no artistas reales.
-    .filter((a) => a?.id && a?.name && !String(a.id).startsWith('VLR'));
-
-  // Las señales mainstream de artistas relacionados se obtienen en paralelo y
-  // con un tope pequeño: enriquecen la radio sin convertir cada solicitud en un
-  // fan-out de 25 llamadas. Si fallan, la radio conserva las pistas del perfil.
-  const relatedProfiles = await Promise.allSettled(
-    relatedArtists.slice(0, 8).map((a) =>
-      withTimeoutPerCall(getRadioArtistProfile(client, a.id), 4000, null)),
-  );
-
-  const mainstreamIds = new Set();
-  const relatedNames = relatedArtists.map((a, i) => ({
-    id: a.id,
-    name: a.name,
-    relevance: Math.max(0.1, 0.95 - i * (0.75 / Math.max(1, relatedArtists.length))),
-  }));
-  const addArtistSignals = (profile) => {
-    if (!profile) return;
-    for (const song of profile.topSongs || []) {
-      if (song?.id) mainstreamIds.add(String(song.id));
-      const parts = String(song?.artist || '')
-        .split(/\s*(?:,|&|\/|feat\.?|ft\.?)\s*/i)
-        .map((x) => x.trim())
-        .filter(Boolean);
-      for (const name of parts) relatedNames.push({ name });
-    }
-  };
-  addArtistSignals(artistData);
-  for (const result of relatedProfiles) {
-    if (result.status === 'fulfilled') addArtistSignals(result.value);
-  }
-
-  const neighbors = buildNeighborArtistSet(
-    { id: seedArtistId, name: seedArtist },
-    relatedNames,
-    config,
-  );
-
-  return {
-    seedVideoId: String(videoId),
-    artist: seedArtist,
-    artistNorm: normalizeText(seedArtist),
-    artistId: seedArtistId,
-    genre,
-    hasGenre: Boolean(genre && String(genre).trim()),
-    neighbors,
-    mainstreamIds,
-    neighborsFromCatalog: relatedArtists.length > 0,
-  };
-}
-
-
-/**
- * Expansión de grafo por rondas (graphDistance 0/1/2). Las semillas intermedias
- * se eligen SOLO entre In_Profile de la ronda previa (corta la deriva). Cada
- * llamada de expansión es tolerante a fallos y con timeout. (Req 3.1, 3.2, 8.1,
- * 9.2, 9.3, 9.4, 9.5)
- * @returns {object[]} RawCandidates con graphDistance anotada
- */
-async function expandRounds(client, seedProfile, videoId, config) {
-  const out = [];
-  const seen = new Set();
-  const ingest = (ups, dist) => {
-    for (const u of (Array.isArray(ups) ? ups : [])) {
-      if (!u || !u.videoId) continue;
-      if (u.type && u.type !== 'SONG') continue;
-      if (seen.has(u.videoId)) continue;
-      const t = mapUpNext(u);
-      if (!t.id || !t.title) continue;
-      seen.add(u.videoId);
-      out.push({ ...t, graphDistance: dist, seedArtistNorm: seedProfile.artistNorm });
-    }
-  };
-
-  // La respuesta directa es la señal más fiable de vecindario disponible en
-  // ytmusic-api: suele contener bandas reales, mientras similarArtists puede
-  // contener estaciones/playlists con IDs VLRDCLAK... . Se incorporan sus
-  // artistas al perfil antes de elegir semillas para la expansión.
-  const directUpNexts = await client.getUpNexts(videoId);
-  const directArtists = (Array.isArray(directUpNexts) ? directUpNexts : [])
-    .map((u) => {
-      const name = typeof u?.artists === 'string'
-        ? u.artists
-        : Array.isArray(u?.artists)
-          ? u.artists.map((a) => typeof a === 'string' ? a : a?.name || '').filter(Boolean).join(', ')
-          : u?.artists?.name || u?.artist || '';
-      return { name };
-    })
-    .filter((a) => a.name);
-  if (directArtists.length) {
-    const existingNeighbors = (seedProfile.neighbors || [])
-      .filter((n) => !n.isSeed)
-      .map((n) => ({ id: n.id, name: n.name, relevance: n.relevance }));
-    seedProfile.neighbors = buildNeighborArtistSet(
-      { id: seedProfile.artistId, name: seedProfile.artist },
-      [...existingNeighbors, ...directArtists],
-      config,
-    );
-    seedProfile.neighborsFromCatalog = true;
-  }
-  ingest(directUpNexts, 0);
-
-  const inProfileSeedsAt = (dist) => out
-    .filter((c) => c.graphDistance === dist && classifyCandidate(seedProfile, c).inProfile)
-    .slice(0, config.EXPANSION_SEEDS_PER_ROUND)
-    .map((c) => c.id)
-    .filter((id) => id && id !== videoId);
-
-  for (let dist = 1; dist <= config.MAX_GRAPH_DISTANCE; dist++) {
-    const seeds = inProfileSeedsAt(dist - 1);
-    if (!seeds.length) break;
-    const batches = await Promise.allSettled(
-      seeds.map((id) => withTimeoutPerCall(Promise.resolve(client.getUpNexts(id)).catch(() => []), 5000, [])),
-    );
-    for (const b of batches) {
-      ingest(b.status === 'fulfilled' ? b.value : [], dist);
-    }
-  }
-  return out;
-}
-
-/**
- * Radio / "reproducir a continuación" con cohesión de género/artista sostenida.
- * Orquesta: perfil de semilla → expansión por rondas (solo In_Profile) →
- * ensamblado puro con cuotas (radioCohesion.assembleRadio). Conserva la firma y
- * el retorno (array de TrackMetadata). (Req 1.3, 6.1, 8.1, 8.4)
- */
 export async function getRadio(videoId, limit = RADIO_CONFIG.TARGET_QUEUE_LENGTH) {
-  const requestedLimit = requestedRadioLength(limit);
-  return withClient(async (client) => {
-    const config = RADIO_CONFIG;
-    const seedProfile = await buildSeedProfile(client, videoId, config);
-    const raw = await expandRounds(client, seedProfile, videoId, config);
-    const { tracks } = assembleRadio(seedProfile, raw, requestedLimit, config);
-    // Devolver TrackMetadata sin los campos internos de clasificación.
-    return tracks.map(({ inProfile, mainstream, score, graphDistance, seedArtistNorm, ...meta }) => meta);
+  return withClient(async client => {
+    const count = requestedRadioLength(limit);
+    const station = await recordingStation(client, videoId).catch(() => []);
+    if (station.length) return station.slice(0, count);
+    // No title search: use only the confirmed artist when a station is unavailable.
+    const seed = await getSongByIdWithClient(client, videoId);
+    if (!seed?.artistId) return [];
+    const artist = await client.getArtist(seed.artistId);
+    return radioRows((artist?.topSongs || []).map(mapYTMusicSong)
+      .filter(t => belongsToArtist(t, {artistId:seed.artistId, name:seed.artist})), videoId).slice(0, count);
   });
 }
-
 export function createYTMusicRadio() { return (videoId, limit) => getRadio(videoId, limit); }
 
 async function getSongByIdWithClient(client, videoId) {
@@ -1016,14 +861,43 @@ export async function searchMoreYTMusic(query, type, continuation) {
 export function createYTMusicSearchAll() { return (query, limit) => searchAllYTMusic(query, limit); }
 export function createYTMusicSearchMore() { return (query, type, continuation) => searchMoreYTMusic(query, type, continuation); }
 
+// Read only the artist's top shelf here. Album pages and free-text searches
+// are unnecessary for a search preview.
+async function artistHits(client, artist) {
+  const page = await client.constructRequest('browse', {browseId:artist.artistId});
+  const endpoint = artistTopSongsEndpoint(page);
+  if (!endpoint?.browseId) return [];
+  const list = await client.constructRequest('browse', {browseId:endpoint.browseId, params:endpoint.params});
+  const songs = mapArtistTopSongs(artistTopSongsItems(list), artist.artistId, artist.title);
+  return rankArtistSongs(songs).slice(0, 30).map(t => ({
+    ...t, type:'song', durationSeconds:parseDuration(t.durationSeconds),
+  }));
+}
+
+export async function enrichArtistHits(client, page, query) {
+  const hero = page.blocks.find(b => b.type === 'top');
+  const wanted = normalizeText(page.correction?.automatic ? page.correction.corrected : query);
+  const exact = t => t?.type === 'artist' && t.artistId && normalizeText(t.title) === wanted;
+  const artist = hero ? hero.entity : page.blocks.find(exact);
+  if (!exact(artist)) return page;
+  const hits = await withTimeoutPerCall(artistHits(client,artist), 2800, []);
+  if (!hits.length) return page;
+  const other = page.blocks.filter(b => b !== hero && b !== artist && b.type !== 'song')
+    .map(b => b.type === 'shelf' ? {...b, items:b.items.filter(t=>t.type !== 'song')} : b);
+  const extras = (hero?.items || []).filter(t => t.type !== 'song');
+  return {...page, rankedArtistId:artist.artistId, blocks:[
+    {type:'top',entity:artist,items:hits.slice(0,3)}, ...hits.slice(3), ...extras, ...other,
+  ]};
+}
+
 // The shared client owns initialization. Locale is request-local, even when
 // two searches in different languages use the same connection pool.
 export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal) {
   const client = await getClientSafe();
   signal.throwIfAborted();
   if (kind === 'next') {
-    const rows = await client.getUpNexts(id);
-    return {tracks:rows.map(mapUpNext).filter(t => t.id && t.title && t.id !== id)};
+    const tracks = await recordingStation(client, id);
+    return {tracks:tracks.slice(0, 40)};
   }
   const clientVersion = client.config.INNERTUBE_CLIENT_VERSION;
   async function request(endpoint, body, token) {
@@ -1063,7 +937,8 @@ export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal
     return {playlistId,name:first.name,cover:first.cover,tracks:first.tracks};
   }
   const body = kind === 'more' ? {} : {query:q, ...(params ? {params} : {})};
-  return filterMusicSearchResult(parseYtmSearch(await request('search',body,continuation)));
+  const page = filterMusicSearchResult(parseYtmSearch(await request('search',body,continuation)));
+  return kind === 'search' && !params ? enrichArtistHits(client, page, q) : page;
 }
 
 // Eager initialization on module load.

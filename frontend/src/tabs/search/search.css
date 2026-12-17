@@ -406,6 +406,23 @@
   background:var(--surf-2);
 }
 
+.vm-mix-status {display:block;margin:14px 0 4px;color:var(--txt-2)}
+.vm-find .vm-search-mix {
+  display:flex;align-items:center;gap:12px;width:100%;min-width:0;
+  margin-top:14px;padding:10px 14px 10px 10px;border-radius:14px;
+  background:var(--surf-1);border:1px solid var(--line);text-align:left;
+  font:inherit;color:var(--txt-1);cursor:pointer;
+}
+.vm-search-mix:is(:hover,:focus-visible) {border-color:var(--find-accent-text)}
+.vm-mix-mosaic {
+  flex:0 0 48px;height:48px;overflow:hidden;border-radius:9px;display:grid;
+  grid-template:repeat(2,minmax(0,1fr))/repeat(2,minmax(0,1fr));
+}
+.vm-mix-meta {min-width:0;flex:1}
+.vm-mix-meta :is(strong,small) {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vm-mix-meta strong {font-size:14px}
+.vm-mix-meta small {margin-top:4px;color:var(--txt-2);font-size:12px}
+
 .vm-top-items {
   margin-top:12px;
   padding-top:10px;

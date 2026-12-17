@@ -2,7 +2,7 @@
  * radioNext.js — política PURA de calidad para la cola de radio pre-extendida
  * en el frontend (usePlaybackController.ensureRadioFull).
  *
- * El backend (radioCohesion.assembleRadio) ya entrega una cola cohesionada y
+ * El backend (orderRecordingRadio) ya entrega una cola cohesionada y
  * deduplicada. Al re-extender la cola en el cliente con nuevas llamadas de radio
  * hay que mantener esa calidad frente a la COLA COMPLETA ya presente:
  *   (a) sin el mismo artista consecutivo salvo que no haya alternativa,
@@ -30,6 +30,14 @@ function normTitleBase(s) {
 }
 function normArtist(s) {
   return (s || '').toLowerCase().replace(/\s+/g, '');
+}
+
+// Extend an exhausted station without drifting through the friends of friends
+// of the last song. Only the original artists can admit new recordings.
+export function withinStation(tracks, roots) {
+  const names = new Set(roots.map(t=>normArtist(t?.artist)).filter(Boolean));
+  const ids = new Set(roots.map(t=>t?.artistId).filter(Boolean));
+  return tracks.filter(t=>t?.id && (ids.has(t.artistId) || names.has(normArtist(t.artist))));
 }
 
 /**

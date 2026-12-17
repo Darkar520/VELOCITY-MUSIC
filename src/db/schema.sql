@@ -183,3 +183,17 @@ CREATE TABLE IF NOT EXISTS user_alert_flags (
 CREATE INDEX IF NOT EXISTS idx_alert_flags_unresolved
   ON user_alert_flags (user_id, type)
   WHERE resolved_at IS NULL;
+
+-- Only for internal account administration. No tokens or raw User-Agent.
+CREATE TABLE IF NOT EXISTS account_access (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  observed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ip INET NOT NULL,
+  browser TEXT NOT NULL,
+  os TEXT NOT NULL,
+  device TEXT NOT NULL,
+  event TEXT NOT NULL CHECK (event IN ('login','guest','google','activity'))
+);
+REVOKE ALL ON account_access FROM PUBLIC;
+CREATE INDEX IF NOT EXISTS idx_account_access_user ON account_access (user_id, observed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_account_access_age ON account_access (observed_at);

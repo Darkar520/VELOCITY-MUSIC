@@ -48,7 +48,7 @@ export function parseEntity(item, parent = null) {
   if (type === 'album') return { ...base, albumId:browseId, artist };
   if (type === 'playlist' || type === 'podcast') return { ...base, playlistId:browseId.replace(/^VL/, ''), artist };
   if (type === 'profile' || type === 'artist') return { ...base, artistId:browseId };
-  return { ...base, id:watch.videoId, artist:artist || parent?.artist || base.subtitle || 'YouTube Music',
+  return { ...base, id:watch.videoId, artist:artist || parent?.artist || base.subtitle || 'Artista desconocido',
     artistId:artists[0]?.navigationEndpoint.browseEndpoint.browseId || parent?.artistId || null,
     album:album?.text, albumId:album?.navigationEndpoint.browseEndpoint.browseId,
     durationSeconds:duration(runs), artworkUrl:cover };

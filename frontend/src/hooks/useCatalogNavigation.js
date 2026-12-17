@@ -120,7 +120,8 @@ export function useCatalogNavigation({
     if (!mix || !mix.tracks) return;
     mix.tracks.forEach(cacheTrack);
     setExpanded(false);
-    setView({ type:'mix', label: mix.label, tracks: mix.tracks });
+    setView({ type:'mix', label: mix.label, tracks: mix.tracks,
+      ...(mix.playlistId ? {playlistId:mix.playlistId,cover:mix.cover} : {}) });
   }, [setExpanded,setView]);
 
   const goWrapped = useCallback(() => { setExpanded(false); setOpenPlaylist(null); setView({ type:'wrapped' }); }, [setExpanded,setOpenPlaylist,setView]);
@@ -182,11 +183,11 @@ export function useCatalogNavigation({
       const key = String(artistName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const tracks = dedupeArtistTracks(raw.map(normalizeTrack));
       if (!key) return tracks;
-      const own = tracks.filter((t) => {
+      return tracks.filter((t) => {
+        if (artistId && t.artistId) return t.artistId === artistId;
         const a = String(t.artist || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        return a === key || a.startsWith(key + ' ') || a.includes(key) || key.includes(a);
+        return a === key || a.split(/\s*(?:,| & | feat\. )\s*/).includes(key);
       });
-      return own.length ? own : tracks.slice(0, 8);
     };
     const fallback = () => api.search(name)
       .then((raw) => setDetailData({ type:'artist', name, topSongs: filterArtistTracks(raw, name), albums: [] }))
@@ -196,12 +197,7 @@ export function useCatalogNavigation({
       .then((d) => {
         const artistName = d.name || name;
         // Cinturón y tirantes: filtrar en cliente por si el backend devuelve algo ajeno.
-        const songs = dedupeArtistTracks((d.topSongs || []).map(normalizeTrack)).filter((t) => {
-          if (!artistName) return true;
-          const key = String(artistName).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          const a = String(t.artist || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          return !a || a === key || a.startsWith(key + ' ') || a.includes(key) || key.includes(a);
-        });
+        const songs = filterArtistTracks(d.topSongs || [],artistName);
         setDetailData({ type:'artist', name: artistName, thumbnail: d.thumbnail, topSongs: songs, albums: d.albums || [] });
       })
       .catch(fallback)
@@ -235,7 +231,8 @@ export function useCatalogNavigation({
         return;
       case 'mix':
         // Re-abrir el mix con los tracks que ya tenemos en playingFrom
-        setTab('home'); setView({ type:'mix', label: playingFrom.label, tracks: playingFrom.tracks });
+          setTab('home'); setView({ type:'mix', label: playingFrom.label, tracks: playingFrom.tracks,
+            ...(playingFrom.playlistId ? {playlistId:playingFrom.playlistId,cover:playingFrom.cover} : {}) });
         return;
       case 'album':
         setView({ type:'album', albumId: playingFrom.albumId, name: playingFrom.name, artist: playingFrom.artist, cover: playingFrom.cover });

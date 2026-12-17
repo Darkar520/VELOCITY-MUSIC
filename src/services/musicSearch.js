@@ -49,7 +49,8 @@ export function registerMusicSearch(app, load = nativeSearch, {now=Date.now, lim
         pending.set(key, Promise.race([work,deadline]).then(data => {
           // An empty suggestion response can be transient. Share the in-flight
           // request without keeping a blank menu for the entire two-minute TTL.
-          if (kind === 'suggestions' && data.items?.length === 0) return data;
+          if ((kind === 'suggestions' && data.items?.length === 0) ||
+              (kind === 'next' && data.tracks?.length === 0)) return data;
           cache.set(key,{data,until:now()+minutes*60000});
           if (cache.size > (kind === 'playlist' ? Math.min(40,limit) : limit)) cache.delete(cache.keys().next().value);
           return data;
@@ -59,7 +60,7 @@ export function registerMusicSearch(app, load = nativeSearch, {now=Date.now, lim
         const result = await pending.get(key);
         if (!res.destroyed) return res.json(result);
       } catch (error) {
-        if (!res.destroyed) return res.status(error.message === 'timeout' ? 504 : 502).json({error:'No se pudo consultar YouTube Music.'});
+        if (!res.destroyed) return res.status(error.message === 'timeout' ? 504 : 502).json({error:'No se pudo consultar el catálogo.'});
       }
     });
   }

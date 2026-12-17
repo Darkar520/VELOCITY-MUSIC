@@ -110,6 +110,7 @@ export function createApp(deps = {}) {
     // ── Nuevos repos y servicios de trazabilidad ──
     errorRepo   = null,
     sessionRepo = null,
+    observeAccess = null,
     syncSvc     = null,
     healthSvc   = null,
     nowPlayingSvc = null,
@@ -312,7 +313,7 @@ export function createApp(deps = {}) {
     }
   }
   const authService = userRepo ? createAuthService({ userRepo, jwtSecret: streamSecret }) : null;
-  const requireAuth = authService ? createRequireAuth(authService, userRepo, revocationService) : null;
+  const requireAuth = authService ? createRequireAuth(authService, userRepo, revocationService, observeAccess) : null;
   // Auth opcional: devuelve el userId si hay un token válido, si no null (sin bloquear).
   const optionalUserId = (req) => {
     if (!authService) return null;
@@ -693,7 +694,7 @@ export function createApp(deps = {}) {
   });
 
   // ---- Artista (perfil: top canciones + álbumes reales) ----
-  // Caché en memoria para artistas, álbumes y radio: TTL 45 min, máx 150 entradas.
+  // Artistas y álbumes duran 45 min. La radio se renueva con la vista previa.
   const detailCache = new Map();
   const DETAIL_CACHE_TTL = 45 * 60 * 1000;
   const DETAIL_CACHE_MAX = 150;
@@ -704,9 +705,9 @@ export function createApp(deps = {}) {
     }
     detailCache.set(key, { data: val, at: Date.now() });
   };
-  const detailCacheGet = (key) => {
+  const detailCacheGet = (key, ttl = DETAIL_CACHE_TTL) => {
     const e = detailCache.get(key);
-    if (e && Date.now() - e.at < DETAIL_CACHE_TTL) return e.data;
+    if (e && Date.now() - e.at < ttl) return e.data;
     if (e) detailCache.delete(key);
     return null;
   };
@@ -758,12 +759,12 @@ export function createApp(deps = {}) {
     if (!id) return res.status(400).json({ error: 'Se requiere id de pista.' });
     if (typeof radioImpl !== 'function') return res.status(501).json({ error: 'No disponible.' });
     const cacheKey = `radio:${id}:${limit}`;
-    const cached = detailCacheGet(cacheKey);
+    const cached = detailCacheGet(cacheKey, 5 * 60 * 1000);
     if (cached) { res.setHeader('X-Cache', 'HIT'); return res.json(cached); }
     try {
       const tracks = await withTimeout(radioImpl(id, limit), 20000);
       const result = { tracks: Array.isArray(tracks) ? tracks : [] };
-      detailCacheSet(cacheKey, result);
+      if (result.tracks.length) detailCacheSet(cacheKey, result);
       res.setHeader('X-Cache', 'MISS');
       return res.json(result);
     } catch {
@@ -1102,6 +1103,7 @@ export function createApp(deps = {}) {
     app.post('/api/auth/guest', async (req, res) => {
       try {
         const result = await authService.guest();
+        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'guest');
         if (statsRepo) statsRepo.incr('logins').catch(() => {});
         return res.json(result);
       } catch (err) {
@@ -1112,6 +1114,7 @@ export function createApp(deps = {}) {
     app.post('/api/auth/login', async (req, res) => {
       try {
         const result = await authService.login(req.body || {});
+        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'login');
         if (statsRepo) statsRepo.incr('logins').catch(() => {});
         return res.json(result);
       } catch (err) {
@@ -1160,6 +1163,7 @@ export function createApp(deps = {}) {
         }
         if (!verified.ok) return res.status(verified.status).json({ error: verified.error });
         const result = await authService.googleAuth({ email: verified.email });
+        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'google');
         if (statsRepo) statsRepo.incr('logins').catch(() => {});
         if (result.created) sendWelcomeEmail(result.email, result.displayName).catch(() => {});
         return res.json(result);

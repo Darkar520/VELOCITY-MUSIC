@@ -1,5 +1,6 @@
 import {useTabSelector} from '../TabHost.jsx';
 import {VirtualList} from '../../components/VirtualList.jsx';
+import {SearchMix} from './SearchMix.jsx';
 import {useEffect,useRef,useMemo} from 'react';
 import {CoverImg,SectionHeader,Spinner,TrackRow} from '../../components.jsx';
 import {Icon} from '../../Icons.jsx';
@@ -109,7 +110,7 @@ function VisualCard({item, onClick}) {
   );
 }
 
-export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,goPlaylist,
+export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,goPlaylist,goMix,
   addToTarget,onMenu,selecting,selection,toggleSelect,startSelection,addToQueue,removeFromQueue}) {
   const favs = useTabSelector(useLibraryStore, s=>s.favs);
   const favSet = useMemo(()=>new Set(favs),[favs]);
@@ -211,6 +212,9 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
   const candidates = useMemo(() => organized?.playlists ||
     (activeKind === 'playlists' ? filteredItems : []), [organized,activeKind,filteredItems]);
   const top = organized?.top;
+  const hits = useMemo(() => data.rankedArtistId
+    ? flattenMusicalBlocks(data.blocks).filter(t => t.id && t.artistId === data.rankedArtistId)
+    : [], [data]);
   const recordingId = !top?.promoted && top?.entity.type === 'song' ? top.entity.id : null;
   const {playlists,pending} = useFeaturedPlaylists(candidates, submittedQuery, data.preview, recordingId);
   const filter = value => {
@@ -286,6 +290,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
           const item = organized.top.entity;
           const isSongHero = Boolean(item.id);
           const heroTracks = organized.top.items || [];
+          const selection = hits.length ? {...organized.top,items:hits} : organized.top;
           const heroTrackSongs = heroTracks.filter(t => t.id);
           const showHeroSelect = !organized.songs.length && heroTrackSongs.length > 0 && !selecting && startSelection;
           return (
@@ -299,14 +304,14 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
                 </span>
               </button>
               <div className="vm-actions">
-                <button type="button" className="vm-btn-primary btn-tap" onClick={() => heroPlay(organized.top)}>
+                <button type="button" className="vm-btn-primary btn-tap" onClick={() => heroPlay(selection)}>
                   <Icon.Play c="var(--find-accent-ink)" sz={15} /> Reproducir
                 </button>
                 <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, 'radio')}>
                   Radio
                 </button>
                 {!isSongHero && (
-                  <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(organized.top, 'shuffle')}>
+                  <button type="button" className="vm-btn-secondary btn-tap" onClick={() => heroPlay(selection, 'shuffle')}>
                     Aleatorio
                   </button>
                 )}
@@ -333,6 +338,10 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
                   </div>
                 )}
               </div>
+              {goMix && !selecting && (
+                <SearchMix key={submittedQuery} query={submittedQuery} top={top} hits={hits}
+                  songs={organized.songs} goMix={goMix} />
+              )}
               {heroTracks.length > 0 && (
                 <div className="vm-top-items">
                   {showHeroSelect && (
@@ -374,7 +383,7 @@ export function Results({T,data,search,offline,choose,heroPlay,toggleFav,send,go
         {organized.songs.length > 0 && (
           <section className="vm-section vm-section-songs" aria-label="Canciones" data-section="songs">
             <SectionHeader
-              label="Canciones"
+              label={hits.length ? 'Populares' : 'Canciones'}
               accent={T.accent}
               action={
                 <div className="vm-section-actions">
