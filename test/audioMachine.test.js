@@ -350,6 +350,14 @@ test('A12: USER_PLAY tras hydrate → ensureStream; STREAM_READY seek session + 
   assert.ok(hasEffect(out.effects, 'play'));
 });
 
+test('A47: a rejected ready resource delegates recovery without mounting the cached URL again', () => {
+  const s = {...initialState(),trackId:'B',intent:'play',srcStatus:'ready',livePosition:12};
+  const step = reduce(s,{type:'PLAY_FAILED',reason:'NotSupportedError'});
+  assert.deepEqual(step.effects,[{type:'recoverSource',trackId:'B'}]);
+  assert.deepEqual(step.state,s);
+  assert.deepEqual(reduce({...s,srcStatus:'none'},{type:'PLAY_FAILED'}).effects,[]);
+});
+
 // ── A13 PLAY_FAILED sin intent ──
 
 test('A13: PLAY_FAILED con intent pause → clearSrc si stale, no play', () => {

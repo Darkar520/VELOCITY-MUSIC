@@ -112,6 +112,17 @@ describe('mobile audio races and power policy', () => {
     expect(result.effects).toEqual([]);
   });
 
+  it('does not yield to the pause emitted by a broken range on a loaded element', () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    const {result,audio,deps}=handlers();
+    audio.error={code:2};
+    act(()=>result.current.onPause());
+    expect(deps.dispatchAudio).not.toHaveBeenCalled();
+    audio.error=null;
+    act(()=>result.current.onPause());
+    expect(deps.dispatchAudio).toHaveBeenCalledWith(expect.objectContaining({type:'EXTERNAL_PAUSE',hidden:true}));
+  });
+
   it('discards a delayed pause when playback has already recovered', async () => {
     const { result, audio, deps } = handlers();
     act(() => result.current.onPause());

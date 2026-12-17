@@ -26,6 +26,7 @@ import { enrichCoverIfNeeded } from '../coverEnrich.js';
 import { beginPlaybackStartMeasurement, cancelPlaybackStartMeasurement, finishPlaybackStartMeasurement } from '../audio/playbackStartMetrics.js';
 
 const QUALITY_MAP = { high: 'high', medium: 'medium', low: 'low', HQ: 'high', Standard: 'medium', FLAC: 'low' };
+const LOCAL_ADVANCE_GRACE_MS = 2000;
 
 // Only a failure of the selected source can advance an automatic queue.
 // A user action, lost audio focus, cancellation or an expired login must win.
@@ -175,6 +176,18 @@ export function usePlaybackController(deps) {
         : null;
   }, [playingRef, systemPausedRef, interruptPositionRef, interruptTrackIdRef, sessionResumeRef]);
 
+  // A cached URL can fail at the element instead of during preparation.
+  // Both entry points must share the same automatic trail and stop conditions.
+  const advanceUnavailable = useCallback((trackId, err) => {
+    const trail = automaticTrailRef.current;
+    const machine = getMachine();
+    return automaticTrackRef.current === trackId && machine.trackId === trackId &&
+      err?.status !== 0 && err?.status !== 401 && err?.name !== 'AbortError' && skippableSourceErrors.has(err?.code) &&
+      canStartPlayback(machine) && !isEffectivelyOffline() && navigator.onLine !== false &&
+      trail.length < 4 && !trail.includes(trackId) &&
+      nextTrackActionRef?.current?.({automatic:true, skip:[...trail, trackId]});
+  }, [getMachine, nextTrackActionRef]);
+
   const gestureRef = useRef(null);
   const dispatchAudio = useCallback((event) => {
     const store = usePlayerStore.getState();
@@ -212,6 +225,11 @@ export function usePlaybackController(deps) {
     getIntent: () => getMachine().intent,
     canPlay: () => mountedRef.current && canStartPlayback(getMachine()),
     ensureStream: (trackId) => { ensureStreamFnRef.current(trackId); },
+    recoverSource: (trackId) => {
+      if (mountedRef.current && getMachine().trackId === trackId && canStartPlayback(getMachine())) {
+        deps.audioRecoveryRef?.current?.({kind:'play-rejected'});
+      }
+    },
     onPlayOk: (a) => {
       resetAutomatic();
       const machine = getMachine();
@@ -392,10 +410,25 @@ export function usePlaybackController(deps) {
       blobPromise.then(blob => { localReady = !!blob && canUseOfflineAudio(blob); });
       const startRemote = () => localReady ? null
         : api.ensureStreamUrl(sp, { signal: resolveController.signal, playbackMode });
+      // A badge does not guarantee that a suspended IDB transaction will
+      // finish. Keep the local read alive and allow the remote source to
+      // compete only on an online transition after the local grace period.
+      let raceRemote = !downloaded.has(trackId);
+      if (!raceRemote && online && sp && localResultPromise &&
+          (automaticTrackRef.current === trackId || !isDocumentVisible())) {
+        let timer;
+        try {
+          const slow = await Promise.race([localResultPromise.then(()=>false),
+            new Promise(done=>{ timer=setTimeout(()=>done(true),LOCAL_ADVANCE_GRACE_MS); })]);
+          if (resolveController.signal.aborted || !mountedRef.current || getMachine().trackId !== trackId ||
+              !canStartPlayback(getMachine())) return;
+          raceRemote = slow && !isEffectivelyOffline() && navigator.onLine !== false;
+        } finally { clearTimeout(timer); }
+      }
       // A queue transition must start inside the native ended task (A36).
       // On a new choice allow an already resolved local hit to skip signing,
       // without waiting for a storage event or an event-loop turn.
-      const remotePromise = !downloaded.has(trackId) && online && sp && !readyLocalBlob
+      const remotePromise = raceRemote && online && sp && !readyLocalBlob && !localReady
         ? (prefetchedBlob ? startRemote() : Promise.resolve().then(() => {}).then(startRemote))
           .then((url) => ({ url }), (error) => ({ error }))
         : null;
@@ -503,11 +536,7 @@ export function usePlaybackController(deps) {
           errorCode: err?.code || `http_${err?.status || 'network'}`,
           errorMessage: detail,
         }).catch(() => {});
-        const trail = automaticTrailRef.current;
-        if (automaticTrackRef.current === trackId && err?.status !== 0 && skippableSourceErrors.has(err?.code) &&
-            canStartPlayback(getMachine()) && !isEffectivelyOffline() && navigator.onLine !== false &&
-            trail.length < 4 && !trail.includes(trackId) &&
-            nextTrackActionRef?.current?.({automatic:true, skip:[...trail, trackId]})) {
+        if (advanceUnavailable(trackId, err)) {
           showToast?.(`Se omitió ${t?.title || 'una pista'}. ${detail}`);
           return;
         }
@@ -976,6 +1005,7 @@ export function usePlaybackController(deps) {
     effectCtxRef,
     ensureStreamFnRef,
     retrySource: (trackId) => ensureStreamFnRef.current(trackId),
+    advanceUnavailable,
     playGenRef,
     orderIds,
     nextCover,

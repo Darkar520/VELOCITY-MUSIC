@@ -450,6 +450,55 @@ espera de socket, siempre sujeto al tiempo restante del proceso supervisor.
 Las pruebas de streamProxy y mediaContinuation cubren la invalidación,
 el trabajo compartido y la conservación de otras calidades.
 
+## A47 · Cambio automático, errores de la fuente y retorno a la PWA
+
+En una cola A → B → C con firma de B en caché, un HTTP 502 en el primer
+rango de B puede provocar tanto el evento nativo `error` como el rechazo
+de `play()`. En la versión 3.43.0, la ruta del rechazo volvía a obtener
+la misma URL de la caché y podía repetir la operación en microtareas sin
+dejar ejecutar los temporizadores ni la interfaz.
+
+Conservar un único responsable de la recuperación. Para una fuente lista
+con intención de reproducir y foco propio, `PLAY_FAILED` produce
+`recoverSource`. El adaptador combina ambos avisos sobre la misma URL,
+incluida la espera de red. Se mantienen los dos intentos acotados del
+proxy, la prioridad de la pausa y las reglas de foco A7–A14. Si la
+renovación de una pista automática devuelve un fallo definitivo de esa
+pista antes de empezar, se aplica el mismo historial limitado de A43.
+Un 401, una cancelación o un fallo de red no permiten saltar canciones.
+Si el navegador encadena `error` y `pause` al fallar una petición de rango,
+un MediaError de red, decodificación o formato (2–4) permite distinguir
+esa pausa de una interrupción externa, incluso en el chequeo diferido.
+
+El reloj de transporte también se observa con la página oculta cuando
+faltan datos y el elemento no está pausado ni buscando posición. El primer
+byte conserva el presupuesto de A46. Con audio ya iniciado se comprueban
+10 s sin avance. El evento `waiting` arma un temporizador independiente
+del sondeo periódico. Ambos comparten una sola observación por pista y
+URL. En Brave con Android el sondeo llegó a detenerse antes de los 45 s.
+El primer reintento al vencer el plazo se inicia sin otra espera.
+Si el sistema suspende la página completa, también puede retrasarse el
+temporizador independiente. Con datos suficientes, A14
+sigue detectando una pérdida de salida y cediendo el foco. En una transición
+automática o con pantalla oculta, una descarga marcada como disponible
+conserva 2 s de prioridad para leer IndexedDB. Si la lectura sigue pendiente
+y hay red, puede competir la fuente remota sin borrar la copia local.
+
+### Reproducción de las pruebas
+
+1. Preparar B mientras suena A y ocultar la página. Devolver 502 solo al
+   primer rango de B y audio válido al renovar. Verificar un único intento
+   de renovación, avance de B y respuesta de la interfaz al volver.
+2. Repetir reteniendo la primera respuesta sin datos ni error. Verificar
+   el plazo, la nueva URL y el avance con la página todavía oculta.
+3. Repetir con pausa manual, foco cedido, cambio de canción, lectura local
+   suspendida y ausencia de red. Comprobar que no se sobrescribe la selección
+   ni se inicia audio sin autorización.
+4. Ejecutar la matriz obligatoria y las suites de interfaz
+   `appShell`, `audioMachine`, `useAudioResumeGuard`, `playbackSources`,
+   `offlineErrorRecovery`, `mobileAudio` y `usePlaybackController`. Verificar por separado
+   el cambio de pestaña y el bloqueo físico del dispositivo.
+
 ## Operación del Worker velocity-router
 
 El Worker permite hasta dos reintentos adicionales únicamente en lecturas

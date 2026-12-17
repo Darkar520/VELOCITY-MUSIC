@@ -199,6 +199,9 @@ export function useAudioElement({
       setLoadingAudio(false);
       return;
     }
+    // A broken HTTP range can emit error → pause with metadata still
+    // available. That pause belongs to source recovery, not audio focus.
+    if ([2,3,4].includes(a.error?.code)) return;
     if (!isExternalPause({
       selfPause: selfPauseRef.current,
       pendingFade: pendingFadeRef.current,
@@ -221,7 +224,8 @@ export function useAudioElement({
     const dispatchExternalPause = (hidden) => {
       // Re-verificar que el pause sigue siendo externo y el intent sigue activo.
       if (getMachine().intent !== 'play' || getMachine().trackId !== trackId
-        || audioRef.current !== a || !a.paused || a.getAttribute('src') !== source) return;
+        || audioRef.current !== a || !a.paused || a.getAttribute('src') !== source
+        || [2,3,4].includes(a.error?.code)) return;
       if (!isExternalPause({
         selfPause: selfPauseRef.current,
         pendingFade: pendingFadeRef.current,

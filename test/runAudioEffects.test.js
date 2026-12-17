@@ -11,6 +11,15 @@ import {
   applyMediaSrc,
 } from '../frontend/src/audio/runAudioEffects.js';
 
+test('A47: source recovery never directly plays or signs the failed URL', () => {
+  const calls=[];
+  runAudioEffects([{type:'recoverSource',trackId:'B'}],{
+    recoverSource:id=>calls.push(id), ensureStream:()=>assert.fail('cache loop'),
+    audioRef:{current:{play:()=>assert.fail('direct replay')}},
+  });
+  assert.deepEqual(calls,['B']);
+});
+
 test('runAudioEffects: pause + syncReact + mediaSession', () => {
   let paused = false;
   let playing = true;

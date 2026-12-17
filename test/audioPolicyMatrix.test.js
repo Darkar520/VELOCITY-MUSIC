@@ -23,6 +23,16 @@ import {
 } from '../frontend/src/audioContinuity.js';
 import { initialState, reduce, canStartPlayback } from '../frontend/src/audio/audioMachine.js';
 
+test('A47: only the current playing owner may recover a rejected stream', () => {
+  const active = {...initialState(),trackId:'B',srcStatus:'ready',intent:'play'};
+  for (const patch of [{}, {intent:'pause'}, {focus:'yielded'}, {pendingGestureResume:true}]) {
+    const state = {...active,...patch};
+    const {effects} = reduce(state,{type:'PLAY_FAILED',reason:'NotSupportedError'});
+    assert.equal(effects.some(e=>e.type==='recoverSource'),Object.keys(patch).length===0);
+    assert.ok(!effects.some(e=>e.type==='play'||e.type==='ensureStream'));
+  }
+});
+
 /** @typedef {{ id: string, ids: string[], note?: string, check: () => void }} Scenario */
 
 const scenarios = [

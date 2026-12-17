@@ -136,6 +136,10 @@ export function runAudioEffects(effects, ctx) {
         if (ctx.playingRef && typeof p.playing === 'boolean') ctx.playingRef.current = p.playing;
         break;
       }
+      case 'recoverSource': {
+        ctx.recoverSource?.(e.trackId);
+        break;
+      }
       case 'ensureStream': {
         if (typeof ctx.ensureStream === 'function' && e.trackId) {
           ctx.ensureStream(e.trackId);
