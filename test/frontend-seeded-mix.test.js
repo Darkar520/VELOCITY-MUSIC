@@ -54,3 +54,15 @@ test('non-Latin song and artist identities remain distinct instead of collapsing
  const foreign=Array.from({length:60},(_,i)=>({id:'foreign'+i,title:'外部'+i,artist:'林俊傑'}));
  assert.deepEqual(composeSeedMix({id:'seed-cn',title:'夜曲',artist:'周杰倫'},{radioTracks:[{id:'neighbor',title:'有你',artist:'五月天'}],pool:foreign}),[]);
 });
+
+test('sparse mixes keep the original artists when expanding and leave cached results untouched',async()=>{
+ const first = Object.freeze([trackFor('neighbor','Muse')]);
+ function trackFor(id,artist){return {id,artist,title:id};}
+ const rows=Array.from({length:55},(_,i)=>trackFor('extra'+i,'Unrelated'));
+ const load = extra=>buildSeedMix(seed,{radio:async id=>id===seed.id?first:extra});
+ assert.deepEqual((await load(rows)).tracks,[]);
+ const filled=await load(rows.map(t=>({...t,artist:'Muse'})));
+ assert.equal(filled.tracks.length,50);
+ assert.equal(first.length,1);
+ assert.notEqual(titleKey('(I Can’t Get No) Satisfaction'),titleKey('(Don’t Fear) The Reaper'));
+});

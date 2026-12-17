@@ -14,7 +14,7 @@ import { api } from '../api.js';
 import * as offline from '../offline.js';
 import { requestRepair, needsRepair } from '../downloadRepair.js';
 import { slimTrack } from '../helpers.js';
-import { mergeRadioTail } from '../radioNext.js';
+import { mergeRadioTail, withinStation } from '../radioNext.js';
 import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '../catalog.js';
 import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioContinuity.js';
 import { runAudioEffects, bumpAudioEpoch } from '../audio/runAudioEffects.js';
@@ -637,9 +637,17 @@ export function usePlaybackController(deps) {
         more = merge(raw);
       }
       if (!more.length) {
-        const raw = await api.radio(seed.id, 40, controller.signal);
+        const raw = await api.radio(seed.id, start ? 40 : 100, controller.signal);
         if (!active()) return;
         more = merge(raw);
+        if (!start && !more.length) {
+          const currentId = usePlayerStore.getState().track?.id;
+          if (currentId && currentId !== seed.id) {
+            const neighbors = await api.upNext(currentId, controller.signal);
+            if (!active()) return;
+            more = merge(withinStation(neighbors,[seed,...raw.slice(0,40)]));
+          }
+        }
       }
       if (!more.length) {
         if (explicit) showToast?.('No se encontraron canciones para esta radio.');
@@ -709,7 +717,7 @@ export function usePlaybackController(deps) {
         ensureRadioFull(seedTrack, q);
       }
     }
-    if (opts.mixLabel) mixSessionRef.current = { label: opts.mixLabel, used: new Set([opts.mixLabel]) };
+    if (opts.mixLabel) mixSessionRef.current = { label: opts.mixLabel, seedId: initialQueue[0] };
     else if (!opts.keepMix) mixSessionRef.current = { label: null, used: new Set() };
   }, [account, setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull]);
 

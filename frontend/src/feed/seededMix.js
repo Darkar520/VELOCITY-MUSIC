@@ -3,7 +3,7 @@ import {genreArtists} from './tasteProfile.js';
 
 export const MIX_MIN = 50;
 const textKey = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-export const titleKey = value => textKey(String(value || '').replace(/\s*[([][^]*$/, ''));
+export const titleKey = value => textKey(String(value || '').replace(/\s*[([][^]*$/, '')) || textKey(value);
 const artistIdentity = value => textKey(value).replace(/\s+/g, '');
 export const uniqueSongs = tracks => {
   const ids = new Set(), titles = new Set();
@@ -77,7 +77,7 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
   if (tracks.length === MIX_MIN) return {seed, tracks};
   let own = [];
   try {
-    if (seed.artistId && artist) own = (await artist(seed.artistId, signal))?.topSongs || [];
+    if (seed.artistId && artist) own = [...((await artist(seed.artistId, signal))?.topSongs || [])];
   } catch (e) { check(); }
   if (own.length < MIX_MIN && search) {
     try { own.push(...await search(seed.artist, signal)); } catch (e) { check(); }
@@ -85,8 +85,9 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
   check();
   own = own.filter(t => artistIdentity(t.artist) === artistIdentity(seed.artist));
   tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs});
-  // Expand only from an artist reached by this seed's radio, never from
-  // another title-matching search result. Bounded to two additional radios.
+  // A sparse radio may request more recordings by its original artists.
+  // Do not let those requests introduce unrelated artists at another hop.
+  const allowed = new Set([seed, ...radioTracks].map(t=>artistIdentity(t?.artist)).filter(Boolean));
   const visited = new Set([artistIdentity(seed.artist)]);
   const neighbors = uniqueSongs(radioTracks).filter(t => {
     const key=artistIdentity(t.artist);
@@ -94,7 +95,10 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
     visited.add(key);return true;
   }).slice(0,2);
   if (!tracks.length) for (const neighbor of neighbors) {
-    try { radioTracks.push(...await radio(neighbor.id, 100, signal)); } catch (e) { check(); }
+    try {
+      const extra = await radio(neighbor.id, 100, signal);
+      radioTracks = [...radioTracks, ...extra.filter(t=>allowed.has(artistIdentity(t?.artist)))];
+    } catch (e) { check(); }
     check();
     tracks = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs});
     if (tracks.length) break;
