@@ -16,6 +16,7 @@ import { request as networkRequest, isManualOffline } from '../store/connectionS
  * No toca sw.js: sólo consume su señal (controllerchange / mensaje vm-updated).
  */
 import { useState, useEffect, useRef } from 'react';
+import { installPlatform } from '../installPlatform.js';
 
 export function useAppUpdate({ beforeUpdate }) {
   const [updateReady, setUpdateReady] = useState(false);
@@ -91,9 +92,7 @@ export function useAppUpdate({ beforeUpdate }) {
     };
   }, []);
 
-  const isIOS = typeof navigator !== 'undefined'
-    && /iphone|ipad|ipod/i.test(navigator.userAgent)
-    && !/crios|fxios/i.test(navigator.userAgent);
+  const isIOS = installPlatform() === 'ios';
   const isStandalone = typeof window !== 'undefined'
     && ((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
       || window.navigator.standalone === true);

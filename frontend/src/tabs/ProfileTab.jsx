@@ -1,4 +1,6 @@
 import {FeedSlot} from '../components/FeedSlot.jsx';
+import { InstallOptions } from '../components/InstallOffer.jsx';
+import { installPlatform } from '../installPlatform.js';
 import {VirtualList} from '../components/VirtualList.jsx';
 import { ConnectionSettings } from '../components/Connection.jsx';
 import React, { useState, useEffect } from 'react';
@@ -80,7 +82,7 @@ export const ProfileTab = React.memo(function ProfileTab({
   T, themeKey, setThemeKey, quality, setQuality, prebufferMode = 'current', setPrebufferMode = () => {},
   playbackMode = 'auto', setPlaybackMode = () => {}, glow, setGlow, eq, setEq,
   settings, setSettings, setOpenPlaylist, setTab, email, isGuest = false, onLogout,
-  installApp, canInstall, isIOS, isStandalone, goWrapped,
+  installApp, canInstall, isStandalone, goWrapped,
   customPalettes, activeCustomId, setActiveCustomId, activePalette, addPalette, updatePalette, deletePalette,
   displayName, saveProfileName, deleteAccount, avatar, saveAvatar,
   removeDownload, clearDownloads, getDownloads, retryDownload, dismissDownload
@@ -304,28 +306,12 @@ export const ProfileTab = React.memo(function ProfileTab({
           </button>
         </SettingCard>
 
-        {!isStandalone && (
-          <>
-          <SectionHeader label="Cuenta" accent={T.accent} />
+        <SectionHeader label="Cuenta" accent={T.accent} />
+        {installPlatform() !== 'native' && (!isStandalone || installPlatform() === 'android') && (
           <SettingCard title="Aplicación">
-            {canInstall ? (
-              <button onClick={installApp} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:grad(T), border:'none', borderRadius:14, padding:'13px 0', cursor:'pointer', color:'#04060a', fontSize:13, fontWeight:800, boxShadow:`0 6px 18px ${hex2rgba(T.accent,.4)}` }}>
-                <Icon.Down c="#04060a" sz={18} /> Instalar en pantalla de inicio
-              </button>
-            ) : isIOS ? (
-              <div style={{ fontSize:12, color:'var(--txt-1)', lineHeight:1.6 }}>
-                Para instalar en tu iPhone: toca el botón <b>Compartir</b> de Safari y luego <b>“Agregar a inicio”</b>. La app aparecerá con su ícono en la pantalla de inicio.
-              </div>
-            ) : (
-              <div style={{ fontSize:12, color:'var(--txt-2)', lineHeight:1.6 }}>
-                Abre el menú de tres puntos del navegador y elige <b>“Instalar app”</b> o “Agregar a pantalla de inicio”.
-              </div>
-            )}
+            <InstallOptions standalone={isStandalone} canInstall={canInstall} installApp={installApp} />
           </SettingCard>
-          </>
         )}
-
-        {isStandalone && <SectionHeader label="Cuenta" accent={T.accent} />}
 
         <button onClick={onLogout} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:'var(--surf-0)', border:'1px solid var(--line)', borderRadius:16, padding:'14px 0', cursor:'pointer', color:'#fb7185', fontSize:13, fontWeight:800, marginTop:6 }}>
           <Icon.Out c="#fb7185" sz={17} /> Cerrar sesión
