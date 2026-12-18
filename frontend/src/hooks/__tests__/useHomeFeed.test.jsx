@@ -82,6 +82,19 @@ describe('useHomeFeed', () => {
     expect(useLibraryStore.getState().homeRows.at(-1).mixes.every(m=>m.tracks.length===50)).toBe(true);
     reopened.unmount();
   });
+  it('one new full radio is enough, even with no genre roster or remote collections',async()=>{
+    api.search.mockResolvedValue([]);
+    const track={id:'song',title:'First song',artist:'Artist'};
+    const related=Array.from({length:49},(_,i)=>({id:'new'+i,title:'Fresh '+i,artist:'Artist '+i}));
+    api.radio.mockResolvedValue(related);
+    renderHook(()=>useHomeFeed(PROPS));
+    await waitFor(()=>expect(useLibraryStore.getState().homeLoading).toBe(false));
+    act(()=>window.dispatchEvent(new CustomEvent('velocity:feed-more',{detail:{tracks:[track]}})));
+    await waitFor(()=>expect(useLibraryStore.getState().homeRows.at(-1)?.section).toBe('Más por descubrir 1'));
+    const mixes=useLibraryStore.getState().homeRows.at(-1).mixes;
+    expect(mixes).toHaveLength(1);
+    expect(new Set(mixes[0].tracks.map(t=>t.id)).size).toBe(50);
+  });
   it('unrelated downloaded files do not become a new account taste signal', async () => {
     cacheTrack({id:'unrelated',title:'An unrelated download',artist:'Bad Bunny'});
     api.search.mockImplementation(q=>Promise.resolve(Array.from({length:6},(_,i)=>({id:q+i,title:q+' '+i,artist:q}))));

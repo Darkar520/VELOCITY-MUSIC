@@ -15,6 +15,8 @@ import {prepareMix,balancedMix,canFillMix,contextualPool,deepRecommendationRowsA
 import {offlineMixes,favArtistMixes,recentSliceMixes} from '../feed/mixBuilders.js';
 import {useLibraryStore} from '../store/libraryStore.js';
 import {usePlayerStore} from '../store/playerStore.js';
+import {librarySections as localSections} from '../feed/homeStations.js';
+import {fullSelection,uniqueSongs} from '../feed/seededMix.js';
 
 async function pool(items,limit,fn){
   let cursor=0;
@@ -22,7 +24,6 @@ async function pool(items,limit,fn){
     while(cursor<items.length){const item=items[cursor++];try{await fn(item);}catch{/* isolate a failed collection */}}
   }));
 }
-const localSections=new Set(['Tus playlists','Escuchado recientemente','De tus Me gusta','Listas para offline']);
 function localRows(store,downloadIds) {
   const rows=[];
   function append(section,mixes) {
@@ -90,6 +91,12 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       const existing=row.mixes.find(m=>m.label===mix.label);
       if(existing)existing.tracks=dedupeByTitle([...existing.tracks,...tracks]).slice(0,200);
       else row.mixes.push({...mix,tracks,pending:!['Tus playlists','Escuchado recientemente','De tus Me gusta','Listas para offline'].includes(section)});
+      // Publish a complete collection as soon as one style is ready.
+      // Pending fragments remain artwork previews only.
+      const entry=existing||row.mixes.at(-1);
+      if(entry.pending && entry.tracks.length>=MIX_TARGET && uniqueSongs(entry.tracks).length>=MIX_TARGET){
+        entry.pending=false;
+      }
       if(!published)publish();
       else if(!timer)timer=setTimeout(()=>publish(),450);
     };
@@ -131,7 +138,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       unsubscribe();
       controllers.forEach(c=>c.abort());
     };
-    if(localOnly || (cached && remote.length && !nonce))return cleanup;
+    if(localOnly || (cached && remote.some(r=>r.mixes.some(m=>m.tracks.length>=MIX_TARGET)) && !nonce))return cleanup;
     const safety=setTimeout(()=>{if(alive())store.setHomeLoading(false);},30000);
     (async()=>{
       try{
@@ -190,6 +197,16 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
           // the user's featured selection before the persisted three-day cycle.
           const expanded=await deepRecommendationRowsAsync(catalog,onboardPrefs,mixCycle,{familiarTracks},()=>!alive());
           if(!alive()||!expanded)return;
+          // Keep coherent artist and genre collections when the stricter
+          // ten-artist rule for a balanced mix cannot be satisfied.
+          const complete=rows.map(r=>({...r,mixes:r.mixes.map(m=>({
+            ...m,pending:false,tracks:fullSelection(m.tracks),
+          })).filter(m=>m.tracks.length===MIX_TARGET)})).filter(r=>r.mixes.length);
+          for(const row of complete){
+            const target=expanded.find(r=>r.section===row.section);
+            if(!target)expanded.push(row);
+            else for(const mix of row.mixes)if(!target.mixes.some(m=>m.label===mix.label))target.mixes.push(mix);
+          }
           rows.splice(0,rows.length,...expanded,...savedExtra);
           publish(true);
         }
@@ -219,7 +236,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
     },0);
     let cursor=Math.min(later.length,savedPages*12),page=savedPages,busy=false,disposed=false;
     const controllers=new Set();
-    const loadMore=async()=>{
+    const loadMore=async(event)=>{
       if(busy||disposed)return;
       busy=true;
       let added=false;
@@ -227,30 +244,39 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       const fresh=[];
       await pool(batch,4,async artist=>{
         const controller=new AbortController();controllers.add(controller);
+        const timeout=setTimeout(()=>controller.abort(),10000);
         try{
           const result=await api.search(artist.name,controller.signal);
           const key=artistIdentity(artist.name);
           const tracks=dedupeByTitle(result.map(normalizeTrack).filter(t=>artistIdentity(t.artist)===key)).slice(0,10);
           fresh.push(...tracks);
-        }catch{/* partial catalog failure */}finally{controllers.delete(controller);}
+        }catch{/* partial catalog failure */}finally{clearTimeout(timeout);controllers.delete(controller);}
       });
       const current=useLibraryStore.getState().homeRows;
-      const radioPool=dedupeByTitle(current.filter(r=>r.section==='El sonido que elegiste').flatMap(r=>r.mixes).flatMap(m=>m.tracks));
+      const source=current.filter(r=>r.section==='El sonido que elegiste');
+      const onScreen=Array.isArray(event?.detail?.tracks)?event.detail.tracks.slice(0,250):[];
+      const radioPool=dedupeByTitle([...onScreen,...(source.length?source:current).flatMap(r=>r.mixes).flatMap(m=>m.tracks)]);
+      const radios=[];
       if(!disposed&&fresh.length<80&&radioPool.length){
         const seeds=Array.from({length:4},(_,i)=>radioPool[(page*17+i*Math.max(1,Math.floor(radioPool.length/4)))%radioPool.length]);
         await pool(seeds,2,async seed=>{
           const controller=new AbortController();controllers.add(controller);
-          try{fresh.push(...(await api.radio(seed.id,50,controller.signal)).map(normalizeTrack).filter(t=>t?.id&&t.title));}
+          const timeout=setTimeout(()=>controller.abort(),12000);
+          try{
+            const hits=(await api.radio(seed.id,100,controller.signal)).map(normalizeTrack).filter(t=>t?.id&&t.title);
+            fresh.push(...hits);
+            radios.push({seed,hits});
+          }
           catch{/* a failed radio source does not erase search results */}
-          finally{controllers.delete(controller);}
+          finally{clearTimeout(timeout);controllers.delete(controller);}
         });
       }
       page++;
       if(!disposed&&fresh.length){
-        const existing=new Set(current.flatMap(r=>r.mixes).flatMap(m=>m.tracks).map(t=>t.id));
+        const existing=new Set([...onScreen,...current.flatMap(r=>r.mixes).flatMap(m=>m.tracks)].map(t=>t.id));
         const novel=dedupeByTitle(fresh).filter(t=>!existing.has(t.id));
         const catalog=dedupeByTitle([...novel,...current.flatMap(r=>r.mixes).flatMap(m=>m.tracks)]);
-        const names=[...new Set([...novel,...catalog].map(t=>t.artist))];
+        const names=[...new Set([...novel,...catalog].map(t=>t.artist))].slice(0,48);
         const novelIds=new Set(novel.map(t=>t.id));
         const mixes=[];
         for(const [i,name] of names.entries()){
@@ -268,10 +294,16 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
             }
           }
         }
-        if(!disposed&&mixes.length>=8){
+        for(const {seed,hits} of radios){
+          const related=new Set([seed,...hits].map(t=>artistIdentity(t.artist)));
+          const tracks=fullSelection([...hits,...radioPool.filter(t=>related.has(artistIdentity(t.artist)))],seed);
+          if(tracks.length===MIX_TARGET && tracks.filter(t=>novelIds.has(t.id)).length>=5 &&
+            !mixes.some(m=>m.label==='Radio de '+seed.artist))mixes.push({label:'Radio de '+seed.artist,tracks});
+        }
+        if(!disposed&&mixes.length){
           mixes.flatMap(m=>m.tracks).forEach(cacheTrack);
           const sectionNo=current.filter(r=>/^Más por descubrir \d+$/.test(r.section)).length+1;
-          const next=[...current,{section:'Más por descubrir '+sectionNo,mixes}];
+          const next=[...useLibraryStore.getState().homeRows,{section:'Más por descubrir '+sectionNo,mixes}];
           useLibraryStore.getState().setHomeRows(next);
           if(current.length<8)saveFeedCache(next,baseProfile+':cycle:'+mixCycle);
           added=true;
@@ -282,6 +314,6 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
     };
     window.addEventListener('velocity:feed-more',loadMore);
     return()=>{disposed=true;controllers.forEach(c=>c.abort());window.removeEventListener('velocity:feed-more',loadMore);};
-  },[authed,account,preferenceKey(onboardPrefs),offline,mixCycle]);
+  },[authed,account,preferenceKey(onboardPrefs),offline,mixCycle,nonce]);
 }
 export default useHomeFeed;
