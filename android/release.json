@@ -1,8 +1,8 @@
 {
-  "version": "3.46.0",
+  "version": "3.46.1",
   "notes": [
-    "Carátulas y colores del álbum en los controles de Android.",
-    "Busca versiones desde Perfil y descarga en segundo plano, también solo por Wi-Fi.",
-    "Velocity verifica el archivo y la firma antes de instalar."
+    "La cola de streaming puede avanzar aunque Android suspenda la interfaz.",
+    "Carátulas y controles de reproducción en la notificación y la pantalla de bloqueo.",
+    "Actualizaciones verificadas desde Perfil, con descarga en segundo plano y opción de solo Wi-Fi."
   ]
 }

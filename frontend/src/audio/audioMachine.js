@@ -60,6 +60,19 @@ export function reduce(state, event) {
   let next = state;
 
   switch (event.type) {
+    case 'NATIVE_ADOPT': {
+      // An already playing native stream is authoritative. Synchronizing its
+      // clock must never issue a second play, clearSrc or network request.
+      if (state.trackId !== event.from || !event.track?.id || !canStartPlayback(state)) break;
+      const position = Math.max(0, Number(event.position) || 0);
+      next = { ...state, trackId:event.track.id, intent:event.paused ? 'pause' : 'play',
+        livePosition:position, sessionPosition:null, yieldTrackId:null, yieldPosition:null,
+        srcStatus:'ready' };
+      push(effects, {type:'syncReact', patch:{track:event.track, time:position,
+        duration:event.duration, playSrc:event.track.url, playing:!event.paused,
+        mediaInterrupted:false, loadingAudio:!!event.buffering}});
+      break;
+    }
     case 'HYDRATE': {
       const position = Number(event.position) || 0;
       const trackId = event.trackId ? String(event.trackId) : null;

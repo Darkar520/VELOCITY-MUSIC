@@ -196,7 +196,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStart() { super.onStart(); visible = true; }
-    @Override protected void onResume() { super.onResume(); updates.resume(); }
+    static boolean foreground() {
+        MainActivity owner = current.get();
+        return owner != null && owner.visible;
+    }
+
+    @Override protected void onResume() { super.onResume(); updates.resume(); PlaybackService.synchronizeQueue(); }
     @Override protected void onPause() { updates.pause(); super.onPause(); }
     // The service owns audio. Keep queue changes and signed URL retries active.
     @Override protected void onStop() { visible = false; super.onStop(); }

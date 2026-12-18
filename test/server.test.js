@@ -217,6 +217,22 @@ test('GET /api/stream-sign requiere JWT y devuelve exp+sig', async () => {
   assert.ok(res.body.sig.length > 10);
 });
 
+test('Android queue signing requires a session, limits batch size and never resolves unrelated tracks', async () => {
+  let resolved = false;
+  const app = buildTestApp({extractorImpl:async () => {resolved=true;}});
+  const endpoint = '/api/stream-sign/queue';
+  const song = {id:'abcdefghijk',title:'A',artist:'B',quality:'high',durationSeconds:184};
+  await request(app).post(endpoint).send({tracks:[song]}).expect(401);
+  const token = await loginToken(app,'queue-sign@example.com');
+  const sign = tracks => request(app).post(endpoint).set('Authorization','Bearer '+token).send({tracks});
+  for (const batch of [[],Array(33).fill(song),[null],[{...song,title:'A\nB'}]]) await sign(batch).expect(400);
+  const res = await sign([song,{...song,id:'lmnopqrstuv'}]).expect(200);
+  assert.equal(res.headers['cache-control'],'no-store');
+  assert.equal(res.body.signatures.length,2);
+  assert.notEqual(res.body.signatures[0].sig,res.body.signatures[1].sig);
+  assert.equal(resolved,false);
+});
+
 test('GET /api/playback/prepare autentica, resuelve y firma antes de devolver la fuente', async () => {
   let receivedOptions;
   let receivedParams;

@@ -20,6 +20,7 @@ public final class PlaybackService extends Service {
     private final Runnable expire = () -> stopSelf();
     private MediaSession session;
     private NativePlayer player;
+    private NativeQueue queue;
     private static final java.util.ArrayDeque<JSONObject> pending = new java.util.ArrayDeque<>();
     private PowerManager.WakeLock cpu;
     private String lastTitle, lastArtist;
@@ -39,7 +40,7 @@ public final class PlaybackService extends Service {
         try {
             JSONObject event = new JSONObject(data);
             if (event.has("op")) {
-                if (instance != null) instance.player.command(event);
+                if (instance != null) instance.command(event);
                 else if (visible && pending.size() < 32) {
                     if ("open".equals(event.optString("op"))) {
                         pending.clear();
@@ -50,6 +51,7 @@ public final class PlaybackService extends Service {
                 return;
             }
             String state = event.getString("state");
+            if (instance != null && instance.queue.detached() && !"stop".equals(state)) return;
             if ("stop".equals(state)) {
                 pending.clear();
                 context.stopService(new Intent(context, PlaybackService.class));
@@ -78,14 +80,15 @@ public final class PlaybackService extends Service {
             handler.removeCallbacks(expire);
             handler.postDelayed(expire, 120000L);
         });
+        queue = new NativeQueue(this, player);
         session = new MediaSession(this, "Velocity Music");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { MainActivity.control("play"); }
-            @Override public void onPause() { player.pause(); MainActivity.control("pause"); }
-            @Override public void onStop() { MainActivity.control("stop"); stopSelf(); }
-            @Override public void onSkipToNext() { MainActivity.control("nexttrack"); }
-            @Override public void onSkipToPrevious() { MainActivity.control("previoustrack"); }
-            @Override public void onSeekTo(long ms) { MainActivity.control("seek:" + Math.max(0, ms)); }
+            @Override public void onPlay() { transport("play"); }
+            @Override public void onPause() { transport("pause"); }
+            @Override public void onStop() { transport("stop"); }
+            @Override public void onSkipToNext() { transport("nexttrack"); }
+            @Override public void onSkipToPrevious() { transport("previoustrack"); }
+            @Override public void onSeekTo(long ms) { transport("seek:" + Math.max(0, ms)); }
         });
         session.setSessionActivity(openApp());
         session.setActive(true);
@@ -96,11 +99,38 @@ public final class PlaybackService extends Service {
         String data = intent == null ? null : intent.getStringExtra("event");
         if (data != null) {
             try { publish(new JSONObject(data)); } catch (JSONException invalid) { stopSelf(); }
-            while (!pending.isEmpty()) player.command(pending.remove());
+            while (!pending.isEmpty()) command(pending.remove());
         } else if (intent != null && intent.getAction() != null && lastTitle != null) {
-            MainActivity.control(intent.getAction());
+            transport(intent.getAction());
         } else stopSelf();
         return START_NOT_STICKY;
+    }
+
+    static void synchronizeQueue() {
+        if (instance != null) instance.queue.synchronize();
+    }
+
+    void nativeEvent(JSONObject packet) {
+        if (!queue.receive(packet)) MainActivity.control(packet.toString());
+    }
+
+    void interrupted() {
+        if (!queue.transport("pause")) MainActivity.control("pause");
+    }
+
+    private void command(JSONObject packet) {
+        if (!queue.command(packet)) player.command(packet);
+    }
+
+    private void transport(String action) {
+        if ("stop".equals(action)) {
+            player.pause();
+            MainActivity.control("stop");
+            stopSelf();
+        } else if (!queue.transport(action)) {
+            if ("pause".equals(action)) player.pause();
+            MainActivity.control(action);
+        }
     }
 
     private PendingIntent openApp() {
@@ -138,7 +168,7 @@ public final class PlaybackService extends Service {
         return changed || artwork != null;
     }
 
-    private void publish(JSONObject event) {
+    void publish(JSONObject event) {
         String title = event.optString("title", "Velocity Music");
         String artist = event.optString("artist", "");
         long duration = Math.max(0, event.optLong("duration"));
@@ -196,6 +226,7 @@ public final class PlaybackService extends Service {
     @Override public void onDestroy() {
         instance = null;
         pending.clear();
+        queue.close();
         player.close();
         handler.removeCallbacks(expire);
         if (cpu.isHeld()) cpu.release();

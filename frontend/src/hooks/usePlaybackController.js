@@ -19,6 +19,7 @@ import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '.
 import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioContinuity.js';
 import { runAudioEffects, bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
+import { useAndroidQueue } from './useAndroidQueue.js';
 
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
 import { usePlayerStore } from '../store/playerStore.js';
@@ -127,7 +128,7 @@ export function usePlaybackController(deps) {
     // llegan al límite anti-cascada y detienen la reproducción (bug stuck-0:00).
     playErrorRef: playErrorRefDep,
     consecutiveFailsRef: consecutiveFailsRefDep,
-    playbackMode = 'auto', prebufferMode = 'current',
+    playbackMode = 'auto', prebufferMode = 'current', autoplay = true, repeat = false,
   } = deps;
 
   const effectCtxRef = useRef({});
@@ -562,6 +563,10 @@ export function usePlaybackController(deps) {
       downloads, automatic, temporary: temporaryDownloadRef.current, known: trackById,
     });
   }, [shuffle]);
+
+  useAndroidQueue({audioRef, trackId:track?.id, queue, playing, autoplay, repeat, shuffle,
+    quality:QUALITY_MAP[quality] || 'high', downloaded, backendDown, account, selectNext,
+    streamParamsFor, dispatchAudio, getMachine, effectCtxRef});
 
   const prefetchNext = useCallback((currentId, ids, qParam) => {
     const queueIds = Array.isArray(ids) ? ids : [];
