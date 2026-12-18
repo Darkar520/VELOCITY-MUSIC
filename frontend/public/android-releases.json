@@ -1,0 +1,42 @@
+{
+  "releases": [
+    {
+      "version": "3.46.1",
+      "size": 271180,
+      "sha256": "14388853588818a661579f687e300992ea323418064a1dea51e378ce14f6e500",
+      "native": "8f4cf5ebe4b2a9715a4fd5fa294e1614281b627c16bdf6582fa82269fa393d05",
+      "notes": [
+        "La cola de streaming puede avanzar aunque Android suspenda la interfaz.",
+        "Carátulas y controles de reproducción en la notificación y la pantalla de bloqueo.",
+        "Actualizaciones verificadas desde Perfil, con descarga en segundo plano y opción de solo Wi-Fi."
+      ]
+    },
+    {
+      "version": "3.46.0",
+      "size": 267084,
+      "sha256": "ab005a640c03d45c347dd7aa0fb955e5718c3a7c9517cdeb6c4a44549be89c6c",
+      "native": "6a459ce9072ad5d1965e6c61f50be3a55651760f16dfd0c107bc939a25a16502",
+      "notes": [
+        "Carátulas y colores del álbum en los controles de Android.",
+        "Busca versiones desde Perfil y descarga en segundo plano, también solo por Wi-Fi.",
+        "Velocity verifica el archivo y la firma antes de instalar."
+      ]
+    },
+    {
+      "version": "3.45.1",
+      "size": 258889,
+      "sha256": "8bde1951ac694e120184fb198b2a7bc18d343e33ad6e18cd3a8e7f9671e1632a",
+      "notes": [
+        "Reproducción nativa y retorno a Velocity después de iniciar sesión con Google."
+      ]
+    },
+    {
+      "version": "3.45.0",
+      "size": 250698,
+      "sha256": "ef2a61ee00ddd2496ba9d137b15a4352e0d50fe06471b244bb324c917b395680",
+      "notes": [
+        "Primera versión de Velocity Music para Android."
+      ]
+    }
+  ]
+}

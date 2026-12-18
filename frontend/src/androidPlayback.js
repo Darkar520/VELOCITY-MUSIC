@@ -1,7 +1,28 @@
 import { installPlatform } from './installPlatform.js';
 import { canStartPlayback } from './audio/audioMachine.js';
+import { androidCode } from '../../shared/androidUpdates.js';
+import { installedVersion } from './androidUpdates.js';
+import { loadAndroidArtwork } from './androidArtwork.js';
 
 let port, onAction, snapshot, output;
+let artwork, generation = 0;
+
+export function bindAndroidArtwork(id, cover, manual) {
+  if (androidCode(installedVersion()) < androidCode('3.46.0')) return null;
+  const key = ++generation;
+  artwork = { id, key };
+  // Wait until the playback observer for this track replaces the old snapshot.
+  if (id) queueMicrotask(() => { if (artwork?.key === key) send(); });
+  const cancel = loadAndroidArtwork(cover, manual, art => {
+    if (artwork?.key !== key) return;
+    artwork.image = art;
+    send();
+  });
+  return () => {
+    cancel();
+    if (artwork?.key === key) artwork = null;
+  };
+}
 export function connectOutput(device) {
   output = device;
   if (port) device.ready();
@@ -64,7 +85,20 @@ export function bindAndroidControls(actions) {
 
 export function observeAndroidPlayback(store, el) {
   if (!el || installPlatform() !== 'native') return;
-  snapshot = () => playbackSnapshot(store.getState(), el);
+  let previousImage, previousState;
+  snapshot = () => {
+    const state = store.getState();
+    const packet = playbackSnapshot(state, el);
+    if (artwork && state.track?.id === artwork.id && packet.state !== 'stop') {
+      packet.artKey = artwork.key;
+      if (artwork.image && (previousImage !== artwork.image || previousState !== packet.state)) {
+        Object.assign(packet, artwork.image);
+      }
+      previousImage = artwork.image;
+      previousState = packet.state;
+    }
+    return packet;
+  };
   const events = ['play','playing','waiting','pause','ended','seeked','loadedmetadata','error'];
   let last = 0;
   const progress = () => {

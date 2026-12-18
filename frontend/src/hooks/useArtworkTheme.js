@@ -134,7 +134,7 @@ export function paletteFromPixels(data) {
   return { ambient, accent, accent2, vars, colorGlow };
 }
 
-function sampleArtwork(image) {
+export function sampleArtwork(image) {
   try {
     const canvas = document.createElement('canvas');
     const size = 32;

@@ -279,6 +279,17 @@ export const api = {
   // URL base del proxy (sin firma). Preferir ensureStreamUrl para <audio>/descargas.
   // quality: 'high' | 'medium' | 'low' (mapeado desde la preferencia del usuario)
   // stream: URL directa (opcional, para SoundCloud/fuentes sin resolución).
+  async signQueue(tracks, signal) {
+    const params = tracks.map(t => ({ ...t, artist:t.artist.trim(), title:t.title.trim(),
+      quality:compatiblePlaybackQuality(t.quality) }));
+    const response = await networkRequest('/api/stream-sign/queue', {
+      method:'POST', signal, headers:{...authHeaders(), 'Content-Type':'application/json'},
+      body:JSON.stringify({tracks:params}),
+    });
+    const {signatures} = await jsonOrThrow(response,signal);
+    if (!signatures || signatures.length !== params.length) throw Error('Firma de cola incompleta');
+    return params.map((track,i) => new URL(this.buildSignedStreamUrl({...track,...signatures[i]}),location.href).href);
+  },
   streamUrl({ artist, title, id, quality, stream, durationSeconds }) {
     quality = compatiblePlaybackQuality(quality);
     const params = new URLSearchParams();

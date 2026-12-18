@@ -2,6 +2,11 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
 
+/android-releases.json
+  Cache-Control: no-store
+  Content-Type: application/json
+  X-Content-Type-Options: nosniff
+
 /downloads/*
   Content-Type: application/vnd.android.package-archive
   Content-Disposition: attachment

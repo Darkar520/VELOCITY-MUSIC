@@ -1,5 +1,24 @@
 # Trazabilidad de errores de audio (anti-regresión)
 
+### Android 3.46.1 · Cola de streaming con la interfaz suspendida
+
+El decodificador puede llegar al final mientras la interfaz deja de ejecutar callbacks. El servicio acepta una lista acotada de URL firmadas para el identificador de reproducción activo. Solo toma el control al avanzar en segundo plano y confirma con la interfaz la pista y posición al regresar. Una lista completa puede volver al inicio. Una lista parcial de 32 elementos o interrumpida por una descarga local termina al agotar las autorizaciones disponibles. Al pausar o perder el foco de audio se cancela el reintento pendiente.
+
+Prueba reproducible en un teléfono con pantalla encendida, con el APK de QA y un servidor de prueba accesible por USB.
+
+1. Servir cuatro WAV silenciosos de 110, 24, 22 y 100 segundos por HTTP. Usar identificadores distintos y ningún archivo descargado. Iniciar el primero y salir a Inicio. Mantener la actividad oculta durante los tres cambios.
+2. Registrar por separado las peticiones al proxy, los eventos de WebView y la pista, posición y estado de la sesión de Android. Una petición de preparación por sí sola no demuestra que se reproduzca el audio. Exigir una nueva petición de audio y progreso de posición en cada pista.
+3. Comparar con una compilación sin cola nativa y repetir con canciones reales para separar suspensión de la interfaz y errores del proveedor. Controlar por separado pausa, pérdida de foco, final tardío del recurso anterior, descarga local intercalada y reproducción automática deshabilitada.
+4. Volver durante una pista y verificar el mismo identificador y posición sin otra apertura del flujo. Repetir la prueba de bloqueo de pantalla por separado. Los WAV por USB aíslan el cambio de pista y no miden calidad de Wi-Fi o datos móviles.
+
+### Android · Fin de pista en streaming
+
+Una configuración anterior sin el campo autoplay conserva la reproducción automática. El valor false explícito sigue deteniendo la cola. La confirmación ended nativa tiene prioridad. Si el reloj avanzó y queda inmóvil en los últimos 650 ms durante 3,5 s, el adaptador de Android cierra esa pista mediante el mismo evento. La ventana cubre el muestreo de 500 ms del reproductor. Pausa, salto, cambio de recurso y búsqueda cancelan la observación. El mecanismo excluye audios locales y pistas de menos de dos segundos. No se reanuda el audio desde el detector.
+
+### Android 3.46.0 · Carátulas de la sesión
+
+La notificación y MediaSession comparten una miniatura cuadrada de hasta 384 px y la paleta del reproductor. Al cambiar de pista se invalida la imagen anterior, incluso si coincide el título. La portada llega por el canal de metadatos y nunca inicia ni reanuda la reproducción. Probar una portada remota, una local sin red, un salto con carga pendiente y un archivo ausente. Revisar en el dispositivo la notificación y la sesión por separado. El sistema controla el color y la visibilidad al bloquear.
+
 Documento vivo. **Antes de tocar reproducción en background**, lee esto y
 actualiza la tabla si introduces un cambio.
 

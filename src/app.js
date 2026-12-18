@@ -838,6 +838,23 @@ export function createApp(deps = {}) {
       return res.json({ exp, sig });
     });
 
+    // Sign only the playback parameters. Resolving every item here would
+    // compete with the current song and exhaust short-lived provider URLs.
+    app.post('/api/stream-sign/queue', requireAuth, streamSignLimiter, (req, res) => {
+      const tracks = req.body?.tracks;
+      if (!Array.isArray(tracks) || !tracks.length || tracks.length > 32 ||
+          tracks.some(t => !t || !['artist','title','id','quality'].every(k =>
+            typeof t[k] === 'string' && t[k].trim() && t[k].length <= 250 && !/[\r\n]/.test(t[k])) ||
+            (t.stream != null && (typeof t.stream !== 'string' || t.stream.length > 1500 || /[\r\n]/.test(t.stream))))) {
+        return res.status(400).json({error:'Cola inválida.'});
+      }
+      const signatures = tracks.map(t => signStreamParams({
+        artist:t.artist.trim(), title:t.title.trim(), id:t.id.trim(), quality:t.quality.trim(),
+        stream:t.stream?.trim() || undefined, ...trackDuration(t),
+      }, streamSecret));
+      res.set('Cache-Control','no-store').json({signatures});
+    });
+
     // Prepara reproducción: resuelve antes de arrancar <audio> y solo firma
     // una pista con fuente real. A diferencia de /api/stream-sign, expone una
     // causa tipada si yt-dlp no logra resolverla, evitando spinners sin fin.

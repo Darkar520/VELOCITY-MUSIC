@@ -34,6 +34,7 @@ import { usePlaybackController } from './hooks/usePlaybackController.js';
 import { useAppUpdate } from './hooks/useAppUpdate.js';
 import { useMediaSession } from './hooks/useMediaSession.js';
 import { InstallOffer } from './components/InstallOffer.jsx';
+import { AndroidUpdates } from './components/AndroidUpdates.jsx';
 import { AudioEndpoint } from './audio/AudioEndpoint.jsx';
 import { useAudioErrorRecovery } from './hooks/useAudioErrorRecovery.js';
 import { useAudioElement } from './hooks/useAudioElement.js';
@@ -192,7 +193,8 @@ export default function App() {
   const [eq, setEq] = usePersisted('velocity.eq', 'waves');
   const [lyricOffset, setLyricOffset] = usePersisted('velocity.lyricOffset', 0);
   const {recentSearches, addSearch, removeSearch} = useSearchHistory(authed ? cacheIdentity(email || '', getToken()) : '');
-  const [settings, setSettings] = usePersisted('velocity.settings', { autoplay:true, normalize:false });
+  const [savedSettings, setSettings] = usePersisted('velocity.settings', { autoplay:true, normalize:false });
+  const settings = useMemo(() => ({ autoplay:true, normalize:false, ...savedSettings }), [savedSettings]);
   // Preferencias de onboarding: artistas/géneros elegidos al inicio para
   // arrancar con un feed 100% personalizado desde el día 1.
   const [onboardPrefs, setOnboardPrefs] = useOnboardPreferences(email, authed);
@@ -321,6 +323,7 @@ export default function App() {
     nextTrackActionRef, prevTrackActionRef, sessionResumeRef,
     systemPausedRef, interruptPositionRef, interruptTrackIdRef,
     quality, playbackMode, prebufferMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
+    autoplay: settings.autoplay, repeat,
     setTrack, setPlaying, setTime, setPlaySrc, setLoadingAudio, setMediaInterrupted,
     setQueue, setRecent, setPlayingFrom, showToast, recordPlayStat, setMediaSessionState,
     playErrorRef, consecutiveFailsRef, audioRecoveryRef,
@@ -805,6 +808,7 @@ export default function App() {
   const audioEl = (
     <>
     <InstallOffer account={cacheIdentity(email || '', getToken())} standalone={isStandalone} offline={backendDown} />
+    <AndroidUpdates playing={playing} />
     <AudioEndpoint audioRef={audioRef}
       onTimeUpdate={audioHandlers.onTimeUpdate}
       onLoadedMetadata={audioHandlers.onLoadedMetadata}

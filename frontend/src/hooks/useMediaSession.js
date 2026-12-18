@@ -5,7 +5,7 @@ import { bestCoverFor } from '../catalog.js';
 import { hiResCover } from '../helpers.js';
 import { mediaSessionPlaybackState } from '../audioContinuity.js';
 import { usePlayerStore } from '../store/playerStore.js';
-import { bindAndroidControls, observeAndroidPlayback } from '../androidPlayback.js';
+import { bindAndroidArtwork, bindAndroidControls, observeAndroidPlayback } from '../androidPlayback.js';
 
 export function useMediaSession({
   track, playing, dur, vol, mediaInterrupted, interruptPositionRef,
@@ -28,6 +28,8 @@ export function useMediaSession({
   };
 
   useEffect(() => {
+    const unbind = bindAndroidArtwork(track?.id, cover, manual);
+    if (unbind) return unbind;
     const session = navigator.mediaSession;
     if (!session) return;
     if (!track) { try { session.metadata = null; } catch {} return; }

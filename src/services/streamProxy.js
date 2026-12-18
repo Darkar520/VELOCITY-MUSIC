@@ -634,7 +634,7 @@ export function createStreamProxyHandler({
               invalidateOnFailure: Boolean(secondBlock && resolved.fromCache),
             }), remainingStartupMs(), abortResolve,
           );
-          if (!targetUrl) return {kind:'resolveError',status:503};
+          if (!targetUrl) return {kind:'resolveError',status:503,retryable:plan.kind === 'full'};
         }
       } catch (err) {
         return { kind: 'resolveError', status: err && err.status ? err.status : 502 };
@@ -711,7 +711,13 @@ export function createStreamProxyHandler({
     // 1er intento con caché. Si el upstream falla (URL de audio expirada/403) o
     // hay error de red, se reintenta UNA vez re-resolviendo con URL fresca.
     let r = await attempt(false);
-    if (!res.destroyed && remainingStartupMs() > 0 && (r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
+    // A valid first block does not guarantee the complete source is usable.
+    // Only restart from byte zero and share the original request deadline.
+    // Never join bytes from two encodings or retry an explicit denial.
+    const retryResolution = r.kind === 'resolveError' && r.status === 503 && r.retryable === true
+      && (plan.kind === 'full' || /^bytes=0-/i.test(plan.range || '')) && remainingStartupMs() >= 1500;
+    if (!res.destroyed && !res.headersSent && !req.aborted && remainingStartupMs() > 0 &&
+        (retryResolution || r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
       r = await attempt(true);
     }
 

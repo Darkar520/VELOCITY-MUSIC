@@ -1,0 +1,43 @@
+.vm-check-update {
+  width: 100%; display: grid; gap: 6px; text-align: left; color: inherit;
+  font: inherit; background: transparent; padding: 6px 0; border: 0;
+}
+.vm-check-update span { font-size: 13px; opacity: .76; }
+.vm-updates {
+  color-scheme: dark;
+  --mint: #a7f3d4;
+  color: #f4fbf9; background: radial-gradient(ellipse at top right, #184339, transparent 52%), #10171b;
+  margin: auto; padding: 24px; width: min(410px, calc(100vw - 28px)); box-sizing: border-box;
+  border: 1px solid #b4f7df30; border-radius: 26px; box-shadow: 0 20px 80px #0009;
+  max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; text-align: left;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.vm-updates::backdrop { background: #020609b8; backdrop-filter: blur(10px); }
+.vm-updates-brand, .vm-updates-version, .vm-updates label {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.vm-updates-brand img { border-radius: 13px; }
+.vm-updates-brand small { color: #b3c6c3; display: block; }
+.vm-updates h2 { font-size: 25px; line-height: 1.16; letter-spacing: -.8px; margin: 24px 0 8px; }
+.vm-updates-version { color: var(--mint); font-weight: 700; }
+.vm-updates-version span { font-size: 12px; background: #caffed12; padding: 4px 10px; border-radius: 20px; }
+.vm-updates ul { padding: 0 0 0 19px; margin: 14px 0; }
+.vm-updates li { color: #dceae6; margin: 7px 0; }
+.vm-updates li::marker { color: var(--mint); }
+.vm-updates p { color: #c8dad5; margin: 14px 0; }
+.vm-updates [role=alert] { color: #ffc2a7; }
+.vm-updates details { border-block: 1px solid #ffffff17; margin: 18px 0 12px; }
+.vm-updates summary { cursor: pointer; padding: 13px 0; color: #becdcb; font-weight: 600; }
+.vm-updates label { min-height: 46px; cursor: pointer; }
+.vm-updates input { width: 22px; height: 22px; accent-color: var(--mint); }
+.vm-updates progress { width: 100%; height: 9px; accent-color: var(--mint); }
+.vm-updates button, .vm-updates a {
+  display: grid; place-items: center; width: 100%; min-height: 46px; text-decoration: none;
+  border: 0; color: inherit; background: transparent; border-radius: 15px; cursor: pointer;
+  font: inherit; font-weight: 650; padding: 0; box-sizing: border-box;
+}
+.vm-updates .vm-updates-action { background: var(--mint); color: #10201b; margin-top: 12px; min-height: 50px; }
+.vm-updates .vm-updates-action:disabled { opacity: .55; cursor: default; }
+.vm-updates .vm-updates-later { margin-top: 6px; color: #d8e4e0; }
+.vm-updates .vm-updates-link { font-size: 13px; color: var(--mint); }
+.vm-updates-brand button { width: 44px; border-radius: 50%; font-size: 24px; background: #ffffff0d; margin-left: auto; }

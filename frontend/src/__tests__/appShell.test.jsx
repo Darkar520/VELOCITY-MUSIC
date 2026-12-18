@@ -470,7 +470,8 @@ describe('App shell — flujos críticos', () => {
   });
 
   // ── Fin de pista: nunca espera a la red (pantalla bloqueada) ─────────────
-  it('onEnded avanza a la siguiente de la cola sin llamar a la red', async () => {
+  it.each([null, {normalize:false}])('onEnded avanza a la siguiente de la cola sin llamar a la red con preferencias %j', async preferences => {
+    if (preferences) localStorage.setItem('velocity.settings', JSON.stringify(preferences));
     const { a, b } = seedTracks();
     const { container } = render(<App />);
     await act(async () => {
