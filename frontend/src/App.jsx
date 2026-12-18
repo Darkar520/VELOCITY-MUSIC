@@ -323,6 +323,7 @@ export default function App() {
     nextTrackActionRef, prevTrackActionRef, sessionResumeRef,
     systemPausedRef, interruptPositionRef, interruptTrackIdRef,
     quality, playbackMode, prebufferMode, backendDown, downloaded, track, playing, vol, queue, shuffle,
+    autoplay: settings.autoplay, repeat,
     setTrack, setPlaying, setTime, setPlaySrc, setLoadingAudio, setMediaInterrupted,
     setQueue, setRecent, setPlayingFrom, showToast, recordPlayStat, setMediaSessionState,
     playErrorRef, consecutiveFailsRef, audioRecoveryRef,

@@ -68,10 +68,23 @@ export class AndroidAudio extends EventTarget {
   load() { /* Native buffers on play, never during silent session restoration. */ }
   emit(name) { this.dispatchEvent(new Event(name)); }
   command(op, values) { return this.send({op, serial:this.serial, ...values}); }
+  planQueue(entries, repeat, adopt, wrap = false) {
+    this.plan = entries ? { entries, repeat, adopt, wrap, covers:new Map() } : null;
+    if (this.started) this.command('plan',{entries:entries || [],repeat:!!repeat,wrap});
+  }
+  planCover(id, art) {
+    if (!this.plan) return;
+    this.plan.covers.set(id,art);
+    if (this.started) this.command('cover',{id,...art});
+  }
   ready() {
     if (this.paused || this.started || !this.source) return;
     const local = this.source.startsWith('blob:');
     this.started = this.command('open',{url:local ? 'offline' : this.currentSrc,volume:this.level,ms:Math.round(this.position * 1000)});
+    if (this.started && this.plan && !local) {
+      this.command('plan',{entries:this.plan.entries,repeat:this.plan.repeat,wrap:this.plan.wrap});
+      this.plan.covers.forEach((art,id) => this.command('cover',{id,...art}));
+    }
     if (this.started && local) this.transfer(this.serial);
   }
   async transfer(serial) {
@@ -139,7 +152,24 @@ export class AndroidAudio extends EventTarget {
       this.receive({serial, event:'ended', ms:Math.round(this.duration * 1000)});
     }, END_GRACE_MS);
   }
-  receive({serial,event,ms,duration}) {
+  receive(packet) {
+    const {serial,event,ms,duration} = packet;
+    if (event === 'handoff') {
+      if (packet.from !== this.serial || !this.plan || !this.started || this.paused) return;
+      this.plan.adopt(packet, () => {
+        this.clearEnd();
+        this.serial = serial;
+        this.source = packet.url;
+        this.seeking = this.ended = false;
+        this.paused = !!packet.paused;
+        this.error = null;
+        this.readyState = packet.buffering ? 2 : 4;
+        this.position = Math.max(0, ms || 0) / 1000;
+        this.duration = Math.max(0, duration || 0) / 1000;
+        this.command('adopt');
+      });
+      return;
+    }
     if (serial !== this.serial || !this.source) return;
     if (this.ended && event !== 'expired') return;
     if (event === 'chunk') { this.transfer(serial); return; }

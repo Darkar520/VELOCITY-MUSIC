@@ -4,7 +4,11 @@ La aplicación `uk.velocitymusic.app` abre la versión web de Velocity por HTTPS
 
 ## Reproducción
 
-Desde 3.45.1, el servicio Android de tipo `mediaPlayback` abre la URL firmada de Velocity con `android.media.MediaPlayer`, decodifica la pista y gestiona el foco de audio. Las descargas se transfieren por bloques a un archivo privado temporal que se elimina al abrir su descriptor. La interfaz, las descargas y la cola siguen en WebView. Los botones de la sesión usan las acciones del reproductor. El servicio libera el bloqueo de CPU en pausa y conserva los controles durante 30 segundos. Si deja de recibir actualizaciones, expira a los dos minutos.
+Desde 3.45.1, el servicio Android de tipo `mediaPlayback` abre la URL firmada de Velocity con `android.media.MediaPlayer`, decodifica la pista y gestiona el foco de audio. Las descargas se transfieren por bloques a un archivo privado temporal que se elimina al abrir su descriptor. El servicio libera el bloqueo de CPU en pausa y conserva los controles durante 30 segundos.
+
+Desde 3.46.1, con avance automático o repetición, la interfaz entrega al servicio hasta 32 pistas de streaming mediante un único lote de firmas de `POST /api/stream-sign/queue`. La autorización de cada URL dura 23 horas. El servicio recibe los enlaces firmados sin el token de cuenta y abre el audio de cada canción al llegar su turno. La preparación de la cola termina ante una descarga local. El modo sin conexión sigue usando los archivos del dispositivo.
+
+Al terminar una pista en segundo plano el servicio puede avanzar sin esperar a WebView. Al volver a primer plano sincroniza el identificador de pista, la posición y el estado con la interfaz sin volver a abrir el flujo. La sesión multimedia recibe la carátula disponible y el color calculado por el reproductor. La apariencia final depende de la interfaz del dispositivo.
 
 ## Inicio de sesión
 
@@ -40,4 +44,4 @@ Al abrir la app o recuperarla en primer plano se consulta el historial. «Record
 
 Se comprueban tamaño, SHA-256, paquete, versión ascendente y firma de la instalación actual. Si la música está activa, pausa antes de instalar. Android puede solicitar permiso para instalar desde Velocity. Vuelve a pulsar «Instalar actualización» al regresar y confirma el diálogo del sistema. El proceso conserva el directorio de datos de la misma aplicación.
 
-Para probar sin tocar producción, compila dos APK con `-Qa`, usando `-QaVersion 3.46.1` en el segundo para simular una versión posterior a 3.46.0. Sirve el manifiesto y el APK de prueba en el host local de QA. Comprueba un archivo alterado, uno de otra identidad y la instalación válida. Retira el reenvío USB tras la prueba.
+Para probar sin tocar producción, compila dos APK con `-Qa`, usando `-QaVersion 3.46.2` en el segundo para simular una versión posterior a 3.46.1. Sirve el manifiesto y el APK de prueba en el host local de QA. Comprueba un archivo alterado, uno de otra identidad y la instalación válida. Retira el reenvío USB tras la prueba.

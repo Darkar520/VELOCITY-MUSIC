@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.46.1",
+      "size": 271180,
+      "sha256": "14388853588818a661579f687e300992ea323418064a1dea51e378ce14f6e500",
+      "native": "8f4cf5ebe4b2a9715a4fd5fa294e1614281b627c16bdf6582fa82269fa393d05",
+      "notes": [
+        "La cola de streaming puede avanzar aunque Android suspenda la interfaz.",
+        "Carátulas y controles de reproducción en la notificación y la pantalla de bloqueo.",
+        "Actualizaciones verificadas desde Perfil, con descarga en segundo plano y opción de solo Wi-Fi."
+      ]
+    },
+    {
       "version": "3.46.0",
       "size": 267084,
       "sha256": "ab005a640c03d45c347dd7aa0fb955e5718c3a7c9517cdeb6c4a44549be89c6c",

@@ -11,7 +11,7 @@ import org.json.*;
 // All callbacks run on the service looper. A released MediaPlayer can never
 // advance the next item. Bytes for signed streams go directly to Android.
 final class NativePlayer {
-    private final Context context;
+    private final PlaybackService context;
     private final AudioManager audio;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AudioAttributes attrs = new AudioAttributes.Builder()
@@ -40,7 +40,7 @@ final class NativePlayer {
         }
     };
 
-    NativePlayer(Context context, Runnable heartbeat) {
+    NativePlayer(PlaybackService context, Runnable heartbeat) {
         this.context = context;
         this.heartbeat = heartbeat;
         origin = context.getPackageName().endsWith(".qa") ? "http://127.0.0.1:43817" : "https://velocitymusic.uk";
@@ -63,9 +63,12 @@ final class NativePlayer {
                 message.put("ms", Math.max(0,player.getCurrentPosition()));
                 message.put("duration",player.getDuration());
             }
-            MainActivity.control(message.toString());
+            context.nativeEvent(message);
         } catch (JSONException | IllegalStateException ignored) { }
     }
+
+    long serial() { return serial; }
+    float volume() { return volume; }
 
     void command(JSONObject event) {
         long id = event.optLong("serial",-1);
@@ -135,7 +138,7 @@ final class NativePlayer {
         });
         p.setOnSeekCompleteListener(mp -> { if (player == mp) report("seeked"); });
         p.setOnCompletionListener(mp -> {
-            if (player != mp) return;
+            if (player != mp || !playingRequested) return;
             handler.removeCallbacks(tick);
             playingRequested = false;
             report("ended");
@@ -177,7 +180,7 @@ final class NativePlayer {
     private void interrupt() {
         if (!playingRequested) return;
         pause();
-        MainActivity.control("pause");
+        context.interrupted();
     }
 
     void pause() {
