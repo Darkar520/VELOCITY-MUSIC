@@ -1,5 +1,16 @@
 # Trazabilidad de errores de audio (anti-regresión)
 
+### Android 3.47.1 · Carátulas tardías con la interfaz suspendida
+
+La versión anterior solo preparaba cuatro imágenes y descartaba los mensajes de portada recibidos después de que Android asumiera la cola. El servicio ahora acepta imágenes de la misma cola y pista. Si no hay imagen, espera 1,2 segundos y pide solo la portada actual a `/img`, con dos reintentos a los 3 y 6 segundos de cada fallo. Un cambio de pista invalida la respuesta pendiente. El modo manual sin conexión y los recursos locales no entregan una dirección de recuperación.
+
+Prueba en un APK de QA con una sesión multimedia y la red local de pruebas en el puerto 43817.
+
+1. Publicar título, artista e identificador sin JPEG. Añadir la imagen después y comprobar `ART`, `ALBUM_ART`, `DISPLAY_ICON`, el icono de la notificación y los tres controles. Verificar que cambia la descripción y se conserva la portada al adoptar el mismo identificador con otra generación.
+2. Demorar una respuesta 1700 ms y cambiar de pista mientras está en curso. La pista nueva debe quedar sin la imagen anterior. Para otra pista devolver primero 503 y luego un JPEG válido. El avance de posición debe corresponder al tiempo transcurrido, con tolerancia de 250 ms cuando el sistema extrapola la posición.
+3. Simular la sexta pista de una cola ya asumida por el servicio. Enviar primero una imagen con otra serie de reproducción, después una de otra pista y finalmente la correcta. Solo la última debe aparecer en la sesión activa.
+4. Validar por separado la pantalla de bloqueo física con varias transiciones de streaming. Leer la sesión multimedia demuestra la entrega a Android, pero no permite confirmar por sí solo la presentación de One UI.
+
 ### Android 3.46.1 · Cola de streaming con la interfaz suspendida
 
 El decodificador puede llegar al final mientras la interfaz deja de ejecutar callbacks. El servicio acepta una lista acotada de URL firmadas para el identificador de reproducción activo. Solo toma el control al avanzar en segundo plano y confirma con la interfaz la pista y posición al regresar. Una lista completa puede volver al inicio. Una lista parcial de 32 elementos o interrumpida por una descarga local termina al agotar las autorizaciones disponibles. Al pausar o perder el foco de audio se cancela el reintento pendiente.

@@ -1,9 +1,22 @@
 import { expect, it, vi } from 'vitest';
-import { nativeOrder } from '../hooks/useAndroidQueue.js';
+import { nativeOrder, queueEntries } from '../hooks/useAndroidQueue.js';
 import { initialState, reduce } from '../audio/audioMachine.js';
 import { AndroidAudio } from '../audio/AndroidAudio.js';
 
 const item = id => ({id,artist:'Artista',title:'Tema '+id});
+
+it('supports artwork through track 32 without displacing signed playback URLs', () => {
+  const tracks = Array.from({ length:32 }, (_,i) => item('recording'+String(i).padStart(2,'0')));
+  const urls = tracks.map(t => '/api/stream-proxy?id='+t.id+'&sig=s');
+  const plan = queueEntries(tracks,urls);
+  expect(plan.every(t => t.artSource.includes('/'+t.id+'/'))).toBe(true);
+  const large = tracks.map(t => ({...t,cover:'https://i.ytimg.com/'+'x'.repeat(1900)}));
+  const longUrls = urls.map(url=>url+'&extra='+'y'.repeat(3900));
+  const bounded = queueEntries(large,longUrls);
+  expect(bounded.map(t=>t.url)).toEqual(longUrls);
+  expect(bounded.at(-1).artSource).toBeUndefined();
+  expect(JSON.stringify(bounded).length).toBeLessThan(140000);
+});
 const queue = ['A','B','C','D'];
 const order = (opts = {}) => nativeOrder(queue,'B',opts.next || 'C',opts.repeat,opts.shuffle,opts.local,item).map(t=>t.id);
 

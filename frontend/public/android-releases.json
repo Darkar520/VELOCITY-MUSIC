@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.47.1",
+      "size": 279369,
+      "sha256": "9a065acf9e52263923d289db44ee3ff90ce59abb814476437f02011f4b15222b",
+      "native": "1ef565b0928f6a71c4dc50f644abb9ee9e8122d23d770c9cebfc36fe7ea27906",
+      "notes": [
+        "Android recupera la carátula de cada canción de la cola aunque la interfaz esté suspendida.",
+        "La pantalla de bloqueo y la notificación reciben las portadas tardías y conservan la imagen al volver a la app.",
+        "Actualizaciones verificadas desde Perfil, con descarga en segundo plano y opción de solo Wi-Fi."
+      ]
+    },
+    {
       "version": "3.46.1",
       "size": 271180,
       "sha256": "14388853588818a661579f687e300992ea323418064a1dea51e378ce14f6e500",

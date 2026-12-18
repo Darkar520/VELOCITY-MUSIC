@@ -6,7 +6,23 @@ import { bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { isManualOffline } from '../store/connectionStore.js';
 import { installedVersion } from '../androidUpdates.js';
 import { androidCode } from '../../../shared/androidUpdates.js';
-import { loadAndroidArtwork } from '../androidArtwork.js';
+import { loadAndroidArtwork, nativeCoverSource } from '../androidArtwork.js';
+
+export function queueEntries(tracks, urls) {
+  const entries = tracks.map((t,i) => ({id:t.id,url:urls[i],title:t.title,artist:t.artist}));
+  // Reserve space for the command envelope. Optional art must never push a
+  // valid playback plan over PlaybackService's 140000-character limit.
+  let available = 139000 - JSON.stringify(entries).length;
+  entries.forEach((entry, i) => {
+    const artSource = nativeCoverSource(bestCoverFor(entry.id, tracks[i].cover));
+    const size = JSON.stringify({artSource}).length;
+    if (artSource && size <= available) {
+      entry.artSource = artSource;
+      available -= size;
+    }
+  });
+  return entries;
+}
 
 export function nativeOrder(queue, id, selected, repeat, shuffle, downloaded, lookup = trackById) {
   const index = queue.indexOf(id);
@@ -52,7 +68,7 @@ export function useAndroidQueue({audioRef, trackId, queue, playing, autoplay, re
     // reaches each entry. Keep credentials and local blobs inside WebView.
     api.signQueue(tracks.map(t => streamParamsFor(t,quality)),abort.signal).then(urls => {
       if (!valid()) return;
-      const entries = tracks.map((t,i) => ({id:t.id,url:urls[i],title:t.title,artist:t.artist}));
+      const entries = queueEntries(tracks,urls);
       audio.planQueue(entries,repeat, (event, apply) => {
         if (!valid()) return;
         const index = entries.findIndex(t => t.id === event.id && t.url === event.url);
