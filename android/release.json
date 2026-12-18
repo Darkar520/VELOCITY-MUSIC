@@ -1,0 +1,8 @@
+{
+  "version": "3.46.0",
+  "notes": [
+    "Carátulas y colores del álbum en los controles de Android.",
+    "Busca versiones desde Perfil y descarga en segundo plano, también solo por Wi-Fi.",
+    "Velocity verifica el archivo y la firma antes de instalar."
+  ]
+}

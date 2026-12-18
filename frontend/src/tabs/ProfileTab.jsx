@@ -1,6 +1,7 @@
 import {FeedSlot} from '../components/FeedSlot.jsx';
 import { InstallOptions } from '../components/InstallOffer.jsx';
 import { installPlatform } from '../installPlatform.js';
+import { installedVersion, openUpdates } from '../androidUpdates.js';
 import {VirtualList} from '../components/VirtualList.jsx';
 import { ConnectionSettings } from '../components/Connection.jsx';
 import React, { useState, useEffect } from 'react';
@@ -307,6 +308,14 @@ export const ProfileTab = React.memo(function ProfileTab({
         </SettingCard>
 
         <SectionHeader label="Cuenta" accent={T.accent} />
+        {installPlatform() === 'native' && (
+          <SettingCard title="Actualizaciones">
+            <button className="vm-check-update" onClick={openUpdates}>
+              <span>Velocity para Android · {installedVersion()}</span>
+              <strong style={{ color: T.accent }}>Buscar actualizaciones</strong>
+            </button>
+          </SettingCard>
+        )}
         {installPlatform() !== 'native' && (!isStandalone || installPlatform() === 'android') && (
           <SettingCard title="Aplicación">
             <InstallOptions standalone={isStandalone} canInstall={canInstall} installApp={installApp} />

@@ -1,5 +1,9 @@
 # Trazabilidad de errores de audio (anti-regresión)
 
+### Android 3.46.0 · Carátulas de la sesión
+
+La notificación y MediaSession comparten una miniatura cuadrada de hasta 384 px y la paleta del reproductor. Al cambiar de pista se invalida la imagen anterior, incluso si coincide el título. La portada llega por el canal de metadatos y nunca inicia ni reanuda la reproducción. Probar una portada remota, una local sin red, un salto con carga pendiente y un archivo ausente. Revisar en el dispositivo la notificación y la sesión por separado. El sistema controla el color y la visibilidad al bloquear.
+
 Documento vivo. **Antes de tocar reproducción en background**, lee esto y
 actualiza la tabla si introduces un cambio.
 

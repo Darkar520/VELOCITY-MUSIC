@@ -18,6 +18,7 @@ public final class MainActivity extends Activity {
     private String origin;
     private WebView web;
     private WebMessagePort channel;
+    private AppUpdates updates;
     private String pendingLogin;
     private ValueCallback<Uri[]> picker;
     private boolean visible;
@@ -28,6 +29,7 @@ public final class MainActivity extends Activity {
         current = new WeakReference<>(this);
         boolean qa = getPackageName().equals("uk.velocitymusic.app.qa");
         origin = qa ? "http://127.0.0.1:43817" : SITE;
+        updates = new AppUpdates(this, origin);
         WebView.setWebContentsDebuggingEnabled(false);
         FrameLayout frame = new FrameLayout(this);
         int background = Color.rgb(6, 10, 15);
@@ -174,6 +176,7 @@ public final class MainActivity extends Activity {
                 }
             });
             view.postWebMessage(new WebMessage("velocity-media-v1", new WebMessagePort[]{pair[1]}), Uri.parse(origin));
+            updates.connect(view);
             deliverLogin();
         }
     }
@@ -184,6 +187,7 @@ public final class MainActivity extends Activity {
     }
 
     private void disconnect() {
+        updates.disconnect();
         if (channel != null) {
             channel.close();
             channel = null;
@@ -192,6 +196,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStart() { super.onStart(); visible = true; }
+    @Override protected void onResume() { super.onResume(); updates.resume(); }
+    @Override protected void onPause() { updates.pause(); super.onPause(); }
     // The service owns audio. Keep queue changes and signed URL retries active.
     @Override protected void onStop() { visible = false; super.onStop(); }
     @Override public void onBackPressed() {

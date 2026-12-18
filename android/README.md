@@ -27,6 +27,17 @@ Con `-Qa` se usa otra identidad, el paquete `uk.velocitymusic.app.qa` y la URL d
 
 ## Publicación
 
-1. Actualiza la versión nativa en `shared/androidRelease.js` cuando cambie el APK. El código de versión es `major * 1000000 + minor * 1000 + patch`. Conserva el enlace a la última versión firmada en actualizaciones exclusivamente web.
-2. Compila y verifica la firma y el nombre del paquete. Copia únicamente el archivo `Velocity-Music-X.Y.Z.apk` firmado a `frontend/public/downloads/`, actualiza su SHA-256 en `test/android-release.test.js` y vuelve a generar Pages. La compilación de Android excluye el propio APK de sus recursos.
-3. Verifica las pruebas web y los controles en un Android autorizado. Tras el despliegue comprueba el tipo MIME y el SHA-256 de la descarga pública frente al original. En iPhone usa Safari y la opción de añadir a la pantalla de inicio.
+Los cambios web se publican con el flujo habitual. La versión de la interfaz en `shared/version.js` y la del APK en `shared/androidRelease.js` pueden avanzar por separado. El APK anterior permanece disponible.
+
+1. Para cambios nativos, incrementa la versión en `shared/androidRelease.js` y escribe esa versión y las novedades en `android/release.json`. El código es `major * 1000000 + minor * 1000 + patch`. Cada campo admite hasta tres dígitos.
+2. Ejecuta `npm.cmd run release:android` en el equipo Windows con la identidad original. El comando compila la web y el APK, firma, comprueba el certificado fijado, el paquete y los números de versión. Genera el archivo versionado en `frontend/public/downloads/` y actualiza `frontend/public/android-releases.json` con el tamaño, SHA-256 e historial. Una segunda ejecución sin cambios conserva el mismo binario. Cada versión publicada es inmutable.
+3. Incluye ambos archivos generados en el mismo cambio. Ejecuta las pruebas y el build de Pages. La verificación rechaza cambios de fuentes nativas sin actualizar el APK. CI comprueba la firma pública con Android Build Tools 36.0.0. La clave privada permanece fuera de CI.
+4. Tras el merge a main, comprueba el JSON sin caché, el tipo MIME y el SHA-256 del APK en Pages y en velocitymusic.uk. Comprueba que Perfil muestra la versión instalada incluso cuando la versión web sea posterior.
+
+## Actualizar en el teléfono
+
+Al abrir la app o recuperarla en primer plano se consulta el historial. «Recordarme más tarde» pospone el aviso de esa versión 24 horas. Perfil → Actualizaciones permite buscar en cualquier momento. En versiones anteriores a 3.46.0 el primer salto abre la descarga de Pages en el navegador. Elige «Actualizar» sin desinstalar. En adelante Android gestiona la descarga desde la app. La opción de solo Wi-Fi excluye las redes de uso medido.
+
+Se comprueban tamaño, SHA-256, paquete, versión ascendente y firma de la instalación actual. Si la música está activa, pausa antes de instalar. Android puede solicitar permiso para instalar desde Velocity. Vuelve a pulsar «Instalar actualización» al regresar y confirma el diálogo del sistema. El proceso conserva el directorio de datos de la misma aplicación.
+
+Para probar sin tocar producción, compila dos APK con `-Qa`, usando `-QaVersion 3.46.1` en el segundo para simular una versión posterior a 3.46.0. Sirve el manifiesto y el APK de prueba en el host local de QA. Comprueba un archivo alterado, uno de otra identidad y la instalación válida. Retira el reenvío USB tras la prueba.
