@@ -51,12 +51,15 @@ function UpNext({query, account, goMix, ...controls}) {
     });
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, account, retry, cacheKey]);
-  if (!result) return <p role="status">Buscando canciones relacionadas…</p>;
+  const label = 'Porque buscaste ‘' + query + '’';
+  const subtitle = <p className="search-origin">Porque buscaste <bdi>‘{query}’</bdi></p>;
+  if (!result?.tracks.length) return <div className="search-status">
+    <header><div><h2>A continuación</h2>{subtitle}</div></header>
+    <p role="status">{!result ? 'Buscando canciones relacionadas…' : 'No hay recomendaciones disponibles en este momento.'}</p>
+    {result && <button className="discovery-link" onClick={() => { setResult(null); setRetry(n => n+1); }}>Reintentar</button>}
+  </div>;
   const {tracks} = result;
-  if (!tracks.length) return <p role="status">No hay recomendaciones para «{query}» en este momento.{' '}
-    <button className="discovery-link" onClick={() => { setResult(null); setRetry(n => n+1); }}>Reintentar</button></p>;
-  const label = 'Porque buscaste «' + query + '»';
-  return <DiscoverySongs {...controls} tracks={tracks} title={label} eyebrow="A CONTINUACIÓN"
+  return <DiscoverySongs {...controls} tracks={tracks} title="A continuación" eyebrow={null} subtitle={subtitle}
     action={<button className="discovery-link" onClick={() => goMix({label, tracks})}>Ver todas ({tracks.length})</button>} />;
 }
 
@@ -67,10 +70,11 @@ export function SearchRecommendations({searches, account, onEditPrefs, ...contro
   const query = queries.includes(selected) ? selected : queries[0];
   if (!query || offline) return null;
   return <section className="discovery search-recs" aria-label="Recomendaciones según tus búsquedas">
-    {queries.length > 1 && <div role="group" aria-label="Elegir búsqueda">
-      {queries.map(q => <button key={q} aria-pressed={q === query} onClick={() => select(q)}>{q}</button>)}
-    </div>}
     <UpNext key={JSON.stringify([query, account])} query={query} account={account} {...controls} />
+    {queries.length > 1 && <div role="group" aria-label="Elegir búsqueda">
+      <span>También buscaste</span>
+      {queries.filter(q=>q!==query).map(q => <button key={q} onClick={() => select(q)}>{q}</button>)}
+    </div>}
     {onEditPrefs && <button className="discovery-link" onClick={onEditPrefs}>Elegir géneros y artistas</button>}
   </section>;
 }

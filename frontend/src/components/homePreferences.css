@@ -1,0 +1,35 @@
+.home-prefs{--accent:var(--vm-accent,#b6f3d5);margin:0 0 18px;color:var(--txt-0);container-type:inline-size}
+.home-prefs button{background:none;color:inherit;font:inherit;font-weight:650;font-size:13px;cursor:pointer;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;border:0;border-radius:24px}
+.home-prefs button:focus-visible,.home-prefs input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.home-controls,.home-controls [role=group],.home-editor header,.home-editor li,.home-editor label,.home-editor-actions{display:flex;align-items:center}
+.home-controls,.home-editor header,.home-editor-actions{justify-content:space-between;gap:6px}
+.home-controls [role=group]{gap:6px;min-width:0}
+.home-controls button{background:var(--surf-1);color:var(--txt-1);white-space:nowrap}
+.home-controls .home-config{background:transparent;border:1px solid var(--line);color:var(--txt-1)}
+.home-controls [aria-pressed=true],.home-editor .home-save{background:var(--accent);color:var(--vm-accent-ink,#07180f)}
+.home-controls [aria-expanded=true]{color:var(--accent);border-color:currentColor}
+.home-editor{max-width:550px;background:var(--surf-0);border:1px solid var(--line);padding:12px 18px;border-radius:18px;margin:14px 0 10px auto}
+.home-editor h2{margin:0;font-size:18px;letter-spacing:-.5px}
+.home-prefs p{color:var(--txt-2);font-size:13px;margin:2px 0 14px;line-height:1.5}
+.home-editor ol{list-style:none;margin:0;padding:0}
+.home-editor li{border-bottom:1px solid var(--line);padding:4px 0}
+.home-editor li button{padding:0;color:var(--txt-1)}
+.home-editor li button:first-of-type svg{transform:rotate(90deg)}
+.home-editor button:disabled{opacity:.28;cursor:default}
+.home-editor label{font-size:14px;font-weight:600;flex:1;min-height:44px;gap:10px;cursor:pointer}
+.home-editor input{accent-color:var(--accent);margin:0;width:18px;height:18px;flex-shrink:0}
+.home-editor-actions{margin:16px 0 8px}
+.home-editor-actions button:first-child{padding-left:0;color:var(--txt-2)}
+.home-editor .home-save{padding:0 22px}
+.home-editor .home-taste{color:var(--accent);padding:0}
+@container(max-width:480px){
+ .home-config span{display:none}
+ .home-controls .home-config{padding:0}
+ .home-controls [role=group]{gap:4px}
+ .home-controls [role=group] button{padding:0 clamp(7px,3cqw,14px);font-size:clamp(11px,3.65cqw,13px)}
+}
+@container(max-width:300px){
+ .home-controls [role=group] button{padding:0 6px;font-size:11px}
+ .home-editor{padding:10px 12px}
+ .home-editor label{font-size:12px}
+}
