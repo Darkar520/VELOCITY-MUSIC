@@ -25,6 +25,24 @@ afterEach(() => {
 });
 
 describe('Color de la carátula', () => {
+  it('prefiere un motivo vivo a un fondo apagado de mayor superficie', () => {
+    const area = (n, rgb) => Array(n).fill([...rgb,255]).flat();
+    const field = [108,130,149];
+    const ink = [235,34,81];
+    const {ambient,colorGlow} = paletteFromPixels([...area(88,field),...area(12,ink)]);
+    expect(ambient).toBe(paletteFromPixels(area(100,ink)).ambient);
+    expect(colorGlow).toBeGreaterThan(1);
+    expect(paletteFromPixels([...area(99,field),...area(1,ink)]).ambient)
+      .toBe(paletteFromPixels(area(100,field)).ambient);
+  });
+
+  it('mantiene el matiz del detalle sobre gris y deja ganar a un campo claramente vivo', () => {
+    const area = (n, rgb) => Array(n).fill([...rgb,255]).flat();
+    const ink = [26,219,161];
+    const accent = paletteFromPixels(area(100,ink)).ambient;
+    expect(paletteFromPixels([...area(80,[162,161,161]),...area(20,ink)]).ambient).toBe(accent);
+    expect(paletteFromPixels([...area(86,ink),...area(14,[255,0,0])]).ambient).toBe(accent);
+  });
   describe('figuras y tipografía sobre fondos oscuros', () => {
     const area = (n, rgb) => Array(n).fill([...rgb,255]).flat();
     const channels = hex => hex.match(/[a-f0-9]{2}/gi).map(v => parseInt(v,16));

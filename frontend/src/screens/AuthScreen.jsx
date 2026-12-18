@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { api, isAuthed, setOnUnauthorized } from '../api.js';
+import { androidChallenge, clearAndroidLogin, listenForAndroidLogin } from '../androidLogin.js';
+import { installPlatform } from '../installPlatform.js';
 import { fmt, hex2rgba, grad, hiResCover, dedupeByTitle, capPerArtist, slimTrack, parseLRC, lyricsOverlapRatio, plainFromSyncedLines, tintedVars } from '../helpers.js';
 import { Icon } from '../Icons.jsx';
 import { EQViz, Spinner, ProgressRing, DownloadAllButton, CoverImg, SectionHeader, TrackRow, MediaCard, MixCard, RangeSlider, SettingCard, ToggleRow, ColorField } from '../components.jsx';
@@ -32,9 +34,21 @@ export function AuthScreen({ onAuthed, T }) {
     window.addEventListener('online', refresh);
     return () => { cancelled = true; clearInterval(iv); window.removeEventListener('online', refresh); };
   }, []);
-  const googleLogin = () => {
+  const onSuccess = useRef(onAuthed);
+  onSuccess.current = onAuthed;
+  useEffect(() => listenForAndroidLogin(async grant => {
+    if (isAuthed()) return;
+    setBusy(true); setErr(''); setOkMsg('');
+    try {
+      const data = await api.androidLogin(grant);
+      onSuccess.current(data.email, data.displayName || '');
+    } catch (error) { setErr(error.message || 'Intenta entrar con Google de nuevo.'); }
+    finally { setBusy(false); }
+  }), []);
+
+  const googleLogin = async () => {
     if (!googleClientId) return;
-    setBusy(true); setErr('');
+    setBusy(true); setErr(''); setOkMsg('');
     // Flujo de redirect completo (no popup). Google redirige a
     // /auth/google/callback con el id_token en el hash. Esa página llama al
     // backend, guarda el JWT y vuelve a /.
@@ -43,8 +57,18 @@ export function AuthScreen({ onAuthed, T }) {
     // Console. El callback carga callback.js por ruta ABSOLUTA para que no
     // falle cuando la URL no termina en / (bug "Conectando…" eterno).
     const redirect = window.location.origin + '/auth/google/callback';
-    const url = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=' + encodeURIComponent(googleClientId) + '&redirect_uri=' + encodeURIComponent(redirect) + '&response_type=id_token&scope=openid%20email%20profile&nonce=' + Date.now();
-    window.location.assign(url);
+    try {
+      const native = installPlatform() === 'native';
+      if (native && /VelocityAndroid\/3\.45\.0\b/.test(navigator.userAgent)) {
+        throw new Error('Para volver de Google a la app, instala la actualización de Velocity desde velocitymusic.uk en tu navegador.');
+      }
+      const proof = native ? await androidChallenge() : {nonce:String(Date.now())};
+      const params = new URLSearchParams({client_id:googleClientId, redirect_uri:redirect,
+        response_type:'id_token', scope:'openid email profile', ...proof});
+      if (native) setOkMsg('Al terminar en Google, toca «Abrir Velocity Music» para volver aquí.');
+      window.location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + params);
+    } catch (error) { setErr(error.message || 'No se pudo abrir Google. Intenta de nuevo.'); }
+    finally { setBusy(false); }
   };
 
   // ── Detección de resultado de Google OAuth tras redirect ──
@@ -62,13 +86,15 @@ export function AuthScreen({ onAuthed, T }) {
   }, []);
 
   const guestLogin = async () => {
-    setErr(''); setBusy(true);
+    clearAndroidLogin();
+    setErr(''); setOkMsg(''); setBusy(true);
     try { const data = await api.guestLogin(); onAuthed(data.email || '', data.displayName || 'Invitado', true); }
     catch (e2) { setErr(e2.message || 'No se pudo entrar como invitado.'); setBusy(false); }
   };
 
   const submit = async (e) => {
     e.preventDefault();
+    clearAndroidLogin();
     setErr(''); setOkMsg(''); setBusy(true);
     try {
       let displayName = '';

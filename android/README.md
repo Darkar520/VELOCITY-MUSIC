@@ -4,7 +4,11 @@ La aplicación `uk.velocitymusic.app` abre la versión web de Velocity por HTTPS
 
 ## Reproducción
 
-La cola, el audio, las descargas y las interrupciones siguen bajo el control del reproductor web. Un canal de mensajes dirigido al origen de Velocity comunica título, artista, duración, posición y estado a un servicio Android de tipo `mediaPlayback`. Sus botones pasan por las mismas acciones que el reproductor. El servicio se inicia durante una reproducción visible, libera el bloqueo de CPU en pausa y conserva los controles durante 30 segundos. Si deja de recibir actualizaciones, expira a los dos minutos.
+Desde 3.45.1, el servicio Android de tipo `mediaPlayback` abre la URL firmada de Velocity con `android.media.MediaPlayer`, decodifica la pista y gestiona el foco de audio. Las descargas se transfieren por bloques a un archivo privado temporal que se elimina al abrir su descriptor. La interfaz, las descargas y la cola siguen en WebView. Los botones de la sesión usan las acciones del reproductor. El servicio libera el bloqueo de CPU en pausa y conserva los controles durante 30 segundos. Si deja de recibir actualizaciones, expira a los dos minutos.
+
+## Inicio de sesión
+
+Google se abre en el navegador del sistema. Al terminar, pulsa «Abrir Velocity Music». El enlace de retorno contiene un código aleatorio válido durante dos minutos y un estado de la solicitud. La app conserva el verificador y lo canjea por la sesión a través de HTTPS. El servidor verifica la identidad con Google y comprueba la huella SHA-256 del verificador antes del canje. La sesión se mantiene en el almacenamiento privado de WebView hasta cerrar sesión o hasta su invalidación. Los códigos son de un solo uso y residen en memoria en el proceso que los emite. Si se activan varias instancias del backend se necesitará almacenamiento compartido con consumo atómico.
 
 El servicio depende del proceso WebView. El cierre forzado de la app, la pérdida de red o la terminación del proceso pueden interrumpir la reproducción. Para comprobar un cambio automático, registra tanto el título de la sesión como el avance de tiempo del audio con la app oculta. Repite con fallos de red controlados. Una prueba con la pantalla encendida no valida el modo de suspensión del teléfono.
 

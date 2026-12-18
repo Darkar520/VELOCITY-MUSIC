@@ -8,6 +8,19 @@
 (function () {
   'use strict';
 
+  var state = new URLSearchParams(location.hash.slice(1)).get('state') || new URLSearchParams(location.search).get('state');
+  var android = /^vm-android\.[A-Za-z0-9_-]{43}$/.test(state || '');
+
+  function returnToApp(code) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(code || '')) throw new Error('Vuelve a iniciar sesión en Android.');
+    var link = document.createElement('a');
+    link.href = 'uk.velocitymusic.app://auth/finish?state=' + state.slice(11) + '&code=' + code;
+    link.textContent = 'Abrir Velocity Music';
+    link.style.cssText = 'display:block;margin:22px auto 0;border-radius:16px;padding:15px 24px;background:#a7f5da;color:#052421;font-weight:750;text-decoration:none';
+    setMsg('Tu cuenta está lista. Vuelve a la app para terminar de entrar.');
+    document.getElementById('msg').appendChild(link);
+  }
+
   function setMsg(text) {
     try {
       var el = document.getElementById('msg');
@@ -16,6 +29,7 @@
   }
 
   function goErr(msg) {
+    if (android) { setMsg('No se completó el acceso. Vuelve a Velocity e inténtalo de nuevo.'); return; }
     try {
       window.location.replace('/#google_auth_error=' + encodeURIComponent(msg || 'error'));
     } catch (e) {
@@ -70,7 +84,7 @@
       var res = await fetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credential: idToken }),
+        body: JSON.stringify({ credential: idToken, android: android }),
         signal: controller.signal,
         credentials: 'same-origin',
         cache: 'no-store',
@@ -109,6 +123,7 @@
   (async function main() {
     try {
       var parsed = readToken();
+      history.replaceState(null, '', location.pathname);
       if (parsed.error) {
         clearTimeout(hardTimer);
         goErr(parsed.error);
@@ -130,6 +145,7 @@
             await new Promise(function (r) { setTimeout(r, 700 * i); });
           }
           var data = await postGoogle(parsed.idToken);
+          if (android) { returnToApp(data.code); clearTimeout(hardTimer); return; }
           saveSession(data);
           clearTimeout(hardTimer);
           setMsg('¡Listo! Entrando…');

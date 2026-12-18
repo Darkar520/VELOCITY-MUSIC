@@ -14,7 +14,7 @@
     devuelve el index de la SPA y el JS nunca corre → "Conectando…" eterno.
   -->
   <script
-    src="/auth/google/callback/callback.js"
+    src="/auth/google/callback/callback.js?v=2"
     onerror="document.getElementById('msg').textContent='No se pudo cargar el login. Recarga o usa otro navegador.';setTimeout(function(){location.replace('/#google_auth_error='+encodeURIComponent('No se pudo cargar el script de Google'));},2500);"
   ></script>
   <noscript>

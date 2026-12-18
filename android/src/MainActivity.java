@@ -18,6 +18,7 @@ public final class MainActivity extends Activity {
     private String origin;
     private WebView web;
     private WebMessagePort channel;
+    private String pendingLogin;
     private ValueCallback<Uri[]> picker;
     private boolean visible;
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
@@ -70,6 +71,31 @@ public final class MainActivity extends Activity {
             }
         });
         web.loadUrl(origin + (qa ? "/qa" : "/"));
+        receiveLogin(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receiveLogin(intent);
+    }
+
+    private void receiveLogin(Intent intent) {
+        Uri uri = intent.getData();
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || uri == null
+                || !"uk.velocitymusic.app".equals(uri.getScheme()) || !"auth".equals(uri.getEncodedAuthority())
+                || !"/finish".equals(uri.getEncodedPath())) return;
+        String state = uri.getQueryParameter("state");
+        String code = uri.getQueryParameter("code");
+        if (state == null || !state.matches("[A-Za-z0-9_-]{43}") ||
+                code == null || !code.matches("[A-Za-z0-9_-]{43}")) return;
+        pendingLogin = "velocity-login:" + state + ":" + code;
+        deliverLogin();
+    }
+
+    private void deliverLogin() {
+        if (pendingLogin == null || channel == null) return;
+        web.postWebMessage(new WebMessage(pendingLogin), Uri.parse(origin));
+        pendingLogin = null;
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
@@ -93,7 +119,9 @@ public final class MainActivity extends Activity {
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
             Uri url = req.getUrl();
             if (!req.isForMainFrame() || trusted(url)) return false;
-            if (req.hasGesture() && "https".equals(url.getScheme())) {
+            boolean google = "accounts.google.com".equals(url.getEncodedAuthority())
+                    && "/o/oauth2/v2/auth".equals(url.getEncodedPath()) && trusted(Uri.parse(view.getUrl()));
+            if ((req.hasGesture() || google) && "https".equals(url.getScheme())) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, url)); }
                 catch (ActivityNotFoundException ignored) { }
             }
@@ -146,6 +174,7 @@ public final class MainActivity extends Activity {
                 }
             });
             view.postWebMessage(new WebMessage("velocity-media-v1", new WebMessagePort[]{pair[1]}), Uri.parse(origin));
+            deliverLogin();
         }
     }
 
@@ -163,8 +192,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStart() { super.onStart(); visible = true; }
-    // WebView owns audio and focus. Pausing its timers here would also freeze
-    // track changes, signed URL retries and the existing audio state machine.
+    // The service owns audio. Keep queue changes and signed URL retries active.
     @Override protected void onStop() { visible = false; super.onStop(); }
     @Override public void onBackPressed() {
         if (web.canGoBack()) web.goBack();

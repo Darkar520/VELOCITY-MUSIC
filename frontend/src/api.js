@@ -1,4 +1,6 @@
-import { request as networkRequest, isManualOffline } from './store/connectionStore.js';
+import { request as requestWithConnection, isManualOffline } from './store/connectionStore.js';
+import { clearAndroidLogin } from './androidLogin.js';
+import { usesNativeAudio } from './installPlatform.js';
 import { PLAYBACK_START_MS } from '../../shared/playbackBudget.js';
 // Cliente del backend de Velocity Music.
 // En desarrollo, Vite hace proxy de /api -> http://localhost:3000 (ver vite.config.js).
@@ -7,12 +9,21 @@ import { compatiblePlaybackQuality } from './audio/playbackFormat.js';
 
 let token = localStorage.getItem('velocity.token') || null;
 let authGeneration = 0;
+const requestSessions = new WeakMap();
+
+async function networkRequest(input, options) {
+  const generation = authGeneration;
+  const response = await requestWithConnection(input, options);
+  if (response && options?.headers?.Authorization) requestSessions.set(response, generation);
+  return response;
+}
 
 export function setToken(t) {
-  if (token !== t) authGeneration += 1;
-  token = t;
   if (t) localStorage.setItem('velocity.token', t);
   else localStorage.removeItem('velocity.token');
+  clearAndroidLogin();
+  if (token !== t) authGeneration += 1;
+  token = t;
 }
 export function getToken() {
   return token;
@@ -75,6 +86,7 @@ function clearDirectPlaybackFailure(provider) {
 
 function playbackUrlForMode(entry, playbackMode, now = Date.now()) {
   const proxyUrl = entry?.proxyUrl || entry?.url || null;
+  if (usesNativeAudio()) return proxyUrl;
   const directExpiresAt = Number(entry?.directExpiresAt);
   const directAvailable = entry?.directUrl
     && directProviderForUrl(entry.directUrl) === entry.directProvider
@@ -107,7 +119,7 @@ async function jsonOrThrow(res, signal) {
     }
   }
   if (!res.ok) {
-    if (res.status === 401 && getToken() && /^application\/json\b/i.test(res.headers?.get?.('content-type') || '')
+    if (res.status === 401 && getToken() && requestSessions.get(res) === authGeneration && /^application\/json\b/i.test(res.headers?.get?.('content-type') || '')
       && data?.code === 'SESSION_INVALID') {
       setToken(null);
       _onUnauthorized?.();
@@ -121,6 +133,33 @@ async function jsonOrThrow(res, signal) {
     });
   }
   return data;
+}
+
+// Bound both the request and the body read. A late reply must never install a
+// session after timeout or replace an account that has since signed in.
+async function authenticate(path, payload, issue = true) {
+  const controller = new AbortController();
+  const generation = authGeneration;
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('El servidor tardó demasiado. Revisa tu conexión y vuelve a intentarlo.'));
+        controller.abort();
+      }, 20000);
+    });
+    const response = networkRequest('/api/auth/' + path, {
+      method:'POST', signal:controller.signal, cache:'no-store',
+      ...(payload && {headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)}),
+    }).then(res => jsonOrThrow(res, controller.signal));
+    const data = await Promise.race([response, deadline]);
+    if (generation !== authGeneration) throw new Error('La sesión cambió. Intenta de nuevo.');
+    if (issue) {
+      if (typeof data?.token !== 'string' || !data.token) throw new Error('No se recibió una sesión válida.');
+      setToken(data.token);
+    }
+    return data;
+  } finally { clearTimeout(timer); }
 }
 
 // A slow background transfer must never set the deadline of a user tap.
@@ -506,23 +545,16 @@ export const api = {
 
   // ── Autenticación ──
   async register(email, password, displayName) {
-    return jsonOrThrow(await networkRequest('/api/auth/register', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, displayName }),
-    }));
+    return authenticate('register', {email, password, displayName}, false);
   },
   async login(email, password) {
-    const data = await jsonOrThrow(await networkRequest('/api/auth/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    }));
-    if (data.token) setToken(data.token);
-    return data;
+    return authenticate('login', {email, password});
   },
   async guestLogin() {
-    const data = await jsonOrThrow(await networkRequest('/api/auth/guest', { method: 'POST' }));
-    if (data.token) setToken(data.token);
-    return data;
+    return authenticate('guest');
+  },
+  async androidLogin(grant) {
+    return authenticate('android/exchange', grant);
   },
   async me() {
     return jsonOrThrow(await networkRequest('/api/me', { headers: authHeaders() }));
@@ -546,12 +578,7 @@ export const api = {
     try { return await jsonOrThrow(await networkRequest('/api/auth/config')); } catch { return {}; }
   },
   async googleLogin(credential) {
-    const data = await jsonOrThrow(await networkRequest('/api/auth/google', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ credential }),
-    }));
-    if (data.token) setToken(data.token);
-    return data;
+    return authenticate('google', {credential});
   },
 
   // ── Favoritos ──
