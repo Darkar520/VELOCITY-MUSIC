@@ -193,7 +193,8 @@ export default function App() {
   const [eq, setEq] = usePersisted('velocity.eq', 'waves');
   const [lyricOffset, setLyricOffset] = usePersisted('velocity.lyricOffset', 0);
   const {recentSearches, addSearch, removeSearch} = useSearchHistory(authed ? cacheIdentity(email || '', getToken()) : '');
-  const [settings, setSettings] = usePersisted('velocity.settings', { autoplay:true, normalize:false });
+  const [savedSettings, setSettings] = usePersisted('velocity.settings', { autoplay:true, normalize:false });
+  const settings = useMemo(() => ({ autoplay:true, normalize:false, ...savedSettings }), [savedSettings]);
   // Preferencias de onboarding: artistas/géneros elegidos al inicio para
   // arrancar con un feed 100% personalizado desde el día 1.
   const [onboardPrefs, setOnboardPrefs] = useOnboardPreferences(email, authed);
