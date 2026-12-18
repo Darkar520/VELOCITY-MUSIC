@@ -11,13 +11,13 @@ test('tail shelves expose actual search and listening reasons, without fabricati
   const seed=pool.find(t=>t.artist==='Queen');
   const rows = personalizedShelves({pool,prefs,recentTracks,searches:['Queen'],searchResults:{Queen:{seed,tracks:composeSeedMix(seed,{radioTracks:pool.filter(t=>['Queen','Radiohead'].includes(t.artist))})}}});
   assert.deepEqual(rows.map(r=>r.id),['curiosity','connections']);
-  assert.equal(rows[0].cards[0].reason,'Desde «Queen song 0» · Queen');
+  assert.equal(rows[0].cards[0].reason,'Desde ‘Queen song 0’ · Queen');
   assert.ok(rows[0].cards[0].tracks.every(t=>['Queen','Radiohead'].includes(t.artist)));
   const cross = rows[1].cards[0];
-  assert.match(cross.reason,/Desde «Metallica song 0», que escuchaste/);
+  assert.match(cross.reason,/Desde ‘Metallica song 0’, que escuchaste/);
   assert.ok(cross.tracks.every(t=>t.artist!=='Miles Davis'));
   assert.ok(cross.tracks.every(t=>t.id!==recentTracks[0].id));
-  assert.ok(cross.label.endsWith('→ '+cross.tracks[0].artist));
+  assert.ok(cross.label.endsWith('y '+cross.tracks[0].artist));
   assert.equal(cross.tracks[1].artist,'Metallica');
   const destinations = rows[1].cards.map(c=>c.tracks[0].artist);
   assert.equal(new Set(destinations).size,destinations.length);

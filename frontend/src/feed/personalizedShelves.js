@@ -27,14 +27,14 @@ export function personalizedShelves({pool = [], prefs, recentTracks = [], favori
   for (const query of recentQueries(searches)) {
     const selection = searchResults[query];
     if (selection?.tracks?.length === MIX_MIN && selection.seed?.id && selection.tracks[0].id === selection.seed.id) {
-      curiosity.push({...make('search:' + query, query, `Desde «${selection.seed.title}» · ${selection.seed.artist}`, selection.tracks, 'TU BÚSQUEDA'),seedId:selection.seed.id,seedArtist:selection.seed.artist});
-    } else curiosity.push({id:'search:'+query,label:query,tag:'TU BÚSQUEDA',pending:!selection?.error,error:!!selection?.error,tracks:[],reason:selection?.error?'No pudimos reunir 50 canciones relacionadas.':'Preparando 50 canciones desde una grabación concreta…'});
+      curiosity.push({...make('search:' + query, query, `Desde ‘${selection.seed.title}’ · ${selection.seed.artist}`, selection.tracks, 'TU BÚSQUEDA'),seedId:selection.seed.id,seedArtist:selection.seed.artist});
+    } else curiosity.push({id:'search:'+query,label:query,tag:'TU BÚSQUEDA',pending:!selection?.error,error:!!selection?.error,tracks:[],reason:selection?.error?'No pudimos reunir 50 canciones relacionadas.':'A partir de tu búsqueda'});
   }
   for (const genre of genres) {
     if (curiosity.length >= 4) break;
     const allowed = new Set(genreArtists([genre]).map(a => a._key));
     const tracks = fullSelection(balancedMix(ranked.filter(t => allowed.has(artistKeys.get(t))), '', curiosity.length + 7).concat(ranked.filter(t => allowed.has(artistKeys.get(t)))));
-    if (tracks.length === MIX_MIN) curiosity.push(make('tag:' + genre.q, genre.label + ' en otra dirección', `Etiqueta que elegiste: ${genre.label}`, tracks, 'TU ETIQUETA'));
+    if (tracks.length === MIX_MIN) curiosity.push(make('tag:' + genre.q, genre.label + ' en otra dirección', `Por tu interés en ${genre.label}`, tracks, 'TU GÉNERO'));
   }
   for (const artist of selected) {
     if (curiosity.length >= 4) break;
@@ -71,12 +71,12 @@ export function personalizedShelves({pool = [], prefs, recentTracks = [], favori
     const tracks = fullSelection([...(seedTrack ? [seedTrack] : []), ...continuation], neighbor);
     if (tracks.length !== MIX_MIN) continue;
     neighborArtists.add(neighborKey);
-    const basis = seed.track ? `Desde «${seed.track.title}», que escuchaste` : `Elegiste a ${seed.name}`;
-    connections.push(make('cross:' + key, `${seed.name} → ${neighbor.artist}`, `${basis} · conexión por ${common.label}`, tracks, 'EL SIGUIENTE CRUCE'));
+    const basis = seed.track ? `Desde ‘${seed.track.title}’, que escuchaste` : `Elegiste a ${seed.name}`;
+    connections.push(make('cross:' + key, `${seed.name} y ${neighbor.artist}`, `${basis} · conexión por ${common.label}`, tracks, 'ARTISTAS AFINES'));
   }
   return [
-    {id: 'curiosity', title: 'Tu curiosidad tiene continuación', eyebrow: 'LO QUE TE MUEVE', description: 'Tus búsquedas y etiquetas abren otra ruta.', cards: curiosity},
-    {id: 'connections', title: 'El siguiente cruce', eyebrow: 'DE UNA ESCUCHA A OTRA', description: 'Conexiones desde tus artistas, con un motivo para cada selección.', cards: connections},
+    {id: 'curiosity', title: 'Mixes para ti', cards: curiosity},
+    {id: 'connections', title: 'Artistas que conectan', cards: connections},
   ].filter(s => s.cards.length);
 }
 

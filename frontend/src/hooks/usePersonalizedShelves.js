@@ -7,8 +7,8 @@ import {personalizedShelves, recentQueries} from '../feed/personalizedShelves.js
 import {buildSeedMix, selectSearchSeed, rememberedSearchSeed, MIX_MIN} from '../feed/seededMix.js';
 
 const cache = recommendationCache();
-export function usePersonalizedShelves({rows, prefs, recent, favs, searches, account, loading, offline}) {
-  const queryKey = JSON.stringify(recentQueries(searches));
+export function usePersonalizedShelves({rows, prefs, recent, favs, searches, account, loading, offline, enabled=true}) {
+  const queryKey = JSON.stringify(enabled ? recentQueries(searches) : []);
   const key = JSON.stringify([account, preferenceKey(prefs), queryKey]);
   const snapshot = useRef(null);
   const [remote, setRemote] = useState({key: null, results: {}});
@@ -23,7 +23,7 @@ export function usePersonalizedShelves({rows, prefs, recent, favs, searches, acc
     snapshot.current = {key, recent: recent.map(trackById).filter(Boolean), favs: [...favs]};
   }
   useEffect(() => {
-    if (loading || offline) return;
+    if (!enabled || loading || offline) return;
     const queries = JSON.parse(queryKey);
     if (!queries.length) return;
     const controllers = [];
@@ -63,10 +63,10 @@ export function usePersonalizedShelves({rows, prefs, recent, favs, searches, acc
     };
     Promise.all(Array.from({length:Math.min(2,queries.length)},async()=>{while(!disposed&&cursor<queries.length)await run(queries[cursor++]);}));
     return () => { disposed = true; timers.forEach(clearTimeout); controllers.forEach(c => c.abort()); };
-  }, [key, queryKey, loading, offline, retry]);
+  }, [key, queryKey, loading, offline, retry, enabled]);
   const context = snapshot.current?.key === key ? snapshot.current : null;
-  return useMemo(() => personalizedShelves({
+  return useMemo(() => !enabled ? [] : personalizedShelves({
     pool, prefs, searches: JSON.parse(queryKey), recentTracks: context?.recent || [],
     favoriteIds: context?.favs || [], searchResults: remote.key === key ? remote.results : offline ? Object.fromEntries(JSON.parse(queryKey).map(q=>[q,{error:true}])) : {},
-  }), [pool, prefs, queryKey, context, remote, key, offline]);
+  }), [pool, prefs, queryKey, context, remote, key, offline, enabled]);
 }

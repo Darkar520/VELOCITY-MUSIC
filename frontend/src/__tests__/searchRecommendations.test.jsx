@@ -25,10 +25,14 @@ describe('YouTube Music from real searches', () => {
     const play = vi.fn(), goMix = vi.fn();
     render(<SearchRecommendations account="me" searches={['Soda']} play={play} goMix={goMix}/>);
     fireEvent.click(await screen.findByLabelText('Reproducir El rito'));
+    expect(screen.getByRole('heading',{name:'A continuación'})).toBeTruthy();
+    expect(document.querySelector('.search-origin').textContent).toBe('Porque buscaste ‘Soda’');
+    expect(document.querySelector('.search-recs').textContent).not.toMatch(/[«»]/);
     expect(api.searchYtm).not.toHaveBeenCalled();
     expect(upNext).toHaveBeenCalledWith(seed.id, expect.any(AbortSignal));
     expect(play).toHaveBeenCalledWith(expect.objectContaining({id:first.id}), [first.id,second.id]);
     fireEvent.click(screen.getByText('Ver todas (2)'));
+    expect(goMix.mock.calls[0][0].label).toBe('Porque buscaste ‘Soda’');
     expect(goMix.mock.calls[0][0].tracks.map(t => t.id)).toEqual([first.id, second.id]);
   });
 
