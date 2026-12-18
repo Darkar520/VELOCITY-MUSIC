@@ -10,6 +10,7 @@ import { Avatar } from '../avatars.jsx';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { useOnboardingArtists } from '../hooks/useOnboardingArtists.js';
+import {HomePreferences, useHomeLayout} from '../components/HomePreferences.jsx';
 import { HomeDiscovery } from '../components/HomeDiscovery.jsx';
 import { SearchRecommendations } from '../components/SearchRecommendations.jsx';
 import { ArtistPortrait } from '../components/ArtistPortrait.jsx';
@@ -32,7 +33,11 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
   const playing = playingProp ?? storePlaying;
   const toggleFav = onToggleFav || (() => {});
   const personalAccount = cacheIdentity(email || '', getToken());
-  const personalShelves = usePersonalizedShelves({rows: homeRows, prefs: onboardPrefs, recent, favs, searches: recentSearches, account: personalAccount, loading: homeLoading, offline: backendDown});
+  const homePreferences = useHomeLayout(personalAccount);
+  const layout = backendDown ? undefined : homePreferences.layout;
+  const personalEnabled = !layout?.hidden.includes('personal');
+  const personalShelves = usePersonalizedShelves({rows: homeRows, prefs: onboardPrefs, recent, favs,
+    enabled:personalEnabled, searches:recentSearches, account:personalAccount, loading:homeLoading, offline:backendDown});
   const [djBusy, setDjBusy] = useState(false);
   const [onboardSel, setOnboardSel] = useState([]);
   const [onboardStep, setOnboardStep] = useState(1); // 1=géneros, 2=artistas
@@ -63,6 +68,10 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
   const hour = new Date().getHours();
   const greet = hour < 6 ? 'Buenas noches' : hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
 
+  const searchSection = !backendDown && recentSearches.length > 0 && !layout?.hidden.includes('search')
+    ? <SearchRecommendations key={JSON.stringify([personalAccount,recentSearches])}
+        account={personalAccount} searches={recentSearches} play={play} goMix={goMix}
+        favs={favs} onMenu={onMenu} onToggleFav={toggleFav} /> : null;
   return (
     <div style={{ paddingBottom:8 }}>
       {showOnboarding && (
@@ -175,7 +184,7 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
         </div>
       )}
 
-      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', marginBottom:22, paddingTop:4 }}>
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', marginBottom:15, paddingTop:4 }}>
         <div>
           <div style={{ fontSize:24, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.6 }}>{greet}</div>
           <div style={{ fontSize:12.5, color:'var(--txt-2)', marginTop:4 }}>¿Qué quieres escuchar hoy?</div>
@@ -188,6 +197,7 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
         </div>
       </div>
 
+      {!showOnboarding && !backendDown && <HomePreferences key={personalAccount} {...homePreferences} onEditPrefs={editPrefs}/>}
       {track && <button className="home-resume" onClick={() => play(track)} aria-label={`Volver a ${track.title}`}>
         <CoverImg src={track.cover} alt="" size={128} radius={8} style={{width:40,height:40}} />
         <span><small>{playing ? 'SONANDO AHORA' : 'CONTINÚA ESCUCHANDO'}</small><strong>{track.title} · {track.artist}</strong></span>
@@ -195,10 +205,7 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
       </button>}
 
 
-      {!showOnboarding && !backendDown && recentSearches.length > 0 &&
-        <SearchRecommendations key={JSON.stringify([personalAccount,recentSearches])}
-          account={personalAccount} searches={recentSearches} play={play} goMix={goMix}
-          favs={favs} onMenu={onMenu} onToggleFav={toggleFav} onEditPrefs={onboardPrefs === null ? editPrefs : null} />}
+
 
       {/* Modo sin conexión: mostrar biblioteca cacheada en vez del feed */}
       {backendDown && (
@@ -236,7 +243,8 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
         </>
       )}
 
-      {!showOnboarding && (onboardPrefs !== null || recent.length > 0 || favs.length > 0) && <HomeDiscovery active={active} onEditPrefs={editPrefs} rows={homeRows} prefs={onboardPrefs} personalShelves={personalShelves} shelfKey={JSON.stringify([personalAccount,recentSearches])} play={play} goMix={goMix} onMenu={onMenu} onToggleFav={toggleFav} favs={favs} loading={homeLoading} offline={backendDown} retry={() => useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce + 1)} />}
+      {!showOnboarding && <HomeDiscovery active={active} layout={layout} recent={recent} searchSection={searchSection}
+        account={personalAccount}  onEditPrefs={editPrefs} rows={homeRows} prefs={onboardPrefs} personalShelves={personalEnabled ? personalShelves : []} shelfKey={JSON.stringify([personalAccount,recentSearches])} play={play} goMix={goMix} onMenu={onMenu} onToggleFav={toggleFav} favs={favs} loading={homeLoading} offline={backendDown} retry={() => useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce + 1)} />}
     </div>
   );
 });

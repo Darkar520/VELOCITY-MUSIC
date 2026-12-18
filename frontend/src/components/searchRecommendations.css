@@ -1,12 +1,12 @@
-.search-recs { padding: 8px 0 22px; }
-.search-recs [role="group"] { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 12px; }
-.search-recs [aria-pressed]:not(.discovery-icon) {
-  flex: 0 0 auto; max-width: 75%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  padding: 0 16px; min-height: 44px; font-size: 13px; border-radius: 24px;
-  background: var(--surf-1); color: var(--txt-1); border: 1px solid var(--line);
-}
-.search-recs [role="group"] [aria-pressed="true"] { color: #11271d; background: var(--home-accent); }
-.search-recs .discovery-songs { margin: 0; padding: 0; }
-.search-recs header h2, .search-recs p { overflow-wrap: anywhere; }
-.search-recs .discovery-link { flex: none; color: var(--home-accent); }
-.search-recs p { color: var(--txt-2); font-size: 14px; }
+.discovery .search-recs{margin:0 0 28px;padding:4px 0 0}
+.search-recs .discovery-songs{margin:0}
+.search-recs header{align-items:baseline;margin-bottom:8px}
+.search-recs .search-origin{color:var(--txt-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere;margin:5px 0 0}
+.search-origin bdi{font-weight:650;color:var(--home-accent);unicode-bidi:isolate}
+.search-recs .discovery-link{flex:none;font-size:12px;color:var(--home-accent);padding:0 2px}
+.search-recs [role=group]{display:flex;align-items:center;gap:8px;overflow-x:auto;scrollbar-width:thin;padding-top:4px}
+.search-recs [role=group] span{font-size:12px;white-space:nowrap;color:var(--txt-2);margin-right:3px}
+.search-recs [role=group] button{flex:0 0 auto;max-width:65%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;border:1px solid var(--line);background:var(--surf-0);color:var(--txt-1);font-size:12px;padding:0 14px;border-radius:24px;min-height:44px}
+.search-recs [role=group] button:hover{border-color:var(--home-accent)}
+.search-status [role=status]{font-size:13px;color:var(--txt-2);line-height:1.5}
+@container feed (max-width:325px){.search-recs header h2{font-size:19px}.search-recs header{gap:5px}.search-recs .discovery-link{font-size:11px}}
