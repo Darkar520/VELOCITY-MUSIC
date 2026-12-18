@@ -11,7 +11,7 @@
 
 self.importScripts('/offline-artwork.js', '/downloads-db.js', '/downloads-worker.js');
 
-const CACHE = 'velocity-v130';
+const CACHE = 'velocity-v131';
 const modeCache = 'velocity-connection';
 let mode = caches.open(modeCache).then(c => c.match('/manual-offline')).then(Boolean, () => false);
 self.velocityManualOffline = () => mode;
@@ -87,6 +87,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
+  // Let Android's download manager handle the signed package directly.
+  if (url.origin === self.location.origin && url.pathname.startsWith('/downloads/') && url.pathname.endsWith('.apk')) return;
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     // Never cache authenticated requests or signed ranges.
     event.respondWith(onlineFetch(request).catch(() => Response.error()));

@@ -76,3 +76,12 @@ mcps/
 terminals/
 test-results/
 current-url.txt
+
+# Android signing credentials and local build outputs
+*.p12
+*.jks
+*.keystore
+*.dpapi
+*.apk.idsig
+*-qa.apk
+android/out/
