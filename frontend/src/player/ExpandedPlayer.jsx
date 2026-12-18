@@ -42,7 +42,7 @@ export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
     if (!desktop && startedAtTop && dy > 90) onClose();
   };
   if (!track) return null;
-  const ambientRgba = a => hex2rgba(T.ambient || T.accent, a);
+  const ambientRgba = a => hex2rgba(T.ambient || T.accent, Math.min(.84, a * (T.colorGlow || 1)));
   const glowF = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
   const pad = compact ? 'calc(env(safe-area-inset-top, 14px) + 18px) 22px calc(env(safe-area-inset-bottom, 16px) + 26px)' : '52px 26px 36px';
   const panelStyle = desktop ? { position:'fixed', inset:0, zIndex:90, opacity: open?1:0, pointerEvents: open?'auto':'none', transition:'opacity .38s ease', display:'flex', flexDirection:'column', ...T.vars, isolation:'isolate', background:`radial-gradient(95% 125% at 24% 12%, ${ambientRgba(glowF * .56)}, transparent 76%), var(--bg-0)`, fontFamily:'Inter,sans-serif' } : {
@@ -56,7 +56,7 @@ export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
       <div data-art-accent={T.ambient ? T.accent : ''} role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
         {(open || retained) && <>
           <div key={T.ambient || T.accent} className="player-ambient" aria-hidden="true" style={{
-            background:`radial-gradient(85% 72% at 82% 88%, ${ambientRgba(glowF * .23)}, transparent 82%)`,
+            background:`radial-gradient(105% 78% at 82% 88%, ${ambientRgba(glowF * (T.colorGlow > 1 ? .32 : .23))}, transparent 85%)`,
             opacity:props.playing ? .94 : .74, pointerEvents:'none',
           }} />
           <PlayerContent key={track.id} lyricsCache={lyricsCache} {...props} glowF={glowF} ambientRgba={ambientRgba} /></>}

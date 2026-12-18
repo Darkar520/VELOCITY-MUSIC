@@ -17,7 +17,7 @@ const jsPath = join(root, 'frontend/public/auth/google/callback/callback.js');
 
 test('callback HTML usa src ABSOLUTO a callback.js (no relativo)', () => {
   const html = readFileSync(htmlPath, 'utf8');
-  assert.match(html, /src=["']\/auth\/google\/callback\/callback\.js["']/);
+  assert.match(html, /src=["']\/auth\/google\/callback\/callback\.js\?v=\d+["']/);
   // Prohibido src relativo que se rompe sin trailing slash
   assert.doesNotMatch(html, /src=["']callback\.js["']/);
   assert.match(html, /onerror=/);

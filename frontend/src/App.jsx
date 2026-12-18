@@ -34,6 +34,7 @@ import { usePlaybackController } from './hooks/usePlaybackController.js';
 import { useAppUpdate } from './hooks/useAppUpdate.js';
 import { useMediaSession } from './hooks/useMediaSession.js';
 import { InstallOffer } from './components/InstallOffer.jsx';
+import { AudioEndpoint } from './audio/AudioEndpoint.jsx';
 import { useAudioErrorRecovery } from './hooks/useAudioErrorRecovery.js';
 import { useAudioElement } from './hooks/useAudioElement.js';
 import { useAudioResumeGuard } from './hooks/useAudioResumeGuard.js';
@@ -804,7 +805,7 @@ export default function App() {
   const audioEl = (
     <>
     <InstallOffer account={cacheIdentity(email || '', getToken())} standalone={isStandalone} offline={backendDown} />
-    <audio ref={audioRef} preload="none"
+    <AudioEndpoint audioRef={audioRef}
       onTimeUpdate={audioHandlers.onTimeUpdate}
       onLoadedMetadata={audioHandlers.onLoadedMetadata}
       onCanPlay={audioHandlers.onCanPlay}

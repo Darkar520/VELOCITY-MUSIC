@@ -22,11 +22,12 @@ function brighten(rgb, target) {
 
 const hueGroups = () => Array.from({ length: 36 }, () => ({ weight:0, r:0, g:0, b:0 }));
 
-function addHue(groups, r, g, b, peak, range, weight) {
+function addHue(groups, r, g, b, peak, range, weight, area = 0) {
   const hue = peak === r ? (g - b) / range
     : peak === g ? 2 + (b - r) / range : 4 + (r - g) / range;
   const group = groups[(Math.round(hue * 6) + 36) % 36];
   group.weight += weight;
+  group.area = (group.area || 0) + area;
   group.r += r * weight;
   group.g += g * weight;
   group.b += b * weight;
@@ -39,7 +40,7 @@ function strongestHue(groups) {
     const weight = group.weight + left.weight + right.weight;
     if (weight <= winner.weight) return winner;
     const rgb = ['r','g','b'].map(k => (group[k] + left[k] + right[k]) / weight);
-    return { weight, rgb };
+    return { weight, rgb, area:(left.area || 0) + (group.area || 0) + (right.area || 0) };
   }, { weight:0 });
 }
 
@@ -66,6 +67,8 @@ function darkForeground(data, coverage, shadowLevel) {
 
 export function paletteFromPixels(data) {
   const groups = hueGroups();
+  const salient = hueGroups();
+  let vividWeight = 0;
   let coverage = 0, whites = 0, blacks = 0, grays = 0, graySum = 0;
   let dark = 0, darkSum = 0;
   for (let i = 0; i < data.length; i += 4) {
@@ -86,13 +89,28 @@ export function paletteFromPixels(data) {
     }
     const weight = alpha * (.62 + .38 * saturation) * Math.min(1, peak / 100);
     addHue(groups, r, g, b, peak, range, weight);
+    // Compare chromatic contrast against a neutral of equal brightness.
+    // Low-chroma backgrounds and dark shadows contribute little. Pool hue
+    // neighbours before measuring support, so a gradient can beat a flat patch.
+    if (range >= 42 && peak >= 90) {
+      const strength = alpha * (range / 255) ** 1.55 * (.4 + .6 * saturation);
+      vividWeight += strength;
+      addHue(salient, r, g, b, peak, range, strength, alpha);
+    }
   }
   if (!coverage) return null;
   const best = strongestHue(groups);
   const foreground = dark >= .5 * coverage ? darkForeground(data, coverage, darkSum / dark) : null;
   const neutral = Math.max(whites, grays, blacks);
   const neutralWins = neutral >= coverage * .4 && neutral > best.weight;
-  const color = foreground || (!neutralWins && best.weight >= coverage * .04 ? best.rgb : null);
+  const detail = strongestHue(salient);
+  // Keep clearly monochrome artwork and multicolour crests on white neutral.
+  const supported = detail.area >= Math.max(2, .035 * coverage) && detail.weight >= .022 * coverage;
+  const chromaticArea = coverage - whites - grays - blacks;
+  const distinct = !neutralWins || (neutral < .85 * coverage && detail.weight >= .6 * vividWeight
+    && detail.area >= .6 * chromaticArea);
+  const color = supported && distinct ? detail.rgb
+    : foreground || (!neutralWins && best.weight >= coverage * .04 ? best.rgb : null);
   let light;
   if (!color) {
     const shade = whites === neutral ? 250 : blacks === neutral ? 64 : Math.max(96, graySum / grays);
@@ -100,7 +118,8 @@ export function paletteFromPixels(data) {
   } else {
     const peak = Math.max(...color), floor = Math.min(...color);
     // Preserve hue, restoring chroma before lifting text for legibility.
-    const chroma = 250 * (1 - .64 * floor / peak);
+    const saturation = 1 - floor / peak;
+    const chroma = 250 * Math.min(1, saturation * (1 + .62 * (1 - saturation)));
     light = color.map(c => 250 - chroma * (peak - c) / (peak - floor));
   }
   const ambient = toHex(light);
@@ -110,7 +129,9 @@ export function paletteFromPixels(data) {
   const surface = vars['--surf-2'].match(/[a-f0-9]{2}/gi).map(v => parseInt(v, 16));
   const accent = brighten(light, Math.max(.32, 4.6 * (relativeLuminance(surface) + .05) - .05));
   const accent2 = brighten(light.map(c => c * .85), .235);
-  return { ambient, accent, accent2, vars };
+  // Bright yellows need less opacity behind white type than reds and blues.
+  const colorGlow = color ? Math.min(1.48, .95 / Math.sqrt(relativeLuminance(light) + .08)) : 1;
+  return { ambient, accent, accent2, vars, colorGlow };
 }
 
 function sampleArtwork(image) {
