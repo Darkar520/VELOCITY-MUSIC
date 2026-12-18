@@ -8,3 +8,4 @@
 *.svg text
 *.ico binary
 *.exe binary
+*.apk binary
