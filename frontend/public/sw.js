@@ -11,7 +11,7 @@
 
 self.importScripts('/offline-artwork.js', '/downloads-db.js', '/downloads-worker.js');
 
-const CACHE = 'velocity-v133';
+const CACHE = 'velocity-v134';
 const modeCache = 'velocity-connection';
 let mode = caches.open(modeCache).then(c => c.match('/manual-offline')).then(Boolean, () => false);
 self.velocityManualOffline = () => mode;

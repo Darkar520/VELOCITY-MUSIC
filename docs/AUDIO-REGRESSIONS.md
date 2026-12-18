@@ -1,5 +1,9 @@
 # Trazabilidad de errores de audio (anti-regresión)
 
+### Android · Fin de pista en streaming
+
+Una configuración anterior sin el campo autoplay conserva la reproducción automática. El valor false explícito sigue deteniendo la cola. La confirmación ended nativa tiene prioridad. Si el reloj avanzó y queda inmóvil en los últimos 650 ms durante 3,5 s, el adaptador de Android cierra esa pista mediante el mismo evento. La ventana cubre el muestreo de 500 ms del reproductor. Pausa, salto, cambio de recurso y búsqueda cancelan la observación. El mecanismo excluye audios locales y pistas de menos de dos segundos. No se reanuda el audio desde el detector.
+
 ### Android 3.46.0 · Carátulas de la sesión
 
 La notificación y MediaSession comparten una miniatura cuadrada de hasta 384 px y la paleta del reproductor. Al cambiar de pista se invalida la imagen anterior, incluso si coincide el título. La portada llega por el canal de metadatos y nunca inicia ni reanuda la reproducción. Probar una portada remota, una local sin red, un salto con carga pendiente y un archivo ausente. Revisar en el dispositivo la notificación y la sesión por separado. El sistema controla el color y la visibilidad al bloquear.
