@@ -26,6 +26,8 @@ public final class PlaybackService extends Service {
     private String lastTitle, lastArtist;
     private long lastDuration;
     private long artworkKey;
+    private String trackId = "";
+    private ArtworkLoader loader;
     private Bitmap artwork;
     private int artworkColor;
     private int lastState = PlaybackState.STATE_NONE;
@@ -81,6 +83,7 @@ public final class PlaybackService extends Service {
             handler.postDelayed(expire, 120000L);
         });
         queue = new NativeQueue(this, player);
+        loader = new ArtworkLoader(handler, getPackageName().endsWith(".qa"));
         session = new MediaSession(this, "Velocity Music");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { transport("play"); }
@@ -145,9 +148,14 @@ public final class PlaybackService extends Service {
 
     private boolean updateArtwork(JSONObject event) {
         long key = event.optLong("artKey");
-        boolean changed = artworkKey != key;
+        String id = event.optString("id");
+        // Adoption changes the native serial to a WebView generation. Keep
+        // an already decoded cover across that handoff for the same recording.
+        boolean changed = !trackId.equals(id) || (id.isEmpty() && artworkKey != key);
+        artworkKey = key;
         if (changed) {
-            artworkKey = key;
+            loader.cancel();
+            trackId = id;
             artwork = null;
             artworkColor = Notification.COLOR_DEFAULT;
         }
@@ -168,6 +176,14 @@ public final class PlaybackService extends Service {
         return changed || artwork != null;
     }
 
+    void acceptCover(JSONObject song) {
+        if (artwork == null && trackId.equals(song.optString("id")) &&
+                artworkKey == song.optLong("artKey") && updateArtwork(song) && artwork != null) {
+            loader.cancel();
+            display(true);
+        }
+    }
+
     void publish(JSONObject event) {
         String title = event.optString("title", "Velocity Music");
         String artist = event.optString("artist", "");
@@ -178,25 +194,54 @@ public final class PlaybackService extends Service {
         int state = paused ? PlaybackState.STATE_PAUSED : "playing".equals(name)
                 ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_BUFFERING;
         boolean changed = updateArtwork(event) || !title.equals(lastTitle) || !artist.equals(lastArtist) || lastDuration != duration;
-        if (changed) {
-            MediaMetadata.Builder metadata = new MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
-            if (artwork != null) {
-                metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
-                        .putBitmap(MediaMetadata.METADATA_KEY_ART, artwork);
-            }
-            session.setMetadata(metadata.build());
-        }
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT
                 | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP;
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
                 .setState(state, position, state == PlaybackState.STATE_PLAYING ? 1f : 0f).build());
-        if (changed || state != lastState) {
-            Notification.Builder notification = new Notification.Builder(this, CHANNEL)
-                    .setSmallIcon(R.drawable.ic_music).setContentTitle(title).setContentText(artist)
+        boolean transition = state != lastState;
+        lastTitle = title;
+        lastArtist = artist;
+        lastDuration = duration;
+        lastState = state;
+        if (changed || transition) display(changed);
+        if (artwork != null) loader.cancel();
+        else loader.request(trackId, event.optString("artSource"), bitmap -> {
+            artwork = bitmap;
+            artworkColor = Bitmap.createScaledBitmap(bitmap,1,1,true).getPixel(0,0);
+            display(true);
+        });
+        // Expire if the renderer stops reporting progress, even during a stalled request.
+        if (!paused || transition) {
+            handler.removeCallbacks(expire);
+            handler.postDelayed(expire, paused ? 30000L : 120000L);
+        }
+        if (!paused) cpu.acquire(120000L);
+        else if (cpu.isHeld()) cpu.release();
+    }
+
+    // A delayed bitmap must not rewind the playback clock or renew a wake lock.
+    private void display(boolean changed) {
+        boolean paused = lastState == PlaybackState.STATE_PAUSED;
+        if (changed) {
+            MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, lastTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, lastArtist)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, lastDuration);
+            if (!trackId.isEmpty()) metadata.putString(MediaMetadata.METADATA_KEY_MEDIA_ID, trackId);
+            if (artwork != null) {
+                // MediaMetadata.equals ignores bitmaps. Make the transition to
+                // an illustrated description observable even with identical text.
+                metadata.putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, lastTitle)
+                        .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, lastArtist)
+                        .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
+                        .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
+                        .putBitmap(MediaMetadata.METADATA_KEY_ART, artwork);
+            }
+            session.setMetadata(metadata.build());
+        }
+        Notification.Builder notification = new Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_music).setContentTitle(lastTitle).setContentText(lastArtist)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setContentIntent(openApp()).setOnlyAlertOnce(true).setShowWhen(false)
                     .setOngoing(!paused).setCategory(Notification.CATEGORY_TRANSPORT)
@@ -205,26 +250,15 @@ public final class PlaybackService extends Service {
                     .addAction(paused ? button("play","Reproducir",android.R.drawable.ic_media_play)
                             : button("pause","Pausar",android.R.drawable.ic_media_pause))
                     .addAction(button("nexttrack","Siguiente",android.R.drawable.ic_media_next));
-            if (artwork != null) notification.setLargeIcon(artwork).setColor(artworkColor).setColorized(true);
-            startForeground(ID, notification.build());
-        }
-        // Expire if the renderer stops reporting progress, even during a stalled request.
-        if (!paused || state != lastState) {
-            handler.removeCallbacks(expire);
-            handler.postDelayed(expire, paused ? 30000L : 120000L);
-        }
-        if (!paused) cpu.acquire(120000L);
-        else if (cpu.isHeld()) cpu.release();
-        lastTitle = title;
-        lastArtist = artist;
-        lastDuration = duration;
-        lastState = state;
+        if (artwork != null) notification.setLargeIcon(artwork).setColor(artworkColor).setColorized(true);
+        startForeground(ID, notification.build());
     }
 
     @Override public void onTaskRemoved(Intent task) { MainActivity.control("stop"); stopSelf(); }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
         instance = null;
+        loader.close();
         pending.clear();
         queue.close();
         player.close();
