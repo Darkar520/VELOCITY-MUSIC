@@ -1,8 +1,8 @@
 {
-  "version": "3.46.1",
+  "version": "3.47.1",
   "notes": [
-    "La cola de streaming puede avanzar aunque Android suspenda la interfaz.",
-    "Carátulas y controles de reproducción en la notificación y la pantalla de bloqueo.",
+    "Android recupera la carátula de cada canción de la cola aunque la interfaz esté suspendida.",
+    "La pantalla de bloqueo y la notificación reciben las portadas tardías y conservan la imagen al volver a la app.",
     "Actualizaciones verificadas desde Perfil, con descarga en segundo plano y opción de solo Wi-Fi."
   ]
 }

@@ -48,6 +48,17 @@ final class NativeQueue {
     boolean command(JSONObject packet) {
         String op = packet.optString("op");
         long id = packet.optLong("serial");
+        // WebView can finish decoding after the service has taken over.
+        // Accept only artwork for the original plan and exact recording.
+        if ("cover".equals(op)) {
+            if (id == root && packet.optString("jpeg").length() <= 120000) for (JSONObject song : tracks) {
+                if (!song.optString("id").equals(packet.optString("id"))) continue;
+                try { song.put("jpeg",packet.optString("jpeg")).put("color",packet.optString("color")); }
+                catch (JSONException ignored) { }
+                if (detached() && song == tracks.get(cursor)) service.acceptCover(song);
+            }
+            return true;
+        }
         if (detached()) {
             if ("adopt".equals(op) && id == serial) {
                 // A full lap leaves the React track id unchanged.
@@ -84,14 +95,6 @@ final class NativeQueue {
                 tracks.add(song);
             }
             wrap = packet.optBoolean("wrap") && tracks.size() == entries.length();
-            return true;
-        }
-        if ("cover".equals(op)) {
-            if (id == root && packet.optString("jpeg").length() <= 120000) for (JSONObject song : tracks) {
-                if (!song.optString("id").equals(packet.optString("id"))) continue;
-                try { song.put("jpeg",packet.optString("jpeg")).put("color",packet.optString("color")); }
-                catch (JSONException ignored) { }
-            }
             return true;
         }
         return false;

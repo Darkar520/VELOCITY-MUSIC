@@ -1,5 +1,24 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { encodeArtwork, loadAndroidArtwork } from '../androidArtwork.js';
+import { encodeArtwork, loadAndroidArtwork, nativeCoverSource } from '../androidArtwork.js';
+
+it('sends only an image source from a supported provider for native recovery', () => {
+  const url = 'https://yt3.googleusercontent.com/art=w900-h900';
+  expect(nativeCoverSource(url)).toBe(url.replaceAll('900','512'));
+  expect(nativeCoverSource('/img?u='+encodeURIComponent(url)+'&id=a&sig=ignored')).toBe(nativeCoverSource(url));
+  expect(nativeCoverSource(url, true)).toBe('');
+  for (const value of [null,'blob:x','data:x','/offline-artwork/a','/api/stream-proxy?sig=x',
+    'https://evilggpht.com/a','/img?u=http://i.ytimg.com/1','https://user@i.ytimg.com/1',url+'x'.repeat(2048)]) {
+    expect(nativeCoverSource(value)).toBe('');
+  }
+});
+
+it('can send a smaller JPEG even when palette extraction fails', () => {
+  const { context, encode } = canvas();
+  context.getImageData = () => { throw Error('no palette'); };
+  encode.mockReturnValueOnce('x').mockReturnValueOnce('x');
+  expect(encodeArtwork({ naturalWidth: 512, naturalHeight: 512 })).toEqual({jpeg:'YWJj',color:''});
+  expect(context.drawImage.mock.calls.at(-1).slice(-2)).toEqual([192,192]);
+});
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
