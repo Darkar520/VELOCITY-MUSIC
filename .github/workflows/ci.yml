@@ -25,6 +25,9 @@ jobs:
       - name: Install backend deps
         run: npm ci || npm install
 
+      - name: Verify signed Android release and package identity
+        run: node android/release.mjs --verify
+
       - name: Install frontend deps
         run: npm ci || npm install
         working-directory: frontend

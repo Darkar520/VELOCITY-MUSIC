@@ -2,6 +2,9 @@ package uk.velocitymusic.app;
 
 import android.app.*;
 import android.content.*;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -21,7 +24,15 @@ public final class PlaybackService extends Service {
     private PowerManager.WakeLock cpu;
     private String lastTitle, lastArtist;
     private long lastDuration;
+    private long artworkKey;
+    private Bitmap artwork;
+    private int artworkColor;
     private int lastState = PlaybackState.STATE_NONE;
+
+    static boolean audioActive() {
+        return !pending.isEmpty() || (instance != null &&
+                (instance.lastState == PlaybackState.STATE_PLAYING || instance.lastState == PlaybackState.STATE_BUFFERING));
+    }
 
     static void update(Context context, String data, boolean visible) {
         if (data == null || data.length() > 140000) return;
@@ -102,6 +113,31 @@ public final class PlaybackService extends Service {
         return new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, pending).build();
     }
 
+    private boolean updateArtwork(JSONObject event) {
+        long key = event.optLong("artKey");
+        boolean changed = artworkKey != key;
+        if (changed) {
+            artworkKey = key;
+            artwork = null;
+            artworkColor = Notification.COLOR_DEFAULT;
+        }
+        if (key == 0 || artwork != null || !event.has("jpeg")) return changed;
+        String jpeg = event.optString("jpeg", "");
+        if (jpeg.isEmpty() || jpeg.length() > 120000) return changed;
+        try {
+            byte[] bytes = android.util.Base64.decode(jpeg, android.util.Base64.NO_WRAP);
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            if (!"image/jpeg".equals(bounds.outMimeType) || bounds.outWidth != bounds.outHeight ||
+                    bounds.outWidth < 1 || bounds.outWidth > 384) return changed;
+            artwork = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            String color = event.optString("color", "");
+            if (color.matches("#[0-9a-fA-F]{6}")) artworkColor = Color.parseColor(color);
+        } catch (IllegalArgumentException invalid) { return changed; }
+        return changed || artwork != null;
+    }
+
     private void publish(JSONObject event) {
         String title = event.optString("title", "Velocity Music");
         String artist = event.optString("artist", "");
@@ -111,12 +147,17 @@ public final class PlaybackService extends Service {
         boolean paused = "paused".equals(name);
         int state = paused ? PlaybackState.STATE_PAUSED : "playing".equals(name)
                 ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_BUFFERING;
-        boolean changed = !title.equals(lastTitle) || !artist.equals(lastArtist) || lastDuration != duration;
+        boolean changed = updateArtwork(event) || !title.equals(lastTitle) || !artist.equals(lastArtist) || lastDuration != duration;
         if (changed) {
-            session.setMetadata(new MediaMetadata.Builder()
+            MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration).build());
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+            if (artwork != null) {
+                metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
+                        .putBitmap(MediaMetadata.METADATA_KEY_ART, artwork);
+            }
+            session.setMetadata(metadata.build());
         }
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT
@@ -124,16 +165,18 @@ public final class PlaybackService extends Service {
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
                 .setState(state, position, state == PlaybackState.STATE_PLAYING ? 1f : 0f).build());
         if (changed || state != lastState) {
-            Notification notification = new Notification.Builder(this, CHANNEL)
+            Notification.Builder notification = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(R.drawable.ic_music).setContentTitle(title).setContentText(artist)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setContentIntent(openApp()).setOnlyAlertOnce(true).setShowWhen(false)
                     .setOngoing(!paused).setCategory(Notification.CATEGORY_TRANSPORT)
                     .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2))
                     .addAction(button("previoustrack","Anterior",android.R.drawable.ic_media_previous))
                     .addAction(paused ? button("play","Reproducir",android.R.drawable.ic_media_play)
                             : button("pause","Pausar",android.R.drawable.ic_media_pause))
-                    .addAction(button("nexttrack","Siguiente",android.R.drawable.ic_media_next)).build();
-            startForeground(ID, notification);
+                    .addAction(button("nexttrack","Siguiente",android.R.drawable.ic_media_next));
+            if (artwork != null) notification.setLargeIcon(artwork).setColor(artworkColor).setColorized(true);
+            startForeground(ID, notification.build());
         }
         // Expire if the renderer stops reporting progress, even during a stalled request.
         if (!paused || state != lastState) {

@@ -5,6 +5,7 @@ param(
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$Jdk = $env:JAVA_HOME,
     [switch]$Qa,
+    [string]$QaVersion,
     [switch]$CreateKey
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,10 @@ foreach ($file in $java, $platform, "$tools/aapt2.exe", "$WebRoot/index.html") {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
 }
 $version = [regex]::Match((Get-Content "$PSScriptRoot/../shared/androidRelease.js" -Raw), "ANDROID_VERSION = '(\d+\.\d+\.\d+)'").Groups[1].Value
+if ($QaVersion) {
+    if (!$Qa -or $QaVersion -notmatch '^[1-9]\d{0,2}(\.(0|[1-9]\d{0,2})){2}$') { throw 'Invalid QA override' }
+    $version = $QaVersion
+}
 if (!$version) { throw 'Invalid package version' }
 $parts = [version]$version
 $code = $parts.Major * 1000000 + $parts.Minor * 1000 + $parts.Build
