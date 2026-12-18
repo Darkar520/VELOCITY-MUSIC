@@ -1,3 +1,8 @@
+export function usesNativeAudio() {
+  const ua = globalThis.navigator?.userAgent || '';
+  return /\bVelocityAndroid\/\d/.test(ua) && !/VelocityAndroid\/3\.45\.0\b/.test(ua);
+}
+
 export function installPlatform(device = globalThis.navigator) {
   const ua = device?.userAgent || '';
   if (/\bVelocityAndroid\/\d/.test(ua)) return 'native';

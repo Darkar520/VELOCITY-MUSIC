@@ -1,7 +1,18 @@
 import { installPlatform } from './installPlatform.js';
 import { canStartPlayback } from './audio/audioMachine.js';
 
-let port, onAction, snapshot;
+let port, onAction, snapshot, output;
+export function connectOutput(device) {
+  output = device;
+  if (port) device.ready();
+  return () => { if (output === device) output = null; };
+}
+
+export function sendToPlayer(command) {
+  if (!port) return false;
+  port.postMessage(JSON.stringify(command));
+  return true;
+}
 const send = () => {
   if (!port || !snapshot) return;
   try { port.postMessage(JSON.stringify(snapshot())); } catch { /* navigation closed the port */ }
@@ -14,8 +25,13 @@ if (installPlatform() === 'native' && typeof window !== 'undefined') {
     if (e.source != null || e.data !== 'velocity-media-v1' || !e.ports?.[0]) return;
     port?.close();
     port = e.ports[0];
-    port.onmessage = event => onAction?.(event.data);
+    port.onmessage = event => {
+      if (typeof event.data === 'string' && event.data.startsWith('{')) {
+        try { output?.receive(JSON.parse(event.data)); } catch { /* invalid packet */ }
+      } else onAction?.(event.data);
+    };
     send();
+    output?.ready();
   });
 }
 

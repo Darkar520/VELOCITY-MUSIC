@@ -8,7 +8,7 @@ import android.media.session.PlaybackState;
 import android.os.*;
 import org.json.*;
 
-// Android hosts the transport controls. The WebView remains the only player.
+// The service owns the decoder, audio focus and notification.
 public final class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
     private static final int ID = 345;
@@ -16,17 +16,31 @@ public final class PlaybackService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable expire = () -> stopSelf();
     private MediaSession session;
+    private NativePlayer player;
+    private static final java.util.ArrayDeque<JSONObject> pending = new java.util.ArrayDeque<>();
     private PowerManager.WakeLock cpu;
     private String lastTitle, lastArtist;
     private long lastDuration;
     private int lastState = PlaybackState.STATE_NONE;
 
     static void update(Context context, String data, boolean visible) {
-        if (data == null || data.length() > 4096) return;
+        if (data == null || data.length() > 140000) return;
         try {
             JSONObject event = new JSONObject(data);
+            if (event.has("op")) {
+                if (instance != null) instance.player.command(event);
+                else if (visible && pending.size() < 32) {
+                    if ("open".equals(event.optString("op"))) {
+                        pending.clear();
+                        update(context, "{\"state\":\"buffering\"}", true);
+                    }
+                    pending.add(event);
+                }
+                return;
+            }
             String state = event.getString("state");
             if ("stop".equals(state)) {
+                pending.clear();
                 context.stopService(new Intent(context, PlaybackService.class));
                 return;
             }
@@ -49,10 +63,14 @@ public final class PlaybackService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
         cpu = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VelocityMusic:playback");
         cpu.setReferenceCounted(false);
+        player = new NativePlayer(this, () -> {
+            handler.removeCallbacks(expire);
+            handler.postDelayed(expire, 120000L);
+        });
         session = new MediaSession(this, "Velocity Music");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { MainActivity.control("play"); }
-            @Override public void onPause() { MainActivity.control("pause"); }
+            @Override public void onPause() { player.pause(); MainActivity.control("pause"); }
             @Override public void onStop() { MainActivity.control("stop"); stopSelf(); }
             @Override public void onSkipToNext() { MainActivity.control("nexttrack"); }
             @Override public void onSkipToPrevious() { MainActivity.control("previoustrack"); }
@@ -67,6 +85,7 @@ public final class PlaybackService extends Service {
         String data = intent == null ? null : intent.getStringExtra("event");
         if (data != null) {
             try { publish(new JSONObject(data)); } catch (JSONException invalid) { stopSelf(); }
+            while (!pending.isEmpty()) player.command(pending.remove());
         } else if (intent != null && intent.getAction() != null && lastTitle != null) {
             MainActivity.control(intent.getAction());
         } else stopSelf();
@@ -133,6 +152,8 @@ public final class PlaybackService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
         instance = null;
+        pending.clear();
+        player.close();
         handler.removeCallbacks(expire);
         if (cpu.isHeld()) cpu.release();
         session.release();

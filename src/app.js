@@ -17,6 +17,7 @@ import { createStreamProxyHandler } from './services/streamProxy.js';
 import { buildStatus } from './services/status.js';
 import { isFullResolutionAllowed } from './services/resolutionMode.js';
 import { createAuthService, AuthError } from './services/authService.js';
+import { createAndroidLogin, verifiedGoogleNonce } from './services/androidLogin.js';
 import { sendWelcomeEmail } from './services/mailer.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
 import { checkAdminKey } from './middleware/adminAuth.js';
@@ -1123,6 +1124,20 @@ export function createApp(deps = {}) {
       }
     });
     // ---- Inicio de sesión con Google (verifica el ID token con Google) ----
+    const androidLogin = createAndroidLogin();
+    const finishGoogle = async (req, res, email) => {
+      const result = await authService.googleAuth({ email });
+      if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'google');
+      if (statsRepo) statsRepo.incr('logins').catch(() => {});
+      if (result.created) sendWelcomeEmail(result.email, result.displayName).catch(() => {});
+      return res.set('Cache-Control', 'no-store').json(result);
+    };
+    app.post('/api/auth/android/exchange', async (req, res) => {
+      const email = androidLogin.consume(req.body || {});
+      if (!email) return res.status(400).json({ error: 'El enlace caducó o no corresponde a esta app. Vuelve a entrar con Google.' });
+      try { return await finishGoogle(req, res, email); }
+      catch { return res.status(502).json({ error: 'No se pudo iniciar la sesión. Intenta de nuevo.' }); }
+    });
     app.post('/api/auth/google', async (req, res) => {
       const clientId = process.env.GOOGLE_CLIENT_ID;
       if (!clientId) return res.status(501).json({ error: 'Inicio con Google no está configurado.' });
@@ -1162,11 +1177,13 @@ export function createApp(deps = {}) {
           }
         }
         if (!verified.ok) return res.status(verified.status).json({ error: verified.error });
-        const result = await authService.googleAuth({ email: verified.email });
-        if (observeAccess) observeAccess(req, authService.verifyToken(result.token)?.userId, 'google');
-        if (statsRepo) statsRepo.incr('logins').catch(() => {});
-        if (result.created) sendWelcomeEmail(result.email, result.displayName).catch(() => {});
-        return res.json(result);
+        if (req.body.android === true) {
+          const nonce = verifiedGoogleNonce(credential, verified.email, clientId);
+          const code = androidLogin.issue(verified.email, nonce);
+          if (!code) return res.status(400).json({ error: 'Reinicia el acceso desde Velocity para Android.' });
+          return res.set('Cache-Control','no-store').json({ code });
+        }
+        return await finishGoogle(req, res, verified.email);
       } catch (err) {
         if (err instanceof AuthError) return res.status(err.status).json({ error: err.message });
         console.error('[auth/google]', err?.message || err);
