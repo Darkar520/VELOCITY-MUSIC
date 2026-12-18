@@ -834,6 +834,53 @@ test('Handler: la resolución del extractor también expira dentro del deadline 
   assert.ok(Date.now() - started < 200, 'no deja la petición abierta 30 s durante resolución');
 });
 
+test('a transient 503 at byte zero gets one fresh complete source under the original deadline', async () => {
+  for (const headers of [{}, {range:'bytes=0-'}]) {
+    const attempts = [];
+    const handler = createStreamProxyHandler({
+      resolveUrl:async (_, opts) => {
+        attempts.push(opts);
+        return opts.forceRefresh ? {url:'https://cdn/fresh'} : {status:'degraded',retryable:true};
+      },
+      fetchImpl:async () => ({
+        status:206,
+        headers:new Map([['content-type','audio/mp4'],['content-range','bytes 0-3/4'],['content-length','4']]),
+        body:webBody(Buffer.from('abcd')),
+      }),
+    });
+    const res = makeStreamingRes();
+    await handler({query:{artist:'A',title:'B'},headers},res);
+    assert.equal(res.statusCode, headers.range ? 206 : 200);
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1].preferComplete,true);
+    assert.ok(attempts[1].timeoutMs <= attempts[0].timeoutMs);
+  }
+});
+
+test('a prefix without a usable tail gets only one replacement for a full request', async () => {
+  const refresh = [];
+  const handler = createStreamProxyHandler({
+    firstBlock:{complete:async () => null},
+    resolveUrl:async (_, opts) => { refresh.push(opts.forceRefresh); return {url:'https://cdn/prefix'}; },
+  });
+  const res = makeRes();
+  await handler({query:{artist:'A',title:'B'},headers:{}},res);
+  assert.equal(res.statusCode,503);
+  assert.deepEqual(refresh,[false,true]);
+});
+
+test('no fresh resolution in a continuation, a short budget or after client cancellation', async () => {
+  for (const [range,timeoutMs,aborted] of [['bytes=2048-',5000,false],['bytes=0-',500,false],['bytes=0-',5000,true]]) {
+    let calls=0;
+    const handler=createStreamProxyHandler({timeoutMs,resolveUrl:async () => {
+      calls++;
+      return {status:'degraded',retryable:true};
+    }});
+    await handler({query:{artist:'A',title:'B'},headers:{range},aborted},makeRes());
+    assert.equal(calls,1);
+  }
+});
+
 test('full download preserves signed duration and terminal source failure for the queue', async () => {
   let attempts = 0;
   const handler = createStreamProxyHandler({resolveUrl:async (args,options)=>{
