@@ -21,7 +21,7 @@ async function seedFor(query, account, signal) {
 // Keep the provider order. Local mixes have their own section and must
 // never be used to pad a short or unavailable Up Next response.
 const cache = recommendationCache();
-function UpNext({query, account, goMix, ...controls}) {
+function UpNext({query, account, goMix, minCollection=1, ...controls}) {
   const cacheKey = JSON.stringify([account,query,rememberedSearchSeed(query,account)?.id]);
   const [result, setResult] = useState(()=>cache.get(cacheKey));
   const [retry, setRetry] = useState(0);
@@ -60,7 +60,7 @@ function UpNext({query, account, goMix, ...controls}) {
   </div>;
   const {tracks} = result;
   return <DiscoverySongs {...controls} tracks={tracks} title="A continuación" eyebrow={null} subtitle={subtitle}
-    action={<button className="discovery-link" onClick={() => goMix({label, tracks})}>Ver todas ({tracks.length})</button>} />;
+    action={tracks.length>=minCollection&&<button className="discovery-link" onClick={() => goMix({label, tracks})}>Ver todas ({tracks.length})</button>} />;
 }
 
 export function SearchRecommendations({searches, account, onEditPrefs, ...controls}) {

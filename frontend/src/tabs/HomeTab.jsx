@@ -15,6 +15,7 @@ import { HomeDiscovery } from '../components/HomeDiscovery.jsx';
 import { SearchRecommendations } from '../components/SearchRecommendations.jsx';
 import { ArtistPortrait } from '../components/ArtistPortrait.jsx';
 import { usePersonalizedShelves } from '../hooks/usePersonalizedShelves.js';
+import {useHomeStations} from '../hooks/useHomeStations.js';
 import { cacheIdentity } from '../favoriteOutbox.js';
 import { getToken } from '../api.js';
 
@@ -35,7 +36,7 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
   const personalAccount = cacheIdentity(email || '', getToken());
   const homePreferences = useHomeLayout(personalAccount);
   const layout = backendDown ? undefined : homePreferences.layout;
-  const personalEnabled = !layout?.hidden.includes('personal');
+  const personalEnabled = !layout?.hidden.includes('personal') && (!layout || layout.mode==='balanced');
   const personalShelves = usePersonalizedShelves({rows: homeRows, prefs: onboardPrefs, recent, favs,
     enabled:personalEnabled, searches:recentSearches, account:personalAccount, loading:homeLoading, offline:backendDown});
   const [djBusy, setDjBusy] = useState(false);
@@ -45,6 +46,9 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
   const [artistFilter, setArtistFilter] = useState('');
   const [editingPrefs, setEditingPrefs] = useState(false);
   const showOnboarding = editingPrefs || (!backendDown && onboardPrefs === null && !recent.length && !favs.length && !recentSearches.length);
+  const stations = useHomeStations({active,account:personalAccount,mode:layout?.mode||'balanced',
+    enabled:!showOnboarding && !['featured','personal','playlists','songs'].every(k=>layout?.hidden.includes(k)),
+    offline:backendDown,rows:homeRows,recent,favs,prefs:onboardPrefs,searches:recentSearches});
   const finishOnboarding = value => {
     setOnboardPrefs(value);
     useLibraryStore.setState(s=>({homeRows:[],homeLoading:true,feedNonce:s.feedNonce+1}));
@@ -68,9 +72,9 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
   const hour = new Date().getHours();
   const greet = hour < 6 ? 'Buenas noches' : hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
 
-  const searchSection = !backendDown && recentSearches.length > 0 && !layout?.hidden.includes('search')
+  const searchSection = !backendDown && layout?.mode==='balanced' && recentSearches.length > 0 && !layout?.hidden.includes('search')
     ? <SearchRecommendations key={JSON.stringify([personalAccount,recentSearches])}
-        account={personalAccount} searches={recentSearches} play={play} goMix={goMix}
+        account={personalAccount} searches={recentSearches} play={play} goMix={goMix} minCollection={50}
         favs={favs} onMenu={onMenu} onToggleFav={toggleFav} /> : null;
   return (
     <div style={{ paddingBottom:8 }}>
@@ -244,6 +248,7 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
       )}
 
       {!showOnboarding && <HomeDiscovery active={active} layout={layout} recent={recent} searchSection={searchSection}
+        stations={backendDown?null:stations}
         account={personalAccount}  onEditPrefs={editPrefs} rows={homeRows} prefs={onboardPrefs} personalShelves={personalEnabled ? personalShelves : []} shelfKey={JSON.stringify([personalAccount,recentSearches])} play={play} goMix={goMix} onMenu={onMenu} onToggleFav={toggleFav} favs={favs} loading={homeLoading} offline={backendDown} retry={() => useLibraryStore.getState().setFeedNonce(useLibraryStore.getState().feedNonce + 1)} />}
     </div>
   );

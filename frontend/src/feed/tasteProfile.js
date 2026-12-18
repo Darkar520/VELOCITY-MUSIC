@@ -53,6 +53,15 @@ Object.assign(ROSTERS, {
 const aliases = { 'Pop en Inglés':'Pop', Alternativo:'Rock Alternativo', 'Indie Pop':'Indie' };
 export const artistIdentity = name => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const genresCache = new Map();
+export function artistGenres(name, prefs) {
+  const key = artistIdentity(name);
+  if (!key) return [];
+  const selected = Array.isArray(prefs) ? prefs : prefs?.genres || [];
+  const matches = Object.keys(ROSTERS).filter(label => ROSTERS[label].some(a => artistIdentity(a) === key));
+  const within = selected.filter(g => matches.includes(aliases[g.label] || g.label));
+  return within.length ? within : matches.slice(0,1).map(label => ({label}));
+}
+
 export function genreArtists(genres = []) {
   const key = JSON.stringify(genres.map(g=>g.label));
   if (genresCache.has(key)) return genresCache.get(key);
