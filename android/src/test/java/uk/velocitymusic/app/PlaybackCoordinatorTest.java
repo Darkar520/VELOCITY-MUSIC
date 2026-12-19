@@ -183,6 +183,27 @@ public class PlaybackCoordinatorTest {
         assertEquals(PlaybackCoordinator.STATE_READY, p.state);
     }
 
+    @Test public void switchOverlappingPlaylistBeforeOpenAppliesNewPlanAndModes() throws Exception {
+        FakePlayer p = new FakePlayer();
+        PlaybackCoordinator c = setup(p, new FakeClock());
+        c.applyQueue(queueJson("A1", "A1", "B1", "A3"));
+        c.open(new JSONObject().put("id", "A1").put("play", true));
+        c.applyQueue(queueJson("B1", "B1", "B2", "B3").put("repeat", "all").put("shuffle", true));
+        assertEquals("A1", p.getCurrentMediaId());
+        assertEquals(Arrays.asList("A1", "B1", "A3"), p.ids());
+        assertFalse(p.shuffle);
+        int setCallsBefore = p.setMediaItemsCalls;
+        c.open(new JSONObject().put("id", "B1").put("ms", 500).put("play", true));
+        assertEquals(setCallsBefore, p.setMediaItemsCalls);
+        assertEquals(Arrays.asList("B1", "B2", "B3"), p.ids());
+        assertEquals("B1", p.getCurrentMediaId());
+        assertEquals(0, p.index);
+        assertEquals(500, p.positionMs);
+        assertEquals(TrackQueue.REPEAT_ALL, p.repeatMode);
+        assertTrue(p.shuffle && p.hasNextMediaItem() && p.playing);
+        assertEquals(PlaybackCoordinator.STATE_READY, p.state);
+    }
+
     @Test public void notificationResumeAfterStopRestoresRetryBudget() throws Exception {
         FakePlayer p = new FakePlayer();
         PlaybackCoordinator c = setup(p, new FakeClock());

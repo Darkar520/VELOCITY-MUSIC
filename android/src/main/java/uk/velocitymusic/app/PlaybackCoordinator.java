@@ -139,6 +139,7 @@ final class PlaybackCoordinator {
         if (existing >= 0) {
             player.seekTo(existing, ms);
             manualEnded = false;
+            if (queue.contains(id)) applyTimeline(queue);
             if (wantPlay) {
                 ensurePrepared();
                 player.play();
