@@ -5,6 +5,7 @@ vi.mock('../api.js', () => ({ api: queueApi }));
 import { nativeOrder, queueEntries, queueWindow, nativeRepeat, media3Plan, useMedia3Queue } from '../hooks/useAndroidQueue.js';
 import { initialState, reduce } from '../audio/audioMachine.js';
 import { AndroidAudio } from '../audio/AndroidAudio.js';
+import { Media3Audio } from '../audio/Media3Audio.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { makeTrack, resetStores, seedCatalog } from './uiFixtures.js';
 
@@ -139,6 +140,7 @@ it('plans Media3 items with metadata, the current cursor and stop-at-end', () =>
 });
 
 it('signs and publishes the Media3 queue once, renews on need-urls and prunes the offline mirror', async () => {
+  vi.spyOn(await import('../offline.js'), 'listIds').mockResolvedValue([]);
   const first = makeTrack({ id: 't1' });
   const second = makeTrack({ id: 't2', title: 'Aerials' });
   seedCatalog([first, second]);
@@ -169,8 +171,7 @@ it('signs and publishes the Media3 queue once, renews on need-urls and prunes th
   queueApi.signQueue.mockResolvedValueOnce(['/api/stream-proxy?exp=9999999999&sig=fresh']);
   audio.dispatchEvent(new CustomEvent('needurls', { detail: ['t2'] }));
   await waitFor(() => expect(audio.sendUrls).toHaveBeenCalledWith({ t2: '/api/stream-proxy?exp=9999999999&sig=fresh' }));
-  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(2));
-  expect(audio.sendQueue.mock.calls[1][0].items[1].url).toContain('sig=fresh');
+  expect(audio.sendQueue).toHaveBeenCalledTimes(1);
 });
 
 it('publishes immediately when cursor is cached/downloaded, streams pages via sendUrls and retries on ready', async () => {
@@ -198,13 +199,103 @@ it('publishes immediately when cursor is cached/downloaded, streams pages via se
   };
   renderHook(p => useMedia3Queue(p), { initialProps: props });
   await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
-  // Downloaded track m0 is excluded from signing requests so publication never waits on it.
-  expect(queueApi.signQueue.mock.calls[0][0].map(t => t.id)).toEqual(['m1', 'm2', 'm3']);
+  // The downloaded cursor is signed last as a fallback while the mirror is pending.
+  expect(queueApi.signQueue.mock.calls[0][0].map(t => t.id)).toEqual(['m1', 'm2', 'm3', 'm0']);
 
   // Once the port connects and emits 'ready', useMedia3Queue republishes the queue.
   audio.sendQueue.mockReturnValue(true);
   act(() => { audio.dispatchEvent(new Event('ready')); });
   await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(2));
+});
+
+function mediaProps(audio, ids, extra = {}) {
+  seedCatalog(ids.map(id => makeTrack({id})));
+  return {audioRef:{current:audio}, account:{name:'tester'}, trackId:ids[0], queue:ids,
+    downloaded:new Set(), playing:true, autoplay:true, backendDown:false, quality:'high',
+    streamParamsFor: t => ({id:t.id,title:t.title,artist:t.artist}), ...extra};
+}
+
+function mediaStub() {
+  return Object.assign(new EventTarget(), {native:true, opened:true, offlineIds:new Set(),
+    sendQueue:vi.fn(()=>true), sendUrls:vi.fn(()=>true), offlineIndex:vi.fn(async()=>new Set()),
+    deleteOffline:vi.fn(), storeOffline:vi.fn(async()=>{})});
+}
+
+it('repairs a singleton acknowledgement once after queue B arrives before open B1', async () => {
+  let id = 'A1';
+  const send = vi.fn(()=>true);
+  const audio = new Media3Audio({send,currentTrack:()=>id,describe:()=>({})});
+  audio.src = '/api/stream-proxy?id=A1';
+  audio.play();
+  const props = mediaProps(audio,['B1','B2','B3'],{downloaded:new Set(['B1','B2','B3']),backendDown:true});
+  const hook = renderHook(()=>useMedia3Queue(props));
+  id='B1';
+  audio.src = '/api/stream-proxy?id=B1';
+  audio.play();
+  const commands = () => send.mock.calls.map(([m])=>m).filter(m=>['queue','open'].includes(m.op));
+  expect(commands().map(m=>m.op)).toEqual(['open','queue','open']);
+  const state={event:'state',ack:audio.seq,trackId:id,playWhenReady:true,playing:true,count:1};
+  act(()=>{ audio.receive(state); audio.receive(state); });
+  expect(commands().map(m=>m.op)).toEqual(['open','queue','open','queue']);
+  expect(commands().at(-1).items.map(t=>t.id)).toEqual(props.queue);
+  audio.receive({event:'offline-index',ids:[]});
+  hook.unmount();
+});
+
+it('sends a local queue before signing and backs up only downloads missing on Android', async () => {
+  const audio=mediaStub();
+  audio.offlineIds.add('done');
+  const ids=['pending','done'];
+  const props=mediaProps(audio,ids,{downloaded:new Set(ids)});
+  let page;
+  queueApi.signQueue.mockImplementationOnce((_batch,_sig,opts)=>new Promise(resolve=>{
+    page=()=>{opts.onPage(['backup'],0); resolve(['backup']);};
+  }));
+  renderHook(()=>useMedia3Queue(props));
+  expect(audio.sendQueue.mock.calls[0][0].items.map(t=>t.id)).toEqual(ids);
+  expect(queueApi.signQueue.mock.calls[0][0].map(t=>t.id)).toEqual(['pending']);
+  await act(async()=>page());
+  expect(audio.sendUrls).toHaveBeenCalledWith({pending:'backup'});
+  queueApi.signQueue.mockResolvedValueOnce(['fresh']);
+  audio.dispatchEvent(new CustomEvent('needurls',{detail:ids}));
+  await waitFor(()=>expect(audio.sendUrls).toHaveBeenCalledWith({pending:'fresh'}));
+  expect(audio.storeOffline).toHaveBeenCalledWith('pending',expect.any(Function),true);
+  expect(audio.sendQueue).toHaveBeenCalledTimes(1);
+});
+
+it('does not treat an IndexedDB error as an empty library', async () => {
+  const audio=mediaStub();
+  audio.offlineIndex.mockResolvedValue(new Set(['download']));
+  vi.spyOn(await import('../offline.js'),'listIds').mockRejectedValueOnce(Error('unavailable'));
+  const props=mediaProps(audio,[],{trackId:null,playing:false,downloaded:new Set(['download'])});
+  await act(async()=>{renderHook(()=>useMedia3Queue(props));});
+  expect(audio.deleteOffline).not.toHaveBeenCalled();
+});
+
+it('migrates without a selection on ready and stops before evicting local audio', async () => {
+  const ids=['l1','l2','l3'];
+  const audio=mediaStub();
+  const db=await import('../offline.js');
+  vi.spyOn(db,'listIds').mockResolvedValue(ids);
+  audio.offlineIndex.mockResolvedValueOnce(null);
+  audio.storeOffline.mockImplementation(async()=>{audio.offlineFree=0;});
+  const props=mediaProps(audio,ids,{trackId:null,playing:false,downloaded:new Set(ids)});
+  renderHook(()=>useMedia3Queue(props));
+  await act(async()=>audio.dispatchEvent(new Event('ready')));
+  await waitFor(()=>expect(audio.storeOffline).toHaveBeenCalledTimes(1));
+  expect(audio.storeOffline).toHaveBeenCalledWith('l1',expect.any(Function),false,{mirror:true,near:false});
+  expect(audio.sendQueue).not.toHaveBeenCalled();
+});
+
+it('filters before truncating, keeping the buffered cursor and a partial 638-download window', () => {
+  const ids=Array.from({length:638},(_,i)=>'d'+i);
+  const audio=mediaStub();
+  const props=mediaProps(audio,['live',...ids.flatMap(id=>['web'+id,id])],{backendDown:true,downloaded:new Set(ids)});
+  renderHook(()=>useMedia3Queue(props));
+  const plan=audio.sendQueue.mock.calls[0][0];
+  expect(plan.items.map(t=>t.id)).toEqual(['live',...ids.slice(0,499)]);
+  expect(plan.repeat).toBe('off');
+  expect(queueApi.signQueue).not.toHaveBeenCalled();
 });
 
 it('handles offline need-urls from IndexedDB and filters mixed offline queues', async () => {

@@ -153,7 +153,7 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
   const sentRef = useRef('');
   const latest = useRef(null);
   latest.current = { quality, streamParamsFor, backendDown, downloaded };
-  const [renewal, setRenewal] = useState(0);
+  const lastPlan = useRef(null);
   const [readyCount, setReadyCount] = useState(0);
 
   useEffect(() => {
@@ -162,7 +162,15 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
     // Retry initial queue + offline mirror as soon as the port connects/reconnects.
     const onReady = () => {
       sentRef.current = '';
+      lastPlan.current = null;
       setReadyCount(n => n + 1);
+    };
+    // One repair per published plan. Never resend a large timeline on each tick.
+    const repair = () => {
+      const plan = lastPlan.current;
+      if (plan?.currentId === audio.nativeId && plan?.items.length > 1 && audio.sendQueue(plan)) {
+        lastPlan.current = null;
+      }
     };
     // Android asks only for items whose signature or offline copy is missing.
     const onNeed = async event => {
@@ -173,16 +181,13 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       const localIds = [];
       const remoteIds = [];
       for (const id of ids) {
+        if (audio.offlineIds?.has(id)) continue;
         if (dl?.has(id)) localIds.push(id);
-        else remoteIds.push(id);
+        remoteIds.push(id);
       }
       if (localIds.length && audio.storeOffline) {
-        const db = await import('../offline.js').catch(() => null);
-        if (db) {
-          for (const id of localIds) {
-            if (audio !== audioRef.current) return;
-            audio.storeOffline(id, () => db.getBlob(id), true).catch(() => {});
-          }
+        for (const id of localIds) {
+          audio.storeOffline(id, () => import('../offline.js').then(db => db.getBlob(id)), true).catch(() => {});
         }
       }
       if (!remoteIds.length || down || isEffectivelyOffline() || navigator.onLine === false) return;
@@ -198,14 +203,18 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       cacheCap(signedRef.current);
       if (audio === audioRef.current && Object.keys(fresh).length) {
         audio.sendUrls(fresh);
-        sentRef.current = '';
-        setRenewal(n => n + 1);
       }
     };
     audio.addEventListener('ready', onReady);
+    audio.addEventListener('shortqueue', repair);
     audio.addEventListener('needurls', onNeed);
     return () => {
       audio.removeEventListener('ready', onReady);
+      audio.removeEventListener('shortqueue', repair);
+      audio.cancelMirrorUploads?.();
+      lastPlan.current = null;
+      sentRef.current = '';
+      signedRef.current.clear();
       audio.removeEventListener('needurls', onNeed);
     };
   }, [audioRef, account]);
@@ -214,49 +223,47 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
     const audio = audioRef.current;
     if (!audio?.native || !trackId || !account || (!playing && !audio.opened)) return;
     const abort = new AbortController();
-    const { ids, whole } = queueWindow(queue, trackId);
     const online = !backendDown && !isEffectivelyOffline() && navigator.onLine !== false;
-    let tracks = ids.map(nativeTrack)
+    const eligible = online ? queue : (queue || []).filter(id => downloaded?.has(id));
+    if (!online && !eligible.includes(trackId)) eligible.unshift(trackId);
+    const { ids, whole } = queueWindow(eligible, trackId);
+    const tracks = ids.map(id => nativeTrack(id) || (downloaded?.has(id) || id === trackId ? { id } : null))
       .filter(t => t && (t.id === trackId || (t.artist && t.title) || downloaded?.has(t.id)));
-    let effectiveWhole = whole;
-    if (!online) {
-      const offlineTracks = tracks.filter(t => downloaded?.has(t.id));
-      if (offlineTracks.length) {
-        tracks = offlineTracks;
-        effectiveWhole = offlineTracks.length <= WINDOW;
-      } else if (!downloaded?.has(trackId)) {
-        return () => abort.abort();
-      }
-    }
     const cache = signedRef.current;
     const key = id => `${id}:${quality}`;
     const urls = new Map();
     for (const t of tracks) {
       const hit = cache.get(key(t.id));
-      if (hit && hit.exp - Date.now() > RENEW_MS) urls.set(t.id, hit.url);
+      if (online && hit && hit.exp - Date.now() > RENEW_MS) urls.set(t.id, hit.url);
     }
     // Downloaded tracks play locally and never block queue signing/publication.
     const uncached = online
-      ? tracks.filter(t => t.artist && t.title && !urls.has(t.id) && !downloaded?.has(t.id))
+      ? tracks.filter(t => t.artist && t.title && !urls.has(t.id) && !audio.offlineIds?.has(t.id))
       : [];
     const cursorPos = Math.max(0, uncached.findIndex(t => t.id === trackId));
-    const missing = [...uncached.slice(cursorPos), ...uncached.slice(0, cursorPos)];
+    const ordered = [...uncached.slice(cursorPos), ...uncached.slice(0, cursorPos)];
+    const missing = [...ordered.filter(t => !downloaded?.has(t.id)), ...ordered.filter(t => downloaded?.has(t.id))];
 
     let published = false;
     const publish = () => {
       if (abort.signal.aborted || audio !== audioRef.current) return;
       published = true;
-      const plan = media3Plan({ tracks, urls, trackId, repeat, autoplay, shuffle, whole: effectiveWhole });
+      const plan = media3Plan({ tracks, urls, trackId, repeat, autoplay, shuffle, whole });
       const text = JSON.stringify(plan);
-      if (text !== sentRef.current && audio.sendQueue(plan)) sentRef.current = text;
+      if (text !== sentRef.current && audio.sendQueue(plan)) {
+        sentRef.current = text;
+        lastPlan.current = plan;
+      }
     };
 
-    const cursorReady = !online || downloaded?.has(trackId) || urls.has(trackId);
+    const cursorReady = !online || downloaded?.has(trackId) || audio.offlineIds?.has(trackId) || urls.has(trackId);
     if (cursorReady || !missing.length) publish();
     if (!missing.length) return () => abort.abort();
 
+    let receivedPage = false;
     const onPage = (pageUrls, start) => {
-      if (audio !== audioRef.current) return;
+      if (abort.signal.aborted || audio !== audioRef.current) return;
+      receivedPage = true;
       const fresh = {};
       (pageUrls || []).forEach((url, i) => {
         const t = missing[start + i];
@@ -273,7 +280,7 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
 
     api.signQueue(missing.map(t => streamParamsFor(t, quality)), abort.signal, { onPage })
       .then(signed => {
-        if (!published && Array.isArray(signed)) {
+        if (!receivedPage && Array.isArray(signed)) {
           // Compatibility for mocks/callers that resolve without invoking onPage.
           onPage(signed, 0);
         }
@@ -282,19 +289,20 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       .finally(() => { if (!published) publish(); });
     return () => abort.abort();
   }, [audioRef, trackId, queue, playing, autoplay, repeat, shuffle, quality, downloaded,
-    backendDown, account, streamParamsFor, renewal, readyCount]);
+    backendDown, account, streamParamsFor, readyCount]);
 
-  // Proactively mirror downloaded items in the active queue (starting at the
-  // cursor) into Android's offline store without a hard 8-track ceiling, and
-  // stop immediately if native LRU evicts an item belonging to this queue.
+  // At startup migrate the library even with no selected recording. Changing
+  // the cursor reorders future jobs without cancelling an in-flight copy.
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio?.native || !account || !trackId) return;
+    if (!audio?.native || !account) return;
     let stopped = false;
-    const { ids } = queueWindow(queue, trackId);
+    const ids = trackId && queue?.includes(trackId) ? queue : trackId ? [trackId] : [];
     const start = Math.max(0, ids.indexOf(trackId));
-    const ordered = [...ids.slice(start), ...ids.slice(0, start)].filter(id => downloaded?.has(id));
-    const orderedSet = new Set(ordered);
+    const active = [...ids.slice(start), ...ids.slice(0, start)].filter(id => downloaded?.has(id));
+    const near = new Set(active.slice(0,4));
+    const ordered = [...new Set([...active, ...(downloaded || [])])];
+    const orderedSet = new Set(active);
     let evictedQueueItem = false;
     const onEvicted = event => {
       if ((event.detail || []).some(id => orderedSet.has(String(id)))) evictedQueueItem = true;
@@ -304,20 +312,24 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       const index = await audio.offlineIndex();
       if (stopped || !index || audio !== audioRef.current) return;
       const db = await import('../offline.js');
-      const local = new Set((await db.listIds().catch(() => [])).map(String));
+      const local = new Set((await db.listIds()).map(String));
       if (stopped || audio !== audioRef.current) return;
       const orphans = [...index].filter(id => !local.has(id));
       if (orphans.length) audio.deleteOffline(orphans);
       for (const id of ordered) {
-        if (stopped || evictedQueueItem || audio !== audioRef.current) break;
+        if (stopped || audio !== audioRef.current || (evictedQueueItem && !near.has(id))) break;
         if (index.has(id) || !local.has(id)) continue;
-        await audio.storeOffline(id, () => db.getBlob(id), false, { mirror: true }).catch(() => {});
+        if (!near.has(id) && audio.offlineFree === 0) break;
+        try {
+          await audio.storeOffline(id, () => db.getBlob(id), false, { mirror: true, near: near.has(id) });
+        } catch (error) {
+          if (error.message === 'offline-capacity' || error.message === 'offline-port') break;
+        }
       }
     })().catch(() => {});
     return () => {
       stopped = true;
       audio.removeEventListener('offlineevicted', onEvicted);
-      audio.cancelMirrorUploads?.();
     };
   }, [audioRef, account, trackId, queue, downloaded, readyCount]);
 }
