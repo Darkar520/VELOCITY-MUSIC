@@ -561,7 +561,7 @@ export default function App() {
   // play/toggle/next/seek/queue viven en usePlaybackController (playerStore.dispatchPolicy).
 
   // ── Descargas offline: extraídas a useDownloads ──
-  const { download, downloadMany, removeDownload, clearDownloads, getDownloads, dismissDownload } = useDownloads({ quality, showToast, pendingRef, savePending, authed, downloadsHydratedRef });
+  const { download, downloadMany, removeDownload, clearDownloads, getDownloads, dismissDownload } = useDownloads({ quality, showToast, pendingRef, savePending, authed, downloadsHydratedRef, audioRef });
 
 
   // Los mixes conservan su primera pista como referencia al terminar.
@@ -815,6 +815,7 @@ export default function App() {
       onNativeState={reconcileNative}
       onTimeUpdate={audioHandlers.onTimeUpdate}
       onLoadedMetadata={audioHandlers.onLoadedMetadata}
+      onDurationChange={audioHandlers.onDurationChange}
       onCanPlay={audioHandlers.onCanPlay}
       onPlay={audioHandlers.onPlay}
       onPlaying={audioHandlers.onPlaying}

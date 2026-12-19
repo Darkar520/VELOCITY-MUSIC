@@ -21,6 +21,7 @@ import { api } from '../api.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { isEffectivelyOffline, isManualOffline, useConnectionStore } from '../store/connectionStore.js';
 import { isDocumentVisible } from '../audioContinuity.js';
+import { isLocalSource } from '../audio/Media3Audio.js';
 
 // A failure this close to the end is the end of the song. Reopening it seeked
 // to a stale live position and replayed seconds or minutes already heard.
@@ -53,9 +54,21 @@ export function useAudioErrorRecovery({
     // A broken range can deliver MediaError (already paused) before 'pause',
     // or wait indefinitely with no data. Never treat a pause alone as EOF.
     const machine = getMachine();
-    // Media3 already retried once and skipped up to three failed items. Its
-    // final error is reported as is; a WebView retry would fight that policy.
+    // Media3 already retried once and skipped up to three failed items. Allow
+    // A41 offline fallback on a lost network before reporting the final error.
+    const player = getPlayerState?.();
+    const track = player?.track ?? renderedTrack;
+    const queue = player?.queue ?? renderedQueue;
+    const lostNetwork = navigator.onLine === false || useConnectionStore.getState().netDown;
     if (a.error?.final) {
+      if (lostNetwork && !isManualOffline() && allowOfflineAdvance && !selfPauseRef.current &&
+          playingRef.current && canStartPlayback(machine) && machine.trackId === track?.id &&
+          !isLocalSource(rawSrc) && !a.ended && [2, 4].includes(a.error?.code)) {
+        if (next({ automatic: true, offlineOnly: true })) {
+          playErrorRef.current = { id: null, n: 0 };
+          return;
+        }
+      }
       playErrorRef.current = { id: null, n: 0 };
       api.reportPlaybackError({ trackId: machine.trackId || renderedTrack?.id,
         errorCode: a.error.nativeCode || `MEDIA3_${a.error.code}`, errorMessage: a.error.message }).catch(() => {});
@@ -66,13 +79,9 @@ export function useAudioErrorRecovery({
       return;
     }
     // ended can synchronously mount the next song before the React render.
-    const player = getPlayerState?.();
-    const track = player?.track ?? renderedTrack;
-    const queue = player?.queue ?? renderedQueue;
-    const lostNetwork = navigator.onLine === false || useConnectionStore.getState().netDown;
     if (lostNetwork && !isManualOffline() && allowOfflineAdvance && !selfPauseRef.current &&
         playingRef.current && canStartPlayback(machine) && machine.trackId === track?.id &&
-        machine.srcStatus === 'ready' && !rawSrc.startsWith('blob:') && !a.ended &&
+        machine.srcStatus === 'ready' && !isLocalSource(rawSrc) && !a.ended &&
         ((depleted && !a.paused && !a.seeking && a.readyState < 3) || [2, 4].includes(a.error?.code))) {
       if (next({automatic:true, offlineOnly:true})) return;
     }

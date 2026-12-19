@@ -6,6 +6,7 @@ import { hiResCover } from '../helpers.js';
 import { mediaSessionPlaybackState } from '../audioContinuity.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { bindAndroidArtwork, bindAndroidControls, observeAndroidPlayback } from '../androidPlayback.js';
+import { usesMedia3 } from '../installPlatform.js';
 
 export function useMediaSession({
   track, playing, dur, vol, mediaInterrupted, interruptPositionRef,
@@ -17,6 +18,7 @@ export function useMediaSession({
   const cover = bestCoverFor(track?.id, track?.cover);
 
   const setMediaSessionState = (state, positionHint) => {
+    if (usesMedia3()) return;
     const session = navigator.mediaSession;
     if (!session) return;
     const player = usePlayerStore.getState();
@@ -137,7 +139,7 @@ export function useMediaSession({
       p.ctlRef.current?.seek?.(Math.max(0, Math.min(duration, (el.currentTime || 0) + direction * offset)));
     };
     const unbind = bindAndroidControls(actions);
-    if (!session?.setActionHandler) return unbind;
+    if (usesMedia3() || !session?.setActionHandler) return unbind;
     for (const [action, handler] of Object.entries(actions)) {
       try { session.setActionHandler(action, handler); } catch { /* unsupported action must not crash the player */ }
     }
@@ -151,10 +153,12 @@ export function useMediaSession({
     [audioRef, track?.id, playing, mediaInterrupted, dur]);
 
   useEffect(() => {
+    if (usesMedia3()) return;
     try { if (navigator.mediaSession) navigator.mediaSession.playbackState = mediaSessionPlaybackState({ userWantsPlay: playing, yieldedFocus: mediaInterrupted }); } catch {}
   }, [playing, mediaInterrupted]);
 
   useEffect(() => {
+    if (usesMedia3()) return;
     const session = navigator.mediaSession;
     if (!session?.setPositionState) return;
     let last = { at: -Infinity, position: 0, frozen: null };

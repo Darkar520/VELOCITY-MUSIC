@@ -76,7 +76,7 @@ function promoteCover(meta) {
   cacheTrack({ ...(trackById(meta.id) || meta), cover: meta.cover });
 }
 
-export function useDownloads({ quality, showToast, pendingRef, savePending, authed = false, downloadsHydratedRef } = {}) {
+export function useDownloads({ quality, showToast, pendingRef, savePending, authed = false, downloadsHydratedRef, audioRef } = {}) {
   const selected = usePlayerStore(s => s.track);
   const selectedDownloaded = usePlayerStore(s => !!s.track?.id && s.downloaded.has(s.track.id));
   useEffect(() => {
@@ -306,6 +306,9 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
           if (savedMeta) cacheTrack(savedMeta);
           if (job.cancelled) { await offline.deleteTrack(id); return; }
           state.addDownloaded(id);
+          if (audioRef?.current?.native) {
+            audioRef.current.storeOffline?.(id, () => offline.getBlob(id)).catch(() => {});
+          }
           const cover = bestCoverFor(id, track.cover);
           if (hasCover(cover)) {
             offline.saveCover(id, cover).then(meta => {
@@ -449,22 +452,36 @@ export function useDownloads({ quality, showToast, pendingRef, savePending, auth
     running.forEach((job) => { job.cancelled = true; job.controller?.abort(); });
     await cancelBackgroundDownloads();
     await Promise.allSettled(running.map((job) => job.promise));
+    const nativeAudio = audioRef?.current?.native ? audioRef.current : null;
+    if (nativeAudio) {
+      nativeAudio.cancelOffline?.();
+      const stored = await offline.listIds().catch(() => []);
+      const ids = new Set([
+        ...stored.map(String),
+        ...(nativeAudio.offlineIds ? [...nativeAudio.offlineIds].map(String) : []),
+        ...[...usePlayerStore.getState().downloaded].map(String),
+      ]);
+      if (ids.size) nativeAudio.deleteOffline?.([...ids]);
+    }
     await offline.deleteAll();
     usePlayerStore.getState().setDownloaded(new Set());
     usePlayerStore.getState().setDownloading(new Set());
     pendingRef?.current?.clear(); savePending?.();
     showToast?.('Todas las descargas eliminadas');
-  }, [pendingRef, savePending, showToast]);
+  }, [audioRef, pendingRef, savePending, showToast]);
 
   const removeDownload = useCallback(async (id) => {
     const running = activeDownloads.get(id);
     if (running) { running.cancelled = true; running.controller?.abort(); await running.promise; }
+    if (audioRef?.current?.native) {
+      audioRef.current.deleteOffline?.([String(id)]);
+    }
     await downloadJobs.remove(id).catch(() => {});
     await offline.deleteTrack(id);
     usePlayerStore.getState().setDownloaded((current) => { const next = new Set(current); next.delete(id); return next; });
     pendingRef?.current?.delete(id); savePending?.();
     showToast?.('Descarga eliminada');
-  }, [pendingRef, savePending, showToast]);
+  }, [audioRef, pendingRef, savePending, showToast]);
 
   const dismissDownload = useCallback(async id => {
     if (activeDownloads.has(id) || downloadSession.preparing.has(id)) return;

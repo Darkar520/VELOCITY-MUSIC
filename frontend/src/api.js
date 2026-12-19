@@ -42,6 +42,7 @@ function authHeaders() {
 
 // The backend signs at most 100 entries per request.
 const QUEUE_SIGN_PAGE = 50;
+const QUEUE_SIGN_PAGE_TIMEOUT_MS = 10000;
 
 const DIRECT_SESSION_FAILURE_KEY = 'velocity.directPlaybackSessionFailures';
 const DIRECT_URL_EXPIRY_MARGIN_SECONDS = 15;
@@ -286,33 +287,54 @@ export const api = {
   // Returns one absolute URL or null per track, in order. Queues are signed
   // in pages; a page that still fails after one retry leaves its tracks null
   // so the rest of the queue keeps playing. Auth and request errors throw.
-  async signQueue(tracks, signal) {
-    const params = tracks.map(t => ({ ...t, artist:String(t?.artist ?? '').trim(), title:String(t?.title ?? '').trim(),
-      quality:compatiblePlaybackQuality(t?.quality) }));
+  async signQueue(tracks, signal, options = {}) {
+    const params = tracks.map(t => ({
+      ...t,
+      id: t?.id != null ? String(t.id).trim() : t?.id,
+      artist: String(t?.artist ?? '').trim(),
+      title: String(t?.title ?? '').trim(),
+      ...(t?.stream != null && { stream: String(t.stream).trim() }),
+      quality: compatiblePlaybackQuality(t?.quality),
+    }));
+    const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : QUEUE_SIGN_PAGE_TIMEOUT_MS;
     const urls = new Array(params.length).fill(null);
     for (let start = 0; start < params.length; start += QUEUE_SIGN_PAGE) {
       const page = params.slice(start, start + QUEUE_SIGN_PAGE);
       let signatures = null;
       for (let attempt = 0; attempt < 2 && !signatures; attempt += 1) {
         if (signal?.aborted) throw playbackPrepareAbortError();
+        const attemptController = new AbortController();
+        let timedOut = false;
+        const onCallerAbort = () => attemptController.abort();
+        signal?.addEventListener?.('abort', onCallerAbort, { once: true });
+        const timer = setTimeout(() => { timedOut = true; attemptController.abort(); }, timeoutMs);
         try {
           const response = await networkRequest('/api/stream-sign/queue', {
-            method:'POST', signal, headers:{...authHeaders(), 'Content-Type':'application/json'},
+            method:'POST', signal:attemptController.signal, headers:{...authHeaders(), 'Content-Type':'application/json'},
             body:JSON.stringify({tracks:page}),
           });
-          const data = await jsonOrThrow(response, signal);
+          const data = await jsonOrThrow(response, attemptController.signal);
           if (!Array.isArray(data?.signatures) || data.signatures.length !== page.length) throw Error('Firma de cola incompleta');
           signatures = data.signatures;
         } catch (error) {
-          if (signal?.aborted || error?.name === 'AbortError') throw error;
+          if (signal?.aborted) throw error;
+          if (!timedOut && error?.name === 'AbortError') throw error;
           if (error?.status >= 400 && error.status < 500) throw error;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener?.('abort', onCallerAbort);
         }
       }
-      signatures?.forEach((signature, i) => {
+      const pageUrls = page.map((item, i) => {
+        const signature = signatures?.[i];
         if (signature?.exp && signature?.sig) {
-          urls[start + i] = new URL(this.buildSignedStreamUrl({...page[i], ...signature}), location.href).href;
+          const url = new URL(this.buildSignedStreamUrl({...item, ...signature}), location.href).href;
+          urls[start + i] = url;
+          return url;
         }
+        return null;
       });
+      options?.onPage?.(pageUrls, start);
     }
     return urls;
   },

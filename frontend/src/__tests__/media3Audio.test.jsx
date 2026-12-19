@@ -302,3 +302,64 @@ it('greets the service with protocol 2 as soon as the port connects', () => {
   expect(send.mock.calls.filter(c => c[0].op === 'hello')).toHaveLength(2);
   expect(send.mock.calls.filter(c => c[0].op === 'open')).toHaveLength(1);
 });
+
+it('isolates session epochs, adopts live state before first barrier and emits ready', () => {
+  const { audio, send } = device();
+  const ready = vi.fn();
+  audio.addEventListener('ready', ready);
+  audio.ready();
+  expect(ready).toHaveBeenCalledOnce();
+  const hello = send.mock.calls[0][0];
+  expect(hello.session).toBe(audio.session);
+  expect(typeof hello.session).toBe('string');
+
+  // Before any transport command (barrier === 0), an older session's live state may be adopted.
+  const seen = [];
+  const timeupdates = [];
+  audio.addEventListener('timeupdate', () => timeupdates.push(audio.currentTime));
+  audio.addEventListener('nativestate', e => {
+    seen.push(e.detail);
+    if (e.detail.change === 'track') audio.adopt(e.detail.packet);
+  });
+  audio.receive({ event: 'state', session: 'old-session', ack: 99, trackId: 'rec3',
+    positionMs: 12000, durationMs: 180000, playWhenReady: true, playing: true });
+  expect(seen).toHaveLength(1);
+  expect(timeupdates.length).toBeGreaterThanOrEqual(1);
+  expect(timeupdates.at(-1)).toBe(12);
+
+  // After a local transport command (barrier > 0), packets from an older session are ignored.
+  audio.pause();
+  audio.receive({ event: 'state', session: 'old-session', ack: 999, trackId: 'rec3',
+    positionMs: 25000, durationMs: 180000, playWhenReady: true, playing: true });
+  expect(audio.paused).toBe(true);
+});
+
+it('handles offline eviction events, cancels pending uploads and paginates deletes by 500', async () => {
+  vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).fill(3).buffer } });
+  const { audio, send } = device();
+  audio.offlineIds = new Set(['a', 'b']);
+  const evicted = [];
+  audio.addEventListener('offlineevicted', e => evicted.push(e.detail));
+  audio.receive({ event: 'offline-evicted', ids: ['a'] });
+  expect(evicted).toEqual([['a']]);
+  expect(audio.offlineIds.has('a')).toBe(false);
+  expect(audio.offlineIds.has('b')).toBe(true);
+
+  const p1 = audio.storeOffline('u1', () => new AudioBlob([new Uint8Array(600000)], { type: 'audio/mpeg' }));
+  const p2 = audio.storeOffline('u2', () => new AudioBlob([new Uint8Array(100)], { type: 'audio/mpeg' }));
+  await waitFor(() => expect(audio.uploading?.id).toBe('u1'));
+  audio.cancelOffline(['u1', 'u2']);
+  await expect(p1).rejects.toThrow('offline-cancelled');
+  await expect(p2).rejects.toThrow('offline-cancelled');
+  expect(audio.offlineIds.has('u1')).toBe(false);
+
+  send.mockClear();
+  const many = Array.from({ length: 1200 }, (_, i) => 'id-' + i);
+  expect(audio.deleteOffline(many)).toBe(true);
+  const deletes = send.mock.calls.filter(c => c[0].op === 'offline-delete').map(c => c[0].ids.length);
+  expect(deletes).toEqual([500, 500, 200]);
+});
+
+it('treats data URLs as local sources alongside blob and offline-audio', () => {
+  expect(isLocalSource('data:audio/mpeg;base64,AAAA')).toBe(true);
+});

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 const queueApi = vi.hoisted(() => ({ signQueue: vi.fn() }));
 vi.mock('../api.js', () => ({ api: queueApi }));
 import { nativeOrder, queueEntries, queueWindow, nativeRepeat, media3Plan, useMedia3Queue } from '../hooks/useAndroidQueue.js';
@@ -171,4 +171,101 @@ it('signs and publishes the Media3 queue once, renews on need-urls and prunes th
   await waitFor(() => expect(audio.sendUrls).toHaveBeenCalledWith({ t2: '/api/stream-proxy?exp=9999999999&sig=fresh' }));
   await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(2));
   expect(audio.sendQueue.mock.calls[1][0].items[1].url).toContain('sig=fresh');
+});
+
+it('publishes immediately when cursor is cached/downloaded, streams pages via sendUrls and retries on ready', async () => {
+  const tracks = Array.from({ length: 4 }, (_, i) => makeTrack({ id: 'm' + i, title: 'Song ' + i }));
+  seedCatalog(tracks);
+  const audio = Object.assign(new EventTarget(), {
+    native: true, opened: false,
+    sendQueue: vi.fn(() => false), // port not ready on first attempt
+    sendUrls: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set()),
+    deleteOffline: vi.fn(() => true),
+    storeOffline: vi.fn(() => Promise.resolve()),
+    cancelMirrorUploads: vi.fn(),
+  });
+  queueApi.signQueue.mockImplementation(async (batch, _sig, opts) => {
+    const urls = batch.map(t => '/api/stream-proxy?id=' + t.id + '&exp=9999999999&sig=ok');
+    opts?.onPage?.(urls, 0);
+    return urls;
+  });
+  const streamParamsFor = t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' });
+  const props = {
+    audioRef: { current: audio }, trackId: 'm0', queue: tracks.map(t => t.id),
+    playing: true, autoplay: true, repeat: false, shuffle: false, quality: 'high',
+    downloaded: new Set(['m0']), backendDown: false, account: { name: 'tester' }, streamParamsFor,
+  };
+  renderHook(p => useMedia3Queue(p), { initialProps: props });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
+  // Downloaded track m0 is excluded from signing requests so publication never waits on it.
+  expect(queueApi.signQueue.mock.calls[0][0].map(t => t.id)).toEqual(['m1', 'm2', 'm3']);
+
+  // Once the port connects and emits 'ready', useMedia3Queue republishes the queue.
+  audio.sendQueue.mockReturnValue(true);
+  act(() => { audio.dispatchEvent(new Event('ready')); });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(2));
+});
+
+it('handles offline need-urls from IndexedDB and filters mixed offline queues', async () => {
+  const t1 = makeTrack({ id: 'dl1' });
+  const t2 = makeTrack({ id: 'on2' });
+  const t3 = makeTrack({ id: 'dl3' });
+  seedCatalog([t1, t2, t3]);
+  const audio = Object.assign(new EventTarget(), {
+    native: true, opened: true,
+    sendQueue: vi.fn(() => true),
+    sendUrls: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set()),
+    deleteOffline: vi.fn(() => true),
+    storeOffline: vi.fn(() => Promise.resolve()),
+    cancelMirrorUploads: vi.fn(),
+  });
+  const streamParamsFor = t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' });
+  renderHook(p => useMedia3Queue(p), {
+    initialProps: {
+      audioRef: { current: audio }, trackId: 'dl1', queue: ['dl1', 'on2', 'dl3'],
+      playing: true, autoplay: true, repeat: false, shuffle: false, quality: 'high',
+      downloaded: new Set(['dl1', 'dl3']), backendDown: true, account: { name: 'tester' }, streamParamsFor,
+    },
+  });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
+  expect(audio.sendQueue.mock.calls[0][0].items.map(i => i.id)).toEqual(['dl1', 'dl3']);
+  // need-urls offline still mirrors downloaded items with priority=true.
+  audio.storeOffline.mockClear();
+  audio.dispatchEvent(new CustomEvent('needurls', { detail: ['dl3', 'on2'] }));
+  await waitFor(() => expect(audio.storeOffline).toHaveBeenCalledWith('dl3', expect.any(Function), true));
+  expect(queueApi.signQueue).not.toHaveBeenCalled();
+});
+
+it('mirrors more than 8 downloaded items and stops when active queue item is evicted', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => 'q' + i);
+  seedCatalog(ids.map(id => makeTrack({ id })));
+  const db = await import('../offline.js');
+  vi.spyOn(db, 'listIds').mockResolvedValue(ids);
+  vi.spyOn(db, 'getBlob').mockResolvedValue(new Blob([new Uint8Array(4)]));
+  const mirrored = [];
+  const audio = Object.assign(new EventTarget(), {
+    native: true, opened: true,
+    sendQueue: vi.fn(() => true),
+    sendUrls: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set()),
+    deleteOffline: vi.fn(() => true),
+    storeOffline: vi.fn(async id => {
+      mirrored.push(id);
+      if (mirrored.length === 10) audio.dispatchEvent(new CustomEvent('offlineevicted', { detail: ['q0'] }));
+    }),
+    cancelMirrorUploads: vi.fn(),
+  });
+  renderHook(p => useMedia3Queue(p), {
+    initialProps: {
+      audioRef: { current: audio }, trackId: 'q0', queue: ids,
+      playing: true, autoplay: true, repeat: false, shuffle: false, quality: 'high',
+      downloaded: new Set(ids), backendDown: true, account: { name: 'tester' },
+      streamParamsFor: t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' }),
+    },
+  });
+  await waitFor(() => expect(mirrored.length).toBe(10));
+  expect(mirrored.length).toBeGreaterThan(8);
+  expect(mirrored.length).toBeLessThan(12);
 });

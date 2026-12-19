@@ -1,6 +1,7 @@
 import { sendToPlayer } from '../androidPlayback.js';
 
 const PART = 512 * 1024;
+const DELETE_PAGE = 500;
 const ACK_MS = 20000;
 const INDEX_MS = 10000;
 const MESSAGES = {
@@ -10,7 +11,17 @@ const MESSAGES = {
   4: 'Android no admite esta fuente de audio.',
 };
 const seconds = ms => Math.max(0, Number(ms) || 0) / 1000;
-export const isLocalSource = source => /^blob:/.test(source) || source.startsWith('/offline-audio/');
+export const isLocalSource = source => {
+  const value = String(source || '');
+  return /^(blob:|data:)/.test(value) || value.startsWith('/offline-audio/');
+};
+
+function createSessionId() {
+  try {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  } catch { /* fallback below */ }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function hex(buffer) {
   return Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, '0')).join('');
@@ -20,6 +31,10 @@ function base64(bytes) {
   let text = '';
   for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(text);
+}
+
+function cancelledError() {
+  return Object.assign(new Error('offline-cancelled'), { cancelled: true });
 }
 
 // Media3 owns decoding, buffering, audio focus, the queue and every item
@@ -35,6 +50,7 @@ export class Media3Audio extends EventTarget {
     this.level = 1;
     this.playbackRate = 1;
     this.buffered = { length: 0 };
+    this.session = createSessionId();
     this.seq = this.barrier = this.seekSeq = 0;
     this.nativeId = this.nativeState = this.errorId = null;
     this.suppressed = false;
@@ -111,9 +127,10 @@ export class Media3Audio extends EventTarget {
   command(op, values = {}, transport = false) {
     const seq = ++this.seq;
     let sent = false;
-    try { sent = this.send({ op, seq, ...values }) !== false; } catch { sent = false; }
-    // Media3 acknowledges every command in order. A state packet older than
-    // the latest transport command must never undo that command locally.
+    // Keep `op` first so native BridgeJson can inspect it without parsing 700 KB payloads.
+    try { sent = this.send({ op, seq, session: this.session, ...values }) !== false; } catch { sent = false; }
+    // Media3 acknowledges every command in order per session. A state packet older
+    // than the latest transport command must never undo that command locally.
     if (sent && transport) this.barrier = seq;
     return sent ? seq : 0;
   }
@@ -121,6 +138,7 @@ export class Media3Audio extends EventTarget {
   ready() {
     this.command('hello', { protocol: 2 });
     if (!this.paused && this.source && !this.opened) this.open();
+    this.emit('ready');
   }
   sync() { return !!this.command('sync'); }
 
@@ -211,14 +229,26 @@ export class Media3Audio extends EventTarget {
     else if (packet.event === 'offline-index') {
       this.offlineIds = new Set((packet.ids || []).map(String));
       this.indexWaiters.splice(0).forEach(resolve => resolve(this.offlineIds));
+    } else if (packet.event === 'offline-evicted') {
+      const ids = (packet.ids || []).map(String);
+      ids.forEach(id => this.offlineIds.delete(id));
+      this.dispatchEvent(new CustomEvent('offlineevicted', { detail: ids }));
     } else if (packet.event === 'offline-ack') this.acks.get(`${packet.id}:${packet.part}`)?.(packet);
     else if (packet.event === 'need-urls') {
       this.dispatchEvent(new CustomEvent('needurls', { detail: (packet.ids || []).map(String) }));
+    } else if (packet.event === 'command-rejected') {
+      this.dispatchEvent(new CustomEvent('commandrejected', { detail: packet }));
     }
   }
 
   applyState(p) {
-    if (!(Number(p.ack) >= this.barrier)) return;
+    if (p.session && p.session !== this.session) {
+      // Allow initial live adoption on cold reconnect before our first transport
+      // command, but never let a packet from an older WebView session satisfy a barrier.
+      if (this.barrier > 0) return;
+    } else if (!(Number(p.ack) >= this.barrier)) {
+      return;
+    }
     this.nativeState = p;
     this.nativeId = p.trackId ? String(p.trackId) : null;
     if (!this.nativeId) {
@@ -227,11 +257,13 @@ export class Media3Audio extends EventTarget {
       if (playing) { this.paused = true; this.buffering = this.active = false; this.settlePlay(); this.emit('pause'); }
       return;
     }
+    let adopted = false;
     if (this.nativeId !== this.id || !this.opened) {
       // Media3 changed item without this document. The controller decides
       // whether that item is adopted; a pending selection keeps priority.
       this.notify('track', p);
       if (this.nativeId !== this.id || !this.opened) return;
+      adopted = true;
     }
     const previous = this.position;
     const duration = p.durationMs > 0 ? p.durationMs / 1000 : NaN;
@@ -245,7 +277,7 @@ export class Media3Audio extends EventTarget {
       this.duration = duration;
       this.emit('durationchange');
     }
-    if (this.seeking && p.ack >= this.seekSeq) {
+    if (this.seeking && p.ack >= this.seekSeq && (!p.session || p.session === this.session)) {
       this.seeking = false;
       this.position = seconds(p.positionMs);
       this.emit('seeked');
@@ -299,7 +331,7 @@ export class Media3Audio extends EventTarget {
       this.emit('playing');
     } else if (!p.playing) this.active = false;
     if (!this.seeking) this.position = seconds(p.positionMs);
-    if (this.position !== previous) this.emit('timeupdate');
+    if (adopted || this.position !== previous) this.emit('timeupdate');
   }
 
   sendQueue(plan) { return !!this.command('queue', plan); }
@@ -319,24 +351,66 @@ export class Media3Audio extends EventTarget {
     });
   }
 
+  cancelOffline(ids = null) {
+    const filter = ids == null ? null : new Set(ids.map(String));
+    const remaining = [];
+    for (const job of this.uploads) {
+      if (!filter || filter.has(job.id)) {
+        job.cancelled = true;
+        job.reject(cancelledError());
+      } else {
+        remaining.push(job);
+      }
+    }
+    this.uploads = remaining;
+    if (this.uploading && (!filter || filter.has(this.uploading.id))) {
+      this.uploading.cancelled = true;
+      this.uploading.cancelWait?.();
+    }
+  }
+
+  cancelMirrorUploads() {
+    const remaining = [];
+    for (const job of this.uploads) {
+      if (job.mirror) {
+        job.cancelled = true;
+        job.reject(cancelledError());
+      } else {
+        remaining.push(job);
+      }
+    }
+    this.uploads = remaining;
+    if (this.uploading?.mirror) {
+      this.uploading.cancelled = true;
+      this.uploading.cancelWait?.();
+    }
+  }
+
   deleteOffline(ids) {
-    if (!ids.length) return false;
-    ids.forEach(id => this.offlineIds.delete(id));
-    return !!this.command('offline-delete', { ids });
+    const unique = [...new Set((ids || []).map(String).filter(Boolean))];
+    if (!unique.length) return false;
+    this.cancelOffline(unique);
+    unique.forEach(id => this.offlineIds.delete(id));
+    let ok = true;
+    for (let i = 0; i < unique.length; i += DELETE_PAGE) {
+      if (!this.command('offline-delete', { ids: unique.slice(i, i + DELETE_PAGE) })) ok = false;
+    }
+    return ok;
   }
 
   // One upload at a time; the selected track jumps ahead of queue mirroring.
-  storeOffline(id, load, priority = false) {
+  storeOffline(id, load, priority = false, options = {}) {
     id = String(id);
     if (this.offlineIds.has(id)) return Promise.resolve();
-    if (this.uploading?.id === id) return this.uploading.promise;
-    const index = this.uploads.findIndex(job => job.id === id);
+    if (this.uploading?.id === id && !this.uploading.cancelled) return this.uploading.promise;
+    const index = this.uploads.findIndex(job => job.id === id && !job.cancelled);
     if (index >= 0) {
       const [job] = this.uploads.splice(index, 1);
-      priority ? this.uploads.unshift(job) : this.uploads.splice(index, 0, job);
+      if (priority) { job.mirror = false; this.uploads.unshift(job); }
+      else { if (!options?.mirror) job.mirror = false; this.uploads.splice(index, 0, job); }
       return job.promise;
     }
-    const job = { id, load };
+    const job = { id, load, mirror: !priority && options?.mirror === true, cancelled: false, hadParts: false };
     job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     priority ? this.uploads.unshift(job) : this.uploads.push(job);
     this.pump();
@@ -347,12 +421,17 @@ export class Media3Audio extends EventTarget {
     if (this.uploading) return;
     const job = this.uploads.shift();
     if (!job) return;
+    if (job.cancelled) { this.pump(); return; }
     this.uploading = job;
     try {
-      await this.upload(job.id, await job.load());
+      const blob = await job.load();
+      if (job.cancelled) throw cancelledError();
+      await this.upload(job.id, blob, job);
+      if (job.cancelled) throw cancelledError();
       this.offlineIds.add(job.id);
       job.resolve();
     } catch (error) {
+      if (job.cancelled && job.hadParts) this.command('offline-delete', { ids: [job.id] });
       job.reject(error);
     } finally {
       this.uploading = null;
@@ -360,19 +439,23 @@ export class Media3Audio extends EventTarget {
     }
   }
 
-  async upload(id, blob) {
+  async upload(id, blob, job = null) {
     if (!blob?.size) throw Error('offline-missing');
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const sha256 = hex(await crypto.subtle.digest('SHA-256', bytes));
     const total = Math.ceil(bytes.length / PART);
     for (let part = 0; part < total; part++) {
+      if (job?.cancelled) throw cancelledError();
       const ack = this.waitAck(id, part);
+      if (job) job.cancelWait = () => { ack.cancel(); ack.reject(cancelledError()); };
       const sent = this.command('offline-put', {
         id, part, total, size: bytes.length, sha256, mime: blob.type || 'audio/mpeg',
         data: base64(bytes.subarray(part * PART, Math.min(bytes.length, (part + 1) * PART))),
       });
       if (!sent) { ack.cancel(); throw Error('offline-port'); }
+      if (job) job.hadParts = true;
       const reply = await ack.promise;
+      if (job?.cancelled) throw cancelledError();
       if (!reply.ok) throw Error(reply.error || 'offline-rejected');
     }
   }
@@ -380,11 +463,13 @@ export class Media3Audio extends EventTarget {
   waitAck(id, part) {
     const key = `${id}:${part}`;
     let timer;
+    let rejectRef;
     const cancel = () => { clearTimeout(timer); this.acks.delete(key); };
     const promise = new Promise((resolve, reject) => {
+      rejectRef = reject;
       timer = setTimeout(() => { cancel(); reject(Error('offline-timeout')); }, ACK_MS);
       this.acks.set(key, reply => { cancel(); resolve(reply); });
     });
-    return { promise, cancel };
+    return { promise, cancel, reject: err => rejectRef?.(err) };
   }
 }

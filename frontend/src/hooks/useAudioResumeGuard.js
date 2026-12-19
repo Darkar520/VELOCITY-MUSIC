@@ -16,7 +16,7 @@
 import { useEffect, useRef } from 'react';
 import { startupBudget } from '../../../shared/playbackBudget.js';
 import { ownsLoadedAudioResource } from '../audio/audioResource.js';
-import { usesNativeAudio } from '../installPlatform.js';
+import { usesMedia3, usesNativeAudio } from '../installPlatform.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import {
   isDocumentVisible,
@@ -98,9 +98,11 @@ export function useAudioResumeGuard({
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         audioRef.current?.sync?.();
-        scheduleResume(40);
-        scheduleResume(350);
-        scheduleResume(1000);
+        if (!audioRef.current?.native) {
+          scheduleResume(40);
+          scheduleResume(350);
+          scheduleResume(1000);
+        }
       } else {
         const a = audioRef.current;
         dispatchAudio({
@@ -110,10 +112,14 @@ export function useAudioResumeGuard({
       }
     };
     const onFocus = () => {
-      if (isDocumentVisible()) scheduleResume(60);
+      if (!isDocumentVisible()) return;
+      audioRef.current?.sync?.();
+      if (!audioRef.current?.native) scheduleResume(60);
     };
     const onPageShow = (e) => {
-      if (e.persisted || isDocumentVisible()) scheduleResume(60);
+      if (!e.persisted && !isDocumentVisible()) return;
+      audioRef.current?.sync?.();
+      if (!audioRef.current?.native) scheduleResume(60);
     };
 
     document.addEventListener('visibilitychange', onVis);
@@ -125,10 +131,11 @@ export function useAudioResumeGuard({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pageshow', onPageShow);
     };
-    // The Android player owns focus, buffering, stall recovery and end of
-    // track. A WebView clock watchdog would misread a suspended document as a
-    // dead pipeline (PIPELINE_DEAD) and pause audio that is still playing.
-    if (usesNativeAudio()) return removeListeners;
+    // Media3 owns focus, buffering, stall recovery and end of track. Legacy
+    // AndroidAudio (3.47.1) still needs the waiting stall deadline, without
+    // PIPELINE_DEAD which would misread a suspended WebView as a dead player.
+    if (usesMedia3()) return removeListeners;
+    const legacyNative = usesNativeAudio();
 
     // Android can suspend repeating timers before the 45 s startup budget
     // expires. Arm a single independent deadline from the native waiting
@@ -219,6 +226,7 @@ export function useAudioResumeGuard({
       if (observeNetwork(a, visible)) return;
 
       if (!visible) {
+        if (legacyNative) return;
         // Si ya cedimos (yield), la recuperación es trabajo de DOC_VISIBLE.
         if (systemPausedRef.current) { bgLastCtRef.current = ct; return; }
         // TRACK_SET intentionally leaves a paused, empty element while the next
@@ -260,7 +268,7 @@ export function useAudioResumeGuard({
 
       if (a.paused || systemPausedRef.current) {
         tryResume();
-      } else if (lastTimeRef.current > 0 && Math.abs(ct - lastTimeRef.current) < 0.05 && ct > 0.5) {
+      } else if (!legacyNative && lastTimeRef.current > 0 && Math.abs(ct - lastTimeRef.current) < 0.05 && ct > 0.5) {
         if (a.volume < volumeRef.current * 0.5) a.volume = volumeRef.current;
         if (networkStallRef.current && !networkStallRef.current.reacquired) {
           networkStallRef.current.reacquired = true;

@@ -20,6 +20,7 @@ import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioConti
 import { bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { useAndroidQueue, useMedia3Queue } from './useAndroidQueue.js';
+import { isLocalSource } from '../audio/Media3Audio.js';
 
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
 import { usePlayerStore } from '../store/playerStore.js';
@@ -203,7 +204,7 @@ export function usePlaybackController(deps) {
         store.dispatchPolicy({type:'STREAM_STALE', position:event.currentTime ?? store.time});
       }
     }
-    if (isManualOffline() && event.type === 'STREAM_READY' && !/^(blob:|data:)/.test(event.url)) return getMachine();
+    if (isManualOffline() && event.type === 'STREAM_READY' && !isLocalSource(event.url)) return getMachine();
     const { state } = usePlayerStore.getState().dispatchPolicy(event);
     syncMirrorsFromMachine(state);
     persistAudioEvent(usePlayerStore, audioRef.current, event);
@@ -292,7 +293,7 @@ export function usePlaybackController(deps) {
     prefetchRequestRef.current?.controller.abort();
     resolveAbortRef.current?.abort();
     const a = audioRef.current;
-    if (!/^(blob:|data:)/.test(a?.getAttribute?.('src') || '')) {
+    if (!isLocalSource(a?.getAttribute?.('src') || '')) {
       dispatchAudio({type:'MANUAL_OFFLINE', position:a?.currentTime || usePlayerStore.getState().time});
     }
   }), [audioRef, dispatchAudio]);
@@ -878,9 +879,9 @@ export function usePlaybackController(deps) {
     const id = String(packet.trackId);
     if (change === 'track') {
       // A new user selection is resolving or about to open: it wins.
-      if (device.source && !device.opened) return;
-      if (!device.source && (!packet.playWhenReady ||
-          (machine.intent === 'play' && machine.srcStatus !== 'ready'))) return;
+      // A paused hydration (intent === 'pause') must never block adopting live native playback.
+      if (machine.intent === 'play' && device.source && !device.opened) return;
+      if (!device.source && machine.intent === 'play' && machine.srcStatus !== 'ready') return;
       device.adopt(packet);
     } else if (machine.trackId !== device.id) return;
     const store = usePlayerStore.getState();
@@ -940,20 +941,21 @@ export function usePlaybackController(deps) {
   const orderIds = queue.length ? queue : (track ? [track.id] : []);
 
   const next = useCallback((options) => {
-    // A user skip moves Media3's own timeline; automatic and filtered
-    // selections keep the app's queue policy.
-    if (!options?.automatic && !options?.skip && !options?.offlineOnly && audioRef.current?.skip?.(1)) {
-      resetAutomatic();
-      return true;
-    }
     // Media Session actions can precede React's passive ref mirrors in background.
     const current = usePlayerStore.getState();
     const cur = current.track || trackRef.current || track;
     const ids = current.queue.length ? current.queue : (queueRef.current && queueRef.current.length)
       ? queueRef.current
       : (orderIds.length ? orderIds : (cur ? [cur.id] : []));
-    if (!cur || !ids.length) return;
     const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
+    const hasOnlineItems = local && ids.some(id => !current.downloaded?.has(id));
+    // A user skip moves Media3's own timeline; automatic and filtered
+    // selections keep the app's queue policy.
+    if (!options?.automatic && !options?.skip && !options?.offlineOnly && !hasOnlineItems && audioRef.current?.skip?.(1)) {
+      resetAutomatic();
+      return true;
+    }
+    if (!cur || !ids.length) return;
     if (options?.offlineOnly && !local) return false;
     // Filter only the selection. Never delete a failed song from the queue,
     // loop back to the song that just ended, or retry a whole unavailable list.
@@ -983,8 +985,10 @@ export function usePlaybackController(deps) {
       ? queueRef.current
       : (orderIds.length ? orderIds : (cur ? [cur.id] : []));
     if (!cur || !ids.length) return;
+    const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
+    const hasOnlineItems = local && ids.some(id => !current.downloaded?.has(id));
     const a = audioRef.current;
-    if (a?.skip?.(-1)) return;
+    if (!hasOnlineItems && a?.skip?.(-1)) return;
     if (a && (a.currentTime || 0) > 3) {
       dispatchAudio({ type: 'USER_SEEK', position: 0 });
       // A user restart reclaims focus through the machine; a bare play effect
@@ -992,7 +996,6 @@ export function usePlaybackController(deps) {
       if (getMachine().intent === 'play') dispatchAudio({ type: 'USER_PLAY' });
       return;
     }
-    const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
     const id = queueStep(ids, cur.id, {downloads:local ? current.downloaded : null, direction:-1, known:trackById});
     if (!id) return;
     const t = trackById(id);

@@ -113,6 +113,12 @@ export function useAudioElement({
     applySessionResume(audioRef.current);
   };
 
+  const onDurationChange = () => {
+    if (!ownsResource(audioRef.current)) return;
+    const duration = audioRef.current?.duration;
+    if (Number.isFinite(duration) && duration > 0) setDur(duration);
+  };
+
   const onCanPlay = () => {
     if (!ownsResource(audioRef.current)) return;
     // canplay solo indica que hay datos suficientes; play() todavía puede
@@ -263,13 +269,17 @@ export function useAudioElement({
     // element, however, never ends on its own: its ended event is stale
     // from before an external pause, and advancing would play over the app
     // that owns audio focus (A7).
-    if (m.focus === 'yielded' && audioRef.current.paused) return;
+    // In background, a paused element's ended event is stale from before an
+    // external pause, and advancing would play over the app holding focus (A7).
+    // In foreground, a track that really ended (ended === true && paused === true)
+    // must advance/finish instead of deadlocking tryResume <-> onEnded.
+    if (m.focus === 'yielded' && audioRef.current.paused && !isDocumentVisible()) return;
     dispatchAudio({ type: 'ENDED' });
     onTrackEnded();
   };
 
   return {
-    onTimeUpdate, onLoadedMetadata, onCanPlay, onPlay, onPlaying,
+    onTimeUpdate, onLoadedMetadata, onDurationChange, onCanPlay, onPlay, onPlaying,
     onStalled, onWaiting, onPause, onEnded,
   };
 }

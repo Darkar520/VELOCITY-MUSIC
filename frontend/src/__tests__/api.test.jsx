@@ -387,14 +387,42 @@ describe('api.signQueue', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('trims names and normalizes quality in the request body', async () => {
+  it('trims names, id, stream and normalizes quality in the request body', async () => {
     let body;
     mockFetch.mockImplementation(async (url, options) => {
       body = JSON.parse(options.body);
       return ok([{ exp: future(), sig: 'normalized' }]);
     });
-    await api.signQueue([{ id: 'x', artist: '  Spaced  ', title: ' Song ' }]);
-    expect(body.tracks[0]).toMatchObject({ artist: 'Spaced', title: 'Song' });
+    const onPage = vi.fn();
+    await api.signQueue([{ id: ' x ', artist: '  Spaced  ', title: ' Song ', stream: ' https://sc.example/s ' }], undefined, { onPage });
+    expect(body.tracks[0]).toMatchObject({ id: 'x', artist: 'Spaced', title: 'Song', stream: 'https://sc.example/s' });
     expect(body.tracks[0].quality).toBe('medium');
+    expect(onPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('times out a stalled page without aborting later pages', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    mockFetch.mockImplementation((_url, options) => {
+      calls += 1;
+      if (calls <= 2) {
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        });
+      }
+      return Promise.resolve(ok([{ exp: future(), sig: 'ok-page-2' }]));
+    });
+    const onPage = vi.fn();
+    try {
+      const tracks = Array.from({ length: 51 }, (_, i) => track(i));
+      const pending = api.signQueue(tracks, undefined, { timeoutMs: 50, onPage });
+      await vi.advanceTimersByTimeAsync(200);
+      const urls = await pending;
+      expect(urls.slice(0, 50).every(u => u === null)).toBe(true);
+      expect(urls[50]).toContain('sig=ok-page-2');
+      expect(onPage).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
