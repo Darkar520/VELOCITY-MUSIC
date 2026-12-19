@@ -3,8 +3,8 @@
     {
       "version": "3.48.0",
       "size": 1248286,
-      "sha256": "8e6a093232adbd4e50e90a7f17b5509cdddd192b64a303d22a300cf5d01920b5",
-      "native": "715f30ac2eadc0dcbd0e90533f2f5c5566cdcee6e6c5df61a05a2b275922e5b8",
+      "sha256": "75f5a2d03ef0a61aaecd404cc6a118b66cd19e0353349263d77db0ddc6b110af",
+      "native": "4a176f6ebf5b615677d70ebcc47d1f917f16ee7e8a961cc1e5fdf924460bfc26",
       "notes": [
         "Reproducción nativa con AndroidX Media3: la sesión multimedia, la notificación y los controles del sistema sobreviven a la interfaz.",
         "Cola nativa de hasta 500 pistas, avance automático, repetición, orden aleatorio y reproducción sin conexión desde el almacenamiento privado.",
