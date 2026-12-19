@@ -55,4 +55,32 @@ public class BridgeOutboxTest {
         assertEquals("command-6", ready.get(0).data());
         assertEquals("command-69", ready.get(63).data());
     }
+
+    @Test public void offerOpOpenPreservesQueueMetadataAndOfflineMutationsInFifoOrder() {
+        BridgeOutbox outbox = new BridgeOutbox();
+        outbox.offerOp("hello", "{\"op\":\"hello\"}");
+        outbox.offerOp("queue", "{\"op\":\"queue\",\"n\":1}");
+        outbox.offerOp("offline-index", "{\"op\":\"offline-index\"}");
+        outbox.offerOp("offline-delete", "{\"op\":\"offline-delete\"}");
+        outbox.offerOp("offline-put", "{\"op\":\"offline-put\"}");
+        outbox.offerOp("urls", "{\"op\":\"urls\"}");
+        outbox.offerOp("art", "{\"op\":\"art\"}");
+        outbox.offerOp("seek", "{\"op\":\"seek\",\"ms\":10}");
+        outbox.offerOp("open", "{\"op\":\"open\"}");
+        List<BridgeOutbox.Command> drained = outbox.drain(true, true);
+        List<String> ops = drained.stream().map(BridgeOutbox.Command::op).toList();
+        assertEquals(List.of("hello", "queue", "offline-index", "offline-delete",
+                "offline-put", "urls", "art", "open"), ops);
+    }
+
+    @Test public void limitEvictionNeverDropsOfflinePutOrOfflineDelete() {
+        BridgeOutbox outbox = new BridgeOutbox();
+        outbox.offerOp("offline-delete", "{\"op\":\"offline-delete\"}");
+        outbox.offerOp("offline-put", "{\"op\":\"offline-put\"}");
+        for (int i = 0; i < 80; i++) outbox.offerOp("play", "{\"op\":\"play\",\"i\":" + i + "}");
+        List<BridgeOutbox.Command> drained = outbox.drain(true, true);
+        assertEquals(BridgeOutbox.LIMIT, drained.size());
+        assertEquals("offline-delete", drained.get(0).op());
+        assertEquals("offline-put", drained.get(1).op());
+    }
 }

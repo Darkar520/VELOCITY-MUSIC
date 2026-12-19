@@ -108,4 +108,50 @@ public class OfflineStoreTest {
         assertEquals(OfflineStore.keyOf("rec1"), OfflineStore.keyOf("rec1"));
         assertNotEquals(OfflineStore.keyOf("rec1"), OfflineStore.keyOf("rec2"));
     }
+
+    @Test public void touchUpdatesLruProtectIdSkipsActiveAndEvictReturnsIds() throws Exception {
+        byte[] a = new byte[60_000], b = new byte[60_000], c = new byte[60_000];
+        new java.util.Random(10).nextBytes(a);
+        new java.util.Random(11).nextBytes(b);
+        new java.util.Random(12).nextBytes(c);
+        OfflineStore tiny = new OfflineStore(dir, 130_000);
+        tiny.put("first", 0, 1, a.length, sha(a), "audio/mpeg", a);
+        tiny.fileOf("first").setLastModified(1_000L);
+        tiny.put("second", 0, 1, b.length, sha(b), "audio/mpeg", b);
+        tiny.fileOf("second").setLastModified(2_000L);
+        // Touching "first" makes "second" the least recently used entry.
+        tiny.touch("first");
+        List<String> evicted = tiny.put("third", 0, 1, c.length, sha(c), "audio/mpeg", c, "second");
+        // Protecting "second" forces eviction of "first" instead of the active track.
+        assertEquals(Arrays.asList("first"), evicted);
+        assertFalse(tiny.has("first"));
+        assertTrue(tiny.has("second"));
+        assertTrue(tiny.has("third"));
+        // Orphaned .meta without .audio is excluded from index().
+        assertTrue(tiny.fileOf("second").delete());
+        assertFalse(tiny.index().contains("second"));
+    }
+
+    @Test public void rejectsControlCharsOutOfOrderAndOversizedParts() throws Exception {
+        byte[] data = bytes("0123456789");
+        String digest = sha(data);
+        for (String bad : Arrays.asList("a\tb", "a\nb", "a\rb")) {
+            try {
+                store.put(bad, 0, 1, data.length, digest, "audio/mpeg", data);
+                fail("control char in id must reject");
+            } catch (IOException expected) { }
+        }
+        store.put("seq", 0, 3, data.length, digest, "audio/mpeg", part(data, 0, 3));
+        try {
+            store.put("seq", 2, 3, data.length, digest, "audio/mpeg", part(data, 3, 10));
+            fail("skipped part must reject");
+        } catch (IOException expected) { }
+        store.put("over", 0, 2, 6, digest, "audio/mpeg", part(data, 0, 4));
+        try {
+            store.put("over", 1, 2, 6, digest, "audio/mpeg", part(data, 0, 4));
+            fail("bytes exceeding declared size must reject");
+        } catch (IOException expected) { }
+        assertFalse(store.has("seq"));
+        assertFalse(store.has("over"));
+    }
 }

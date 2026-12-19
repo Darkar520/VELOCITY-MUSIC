@@ -34,7 +34,7 @@ export function nativeDigest() {
     ...list('android/src')].sort();
   return digest(JSON.stringify(files.map(name => {
     const content = readFileSync(file(name));
-    return [name, digest(/\.(java|xml|ps1|kts|pro)$/.test(name) ? content.toString().replace(/\r\n/g, '\n') : content)];
+    return [name, digest(/\.(java|xml|ps1|kts|pro|properties)$/.test(name) ? content.toString().replace(/\r\n/g, '\n') : content)];
   })));
 }
 

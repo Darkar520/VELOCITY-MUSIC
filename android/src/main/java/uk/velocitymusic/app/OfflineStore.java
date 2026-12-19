@@ -9,20 +9,40 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Complete audio files under filesDir/offline-audio, keyed by SHA-256 of the
- * recording id. Parts arrive over the bridge, the digest is verified before the
- * file becomes visible, and an LRU cap bounds total disk usage. java.io only:
+ * recording id. Parts arrive over the bridge in strict monotonic sequence, the
+ * digest is verified before the file becomes visible, and an LRU cap bounds
+ * total disk usage while protecting the actively playing item. java.io only:
  * the JVM tests exercise it against a temp directory.
  */
 final class OfflineStore {
     private static final int MAX_PART_BYTES = 700 * 1024; // one 512 KiB part, base64-expanded
     private static final long MAX_FILE_BYTES = 256L * 1024 * 1024;
 
+    private static final class UploadState {
+        int nextPart;
+        final int total;
+        final long size;
+        final String sha256;
+        long bytes;
+
+        UploadState(int total, long size, String sha256) {
+            this.nextPart = 0;
+            this.total = total;
+            this.size = size;
+            this.sha256 = sha256;
+            this.bytes = 0;
+        }
+    }
+
     private final File dir;
     private final long capBytes;
+    private final Map<String, UploadState> uploads = new HashMap<>();
 
     OfflineStore(File dir, long capBytes) {
         this.dir = dir;
@@ -45,33 +65,78 @@ final class OfflineStore {
         }
     }
 
+    static boolean validId(String id) {
+        return id != null && !id.isEmpty() && id.indexOf('\t') < 0 && id.indexOf('\n') < 0 && id.indexOf('\r') < 0;
+    }
+
     File fileOf(String id) {
         return new File(dir, keyOf(id) + ".audio");
     }
 
     synchronized boolean has(String id) {
-        return fileOf(id).isFile();
+        return validId(id) && fileOf(id).isFile();
+    }
+
+    /** Refreshes lastModified so eviction follows real recency of use (LRU). */
+    synchronized void touch(String id) {
+        if (!validId(id)) return;
+        File file = fileOf(id);
+        if (file.isFile()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.setLastModified(System.currentTimeMillis());
+        }
+    }
+
+    synchronized List<String> put(String id, int part, int total, long size, String sha256, String mime, byte[] data)
+            throws IOException {
+        return put(id, part, total, size, sha256, mime, data, null);
     }
 
     /**
-     * Appends one base64 part. The completing part verifies size and digest,
-     * renames atomically and writes the meta line; failures clean up.
+     * Appends one part in strict monotonic order (0, 1, ..., total - 1). The
+     * completing part verifies size and digest, renames atomically, writes the
+     * meta sidecar, runs LRU eviction (skipping {@code protectId}) and returns
+     * any evicted recording ids.
      */
-    synchronized void put(String id, int part, int total, long size, String sha256, String mime, byte[] data)
-            throws IOException {
-        if (id == null || id.isEmpty() || part < 0 || total <= 0 || part >= total
+    synchronized List<String> put(String id, int part, int total, long size, String sha256, String mime,
+            byte[] data, String protectId) throws IOException {
+        if (!validId(id) || part < 0 || total <= 0 || part >= total
                 || size <= 0 || size > MAX_FILE_BYTES || data == null || data.length > MAX_PART_BYTES
                 || sha256 == null || !sha256.matches("[a-f0-9]{64}")) {
             throw new IOException("offline-args");
         }
-        File partial = new File(dir, keyOf(id) + ".part");
+        String key = keyOf(id);
+        File partial = new File(dir, key + ".part");
         boolean fresh = part == 0;
-        if (fresh) partial.delete();
-        if (!fresh && !partial.isFile()) throw new IOException("offline-sequence");
+        UploadState state;
+        if (fresh) {
+            //noinspection ResultOfMethodCallIgnored
+            partial.delete();
+            state = new UploadState(total, size, sha256);
+            uploads.put(key, state);
+        } else {
+            state = uploads.get(key);
+            if (state == null || !partial.isFile() || part != state.nextPart
+                    || state.total != total || state.size != size || !state.sha256.equals(sha256)) {
+                uploads.remove(key);
+                //noinspection ResultOfMethodCallIgnored
+                partial.delete();
+                throw new IOException("offline-sequence");
+            }
+        }
+        if (state.bytes + data.length > size) {
+            uploads.remove(key);
+            //noinspection ResultOfMethodCallIgnored
+            partial.delete();
+            throw new IOException("offline-size");
+        }
         try (OutputStream out = new FileOutputStream(partial, true)) {
             out.write(data);
         }
-        if (part < total - 1) return;
+        state.bytes += data.length;
+        state.nextPart = part + 1;
+        if (part < total - 1) return List.of();
+        uploads.remove(key);
         if (partial.length() != size || !sha256.equals(digestOf(partial))) {
             //noinspection ResultOfMethodCallIgnored
             partial.delete();
@@ -83,9 +148,11 @@ final class OfflineStore {
             partial.delete();
             throw new IOException("offline-rename");
         }
+        //noinspection ResultOfMethodCallIgnored
         done.setLastModified(System.currentTimeMillis());
-        writeMeta(new File(dir, keyOf(id) + ".meta"), id + "\t" + size + "\t" + (mime == null ? "" : mime) + "\t" + sha256);
-        evict();
+        String cleanMime = mime == null ? "" : mime.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+        writeMeta(new File(dir, key + ".meta"), id + "\t" + size + "\t" + cleanMime + "\t" + sha256);
+        return evict(protectId != null && !protectId.isEmpty() ? protectId : id);
     }
 
     private static String digestOf(File file) throws IOException {
@@ -101,25 +168,45 @@ final class OfflineStore {
         }
     }
 
+    private static String readId(File meta) {
+        if (!meta.isFile()) return null;
+        try {
+            byte[] raw = java.nio.file.Files.readAllBytes(meta.toPath());
+            String line = new String(raw, StandardCharsets.UTF_8);
+            int tab = line.indexOf('\t');
+            return tab > 0 ? line.substring(0, tab) : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
     private static void writeMeta(File meta, String line) throws IOException {
-        try (OutputStream out = new FileOutputStream(meta)) {
+        File tmp = new File(meta.getPath() + ".tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) {
             out.write(line.getBytes(StandardCharsets.UTF_8));
         }
+        if (!tmp.renameTo(meta)) {
+            try (OutputStream out = new FileOutputStream(meta)) {
+                out.write(line.getBytes(StandardCharsets.UTF_8));
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+        //noinspection ResultOfMethodCallIgnored
         meta.setLastModified(System.currentTimeMillis());
     }
 
-    /** Every stored recording id, from the meta sidecars. */
+    /** Every stored recording id whose backing .audio file exists. */
     synchronized List<String> index() {
         List<String> ids = new ArrayList<>();
         File[] metas = dir.listFiles((d, name) -> name.endsWith(".meta"));
         if (metas == null) return ids;
         for (File meta : metas) {
-            try {
-                byte[] raw = java.nio.file.Files.readAllBytes(meta.toPath());
-                String line = new String(raw, StandardCharsets.UTF_8);
-                int tab = line.indexOf('\t');
-                if (tab > 0) ids.add(line.substring(0, tab));
-            } catch (IOException ignored) { }
+            String name = meta.getName();
+            String key = name.substring(0, name.length() - ".meta".length());
+            if (!new File(dir, key + ".audio").isFile()) continue;
+            String id = readId(meta);
+            if (id != null && !id.isEmpty()) ids.add(id);
         }
         return ids;
     }
@@ -127,8 +214,9 @@ final class OfflineStore {
     synchronized void delete(List<String> ids) {
         if (ids == null) return;
         for (String id : ids) {
-            if (id == null || id.isEmpty()) continue;
+            if (!validId(id)) continue;
             String key = keyOf(id);
+            uploads.remove(key);
             //noinspection ResultOfMethodCallIgnored
             new File(dir, key + ".audio").delete();
             //noinspection ResultOfMethodCallIgnored
@@ -146,22 +234,36 @@ final class OfflineStore {
         return total;
     }
 
-    /** Keeps the store under the cap, oldest first. */
-    synchronized void evict() {
+    synchronized List<String> evict() {
+        return evict(null);
+    }
+
+    /**
+     * Keeps the store under the cap, oldest lastModified first, skipping the
+     * protected active item. Returns the recording ids removed from disk.
+     */
+    synchronized List<String> evict(String protectId) {
+        List<String> evicted = new ArrayList<>();
         File[] files = dir.listFiles((d, name) -> name.endsWith(".audio"));
-        if (files == null) return;
+        if (files == null) return evicted;
         long total = 0;
         for (File file : files) total += file.length();
-        if (total <= capBytes) return;
+        if (total <= capBytes) return evicted;
+        String protectKey = validId(protectId) ? keyOf(protectId) : null;
         Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
         for (File file : files) {
             if (total <= capBytes) break;
-            total -= file.length();
             String key = file.getName().substring(0, file.getName().length() - ".audio".length());
+            if (key.equals(protectKey)) continue;
+            File meta = new File(dir, key + ".meta");
+            String id = readId(meta);
+            total -= file.length();
             //noinspection ResultOfMethodCallIgnored
             file.delete();
             //noinspection ResultOfMethodCallIgnored
-            new File(dir, key + ".meta").delete();
+            meta.delete();
+            if (id != null && !id.isEmpty()) evicted.add(id);
         }
+        return evicted;
     }
 }

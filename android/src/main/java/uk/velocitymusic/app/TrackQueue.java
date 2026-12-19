@@ -31,6 +31,15 @@ final class TrackQueue {
             this.artwork = artwork;
             this.durationMs = durationMs;
         }
+
+        boolean sameMetadata(Item other) {
+            return other != null
+                    && title.equals(other.title)
+                    && artist.equals(other.artist)
+                    && album.equals(other.album)
+                    && artwork.equals(other.artwork)
+                    && durationMs == other.durationMs;
+        }
     }
 
     final List<Item> items = new ArrayList<>();
@@ -89,29 +98,62 @@ final class TrackQueue {
     }
 
     /**
-     * Whether the native timeline must be rebuilt from a newer plan. The
-     * window re-centers on every transition, so a naive diff would rebuild
-     * (and interrupt) every track: the native timeline only needs a refill
-     * when its runway runs dry, when the items right after the cursor change
-     * (reorder or removal), or when the plan truncates the queue near the
-     * cursor. A plan that does not contain the playing item owns nothing.
+     * Finds the index of {@code playing} in {@code planIds} that best aligns
+     * with {@code nativeIndex} inside {@code nativeIds}. When an id appears
+     * multiple times in a queue, matching neighbor context (and falling back to
+     * nearest index) prevents jumping the cursor to an earlier duplicate.
      */
-    static boolean needsTimeline(java.util.List<String> nativeIds, String playing, java.util.List<String> planIds) {
+    static int findAnchorIndex(List<String> nativeIds, int nativeIndex, String playing, List<String> planIds) {
+        if (playing == null || planIds == null || planIds.isEmpty()) return -1;
+        int best = -1;
+        int bestScore = -1;
+        int bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < planIds.size(); i++) {
+            if (!playing.equals(planIds.get(i))) continue;
+            int score = 0;
+            if (nativeIds != null && nativeIndex >= 0 && nativeIndex < nativeIds.size()) {
+                for (int d = 1; d <= 3; d++) {
+                    if (nativeIndex - d >= 0 && i - d >= 0
+                            && nativeIds.get(nativeIndex - d).equals(planIds.get(i - d))) {
+                        score += (4 - d);
+                    }
+                    if (nativeIndex + d < nativeIds.size() && i + d < planIds.size()
+                            && nativeIds.get(nativeIndex + d).equals(planIds.get(i + d))) {
+                        score += (4 - d);
+                    }
+                }
+            }
+            int dist = nativeIndex >= 0 ? Math.abs(i - nativeIndex) : i;
+            if (score > bestScore || (score == bestScore && dist < bestDist)) {
+                bestScore = score;
+                bestDist = dist;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    static boolean needsTimeline(List<String> nativeIds, String playing, List<String> planIds) {
+        int nativeIndex = (nativeIds == null || playing == null) ? -1 : nativeIds.indexOf(playing);
+        return needsTimeline(nativeIds, nativeIndex, playing, planIds);
+    }
+
+    /**
+     * Exact structural check both before and after the active cursor. Because
+     * PlaybackCoordinator mutates only the prefix and suffix around the active
+     * item, keeping both sides synchronized is non-destructive and cheap.
+     * A plan that does not contain the playing item owns nothing.
+     */
+    static boolean needsTimeline(List<String> nativeIds, int nativeIndex, String playing, List<String> planIds) {
         if (planIds == null || planIds.isEmpty()) return false;
         if (nativeIds == null || nativeIds.isEmpty() || playing == null) return true;
-        int planIndex = planIds.indexOf(playing);
-        if (planIndex < 0) return false;
-        int nativeIndex = nativeIds.indexOf(playing);
-        if (nativeIndex < 0) return true;
-        int planAhead = planIds.size() - planIndex - 1;
-        int nativeAhead = nativeIds.size() - nativeIndex - 1;
-        if (planAhead > nativeAhead && nativeAhead < 32) return true;
-        int near = Math.min(8, planAhead);
-        for (int i = 1; i <= near; i++) {
-            String planned = planIds.get(planIndex + i);
-            String nativeId = i <= nativeAhead ? nativeIds.get(nativeIndex + i) : null;
-            if (!planned.equals(nativeId)) return true;
+        int resolvedNative = nativeIndex;
+        if (resolvedNative < 0 || resolvedNative >= nativeIds.size() || !playing.equals(nativeIds.get(resolvedNative))) {
+            resolvedNative = nativeIds.indexOf(playing);
         }
-        return planAhead < 8 && planAhead != nativeAhead;
+        if (resolvedNative < 0) return true;
+        int planIndex = findAnchorIndex(nativeIds, resolvedNative, playing, planIds);
+        if (planIndex < 0) return false;
+        return !nativeIds.equals(planIds) || resolvedNative != planIndex;
     }
 }

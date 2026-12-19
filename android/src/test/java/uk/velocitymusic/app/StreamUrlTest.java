@@ -44,6 +44,21 @@ public class StreamUrlTest {
         assertEquals(1, count(second, "_r="));
     }
 
+    @Test public void artworkAllowlistMatchesFrontendAndExactQaOrigin() {
+        String qa = "http://127.0.0.1:43817";
+        assertTrue(StreamUrl.artworkAllowed("https://i.ytimg.com/vi/abc/hqdefault.jpg", ORIGIN));
+        assertTrue(StreamUrl.artworkAllowed("https://lh3.googleusercontent.com/cover", ORIGIN));
+        assertTrue(StreamUrl.artworkAllowed("https://yt3.ggpht.com/cover", ORIGIN));
+        assertTrue(StreamUrl.artworkAllowed("https://is1-ssl.mzstatic.com/image/thumb/a.jpg", ORIGIN));
+        assertTrue(StreamUrl.artworkAllowed(qa + "/cover.jpg", qa));
+        assertFalse(StreamUrl.artworkAllowed("https://evil.example/cover.jpg", ORIGIN));
+        assertFalse(StreamUrl.artworkAllowed("https://user:pass@i.ytimg.com/a.jpg", ORIGIN));
+        assertFalse(StreamUrl.artworkAllowed("https://i.ytimg.com:8443/a.jpg", ORIGIN));
+        assertFalse(StreamUrl.artworkAllowed("https://i.ytimg.com/" + "a".repeat(2050), ORIGIN));
+        assertFalse(StreamUrl.artworkAllowed(qa + ".evil.com/cover.jpg", qa));
+        assertFalse(StreamUrl.artworkAllowed("http://i.ytimg.com/a.jpg", qa));
+    }
+
     private static int count(String url, String needle) {
         int n = 0;
         for (int i = url.indexOf(needle); i >= 0; i = url.indexOf(needle, i + needle.length())) n++;

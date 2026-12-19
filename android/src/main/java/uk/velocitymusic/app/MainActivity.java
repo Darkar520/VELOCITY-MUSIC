@@ -1,11 +1,15 @@
 package uk.velocitymusic.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,7 +30,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import androidx.media3.session.MediaController;
-import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionToken;
 
 import com.google.common.util.concurrent.ListenableFuture;
@@ -41,13 +44,14 @@ public final class MainActivity extends Activity {
     private static final String SITE = "https://velocitymusic.uk";
     private static final String FALLBACK = "/?velocity-bundled=1";
     private static final String MEDIA_CHANNEL = "velocity-media-v2";
-    // Media3 owns playback; every web command rides this session command.
-    static final SessionCommand BRIDGE = new SessionCommand("velocity-bridge", android.os.Bundle.EMPTY);
-    // The binder buffer rejects large payloads, so they stay in-process.
-    private static final int BINDER_LIMIT = 300_000;
+    // Media3 owns playback; commands ride one strictly ordered FIFO in-process
+    // queue once MediaController binds the service, avoiding Binder size limits
+    // and dual-transport reordering.
     private static final int OPCODE_LIMIT = 1_600_000;
+    private static final int REQ_NOTIFICATIONS = 1001;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
+    private static volatile boolean hostVisible;
 
     private FrameLayout frame;
     private WebView web;
@@ -83,7 +87,17 @@ public final class MainActivity extends Activity {
         buildWeb();
         web.loadUrl(origin + (qa ? "/qa" : "/"));
         receiveLogin(getIntent());
+        maybeRequestNotifications();
         buildController();
+    }
+
+    private void maybeRequestNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences prefs = getSharedPreferences("permissions", MODE_PRIVATE);
+        if (prefs.getBoolean("notif_requested", false)) return;
+        prefs.edit().putBoolean("notif_requested", true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
     }
 
     private void buildWeb() {
@@ -108,7 +122,8 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (!trusted(Uri.parse(view.getUrl()))) return false;
+                String currentUrl = view.getUrl();
+                if (currentUrl == null || !trusted(Uri.parse(currentUrl))) return false;
                 if (picker != null) picker.onReceiveValue(null);
                 picker = callback;
                 try { startActivityForResult(params.createIntent(), 1); }
@@ -122,7 +137,7 @@ public final class MainActivity extends Activity {
         if (destroyed) return;
         try {
             SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
-            connecting = new MediaController.Builder(this, token)
+            final ListenableFuture<MediaController> future = new MediaController.Builder(this, token)
                     .setListener(new MediaController.Listener() {
                         @Override public void onDisconnected(MediaController dead) {
                             MAIN.post(() -> {
@@ -132,11 +147,22 @@ public final class MainActivity extends Activity {
                         }
                     })
                     .buildAsync();
-            connecting.addListener(() -> MAIN.post(() -> {
+            connecting = future;
+            future.addListener(() -> MAIN.post(() -> {
+                if (destroyed) {
+                    MediaController.releaseFuture(future);
+                    return;
+                }
+                if (connecting != future) {
+                    MediaController.releaseFuture(future);
+                    return;
+                }
                 try {
-                    controller = connecting.get();
+                    controller = future.get();
+                    connecting = null;
                     flush();
                 } catch (Throwable failure) {
+                    connecting = null;
                     android.util.Log.e("VelocityMedia", "MediaController connection failed", failure);
                     rebuildController();
                 }
@@ -197,8 +223,10 @@ public final class MainActivity extends Activity {
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
             Uri url = req.getUrl();
             if (!req.isForMainFrame() || trusted(url)) return false;
+            String currentUrl = view.getUrl();
             boolean google = "accounts.google.com".equals(url.getEncodedAuthority())
-                    && "/o/oauth2/v2/auth".equals(url.getEncodedPath()) && trusted(Uri.parse(view.getUrl()));
+                    && "/o/oauth2/v2/auth".equals(url.getEncodedPath())
+                    && currentUrl != null && trusted(Uri.parse(currentUrl));
             if ((req.hasGesture() || google) && "https".equals(url.getScheme())) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, url)); }
                 catch (ActivityNotFoundException ignored) { }
@@ -244,7 +272,7 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void onPageFinished(WebView view, String url) {
-            if (!trusted(Uri.parse(url)) || !url.equals(view.getUrl()) || channel != null) return;
+            if (url == null || !trusted(Uri.parse(url)) || !url.equals(view.getUrl()) || channel != null) return;
             WebMessagePort[] pair = view.createWebMessageChannel();
             channel = pair[0];
             channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -269,44 +297,47 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Large payloads stay in-process; all commands share one ordered outbox. */
+    /** Every command rides one strictly ordered FIFO in-process outbox. */
     private void route(String data) {
-        if (data == null || !data.startsWith("{") || data.length() > OPCODE_LIMIT) return;
-        String op;
-        try {
-            op = new JSONObject(data).optString("op");
-        } catch (Exception invalid) {
+        if (data == null || !data.startsWith("{")) return;
+        String op = BridgeJson.peekString(data, "op");
+        if (op.isEmpty()) return;
+        if (data.length() > OPCODE_LIMIT) {
+            try {
+                postNow(new JSONObject().put("event", "command-rejected")
+                        .put("reason", "too-large").put("op", op).toString());
+            } catch (Exception ignored) { }
             return;
         }
-        if (op.isEmpty()) return;
-        if ("offline-put".equals(op)) pending.offerOffline(data);
-        else pending.offer(data, data.length() > BINDER_LIMIT, "open".equals(op));
+        pending.offerOp(op, data);
         flush();
     }
 
     private void flush() {
         MediaController active = controller;
-        for (BridgeOutbox.Command command : pending.drain(PlaybackService.ready(),
-                active != null && active.isConnected())) {
-            if (command.direct()) {
-                PlaybackService.dispatch(command.data());
-            } else {
-                android.os.Bundle args = new android.os.Bundle();
-                args.putString("json", command.data());
-                active.sendCustomCommand(BRIDGE, args);
-            }
+        boolean connected = PlaybackService.ready() && active != null && active.isConnected();
+        for (BridgeOutbox.Command command : pending.drain(connected, connected)) {
+            PlaybackService.dispatch(command.data());
+        }
+    }
+
+    static boolean isHostVisible() { return hostVisible; }
+
+    /** Synchronous post on the main thread; returns true iff delivered to a live port. */
+    static boolean postNow(String json) {
+        MainActivity owner = current.get();
+        if (owner == null || owner.channel == null) return false;
+        try {
+            owner.channel.postMessage(new WebMessage(json));
+            return true;
+        } catch (IllegalStateException closed) {
+            return false;
         }
     }
 
     /** The service publishes state and offline events to the live page. */
     static void post(String json) {
-        MAIN.post(() -> {
-            MainActivity owner = current.get();
-            if (owner == null || owner.channel == null) return;
-            try {
-                owner.channel.postMessage(new WebMessage(json));
-            } catch (IllegalStateException closed) { }
-        });
+        MAIN.post(() -> postNow(json));
     }
 
     private void disconnect() {
@@ -318,8 +349,23 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onResume() { super.onResume(); updates.resume(); }
+    @Override protected void onStart() {
+        super.onStart();
+        hostVisible = true;
+        PlaybackService.setHostVisible(true);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        hostVisible = true;
+        PlaybackService.setHostVisible(true);
+        updates.resume();
+    }
     @Override protected void onPause() { updates.pause(); super.onPause(); }
+    @Override protected void onStop() {
+        hostVisible = false;
+        PlaybackService.setHostVisible(false);
+        super.onStop();
+    }
     @Override public void onBackPressed() {
         if (web.canGoBack()) web.goBack();
         else moveTaskToBack(true);
@@ -327,12 +373,21 @@ public final class MainActivity extends Activity {
 
     @Override public void onDestroy() {
         destroyed = true;
+        if (current.get() == this) {
+            hostVisible = false;
+            PlaybackService.setHostVisible(false);
+        }
         // The service owns audio: it keeps playing and stops on its own rules.
         disconnect();
         if (picker != null) picker.onReceiveValue(null);
-        if (connecting != null) connecting.cancel(true);
-        if (controller != null) controller.release();
-        controller = null;
+        if (connecting != null) {
+            MediaController.releaseFuture(connecting);
+            connecting = null;
+        }
+        if (controller != null) {
+            controller.release();
+            controller = null;
+        }
         if (web != null) {
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();

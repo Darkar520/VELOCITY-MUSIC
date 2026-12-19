@@ -29,7 +29,11 @@ final class RetryPolicy {
 
     /** One retry, then skip; three consecutive failed items stop playback. */
     static AfterError afterError(int itemRetries, int consecutiveFailedItems, boolean hasNext) {
-        if (itemRetries < MAX_ITEM_RETRIES) return AfterError.RETRY_SAME;
+        return afterError(itemRetries, consecutiveFailedItems, hasNext, true);
+    }
+
+    static AfterError afterError(int itemRetries, int consecutiveFailedItems, boolean hasNext, boolean allowRetrySame) {
+        if (allowRetrySame && itemRetries < MAX_ITEM_RETRIES) return AfterError.RETRY_SAME;
         if (!hasNext || consecutiveFailedItems + 1 >= MAX_CONSECUTIVE_ITEMS) return AfterError.STOP;
         return AfterError.SKIP_NEXT;
     }

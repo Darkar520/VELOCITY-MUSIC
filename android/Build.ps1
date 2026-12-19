@@ -61,6 +61,7 @@ $env:ANDROID_HOME = $Sdk
 # The APK ships the PWA shell only: index.html plus the hashed bundle. The
 # rest of the Pages output (OTA archives, deploy headers) stays out of it.
 $stage = Join-Path $dest 'webroot'
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item -LiteralPath "$WebRoot/index.html" -Destination $stage -Force
 Copy-Item -LiteralPath "$WebRoot/assets" -Destination $stage -Recurse -Force

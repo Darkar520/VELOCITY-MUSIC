@@ -1,5 +1,7 @@
 package uk.velocitymusic.app;
 
+import java.net.URI;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -11,9 +13,33 @@ import java.util.regex.Pattern;
 final class StreamUrl {
     static final String PROXY_PATH = "/api/stream-proxy";
     static final int MAX_LENGTH = 6000;
+    static final int MAX_ARTWORK_LENGTH = 2048;
     private static final Pattern VALUE = Pattern.compile("[?&](exp|sig|id|_r|purpose)=([^&#]*)");
+    private static final Pattern ARTWORK_HOST = Pattern.compile("(^|\\.)(googleusercontent\\.com|ggpht\\.com|ytimg\\.com|mzstatic\\.com)$");
 
     private StreamUrl() { }
+
+    /** Same allowlist as frontend/src/androidArtwork.js, plus exact QA origin. */
+    static boolean artworkAllowed(String url, String origin) {
+        if (url == null || url.isEmpty() || url.length() > MAX_ARTWORK_LENGTH) return false;
+        URI parsed;
+        try {
+            parsed = new URI(url);
+        } catch (Exception invalid) {
+            return false;
+        }
+        String scheme = parsed.getScheme();
+        String host = parsed.getHost();
+        if (scheme == null || host == null || host.isEmpty() || parsed.getRawUserInfo() != null) return false;
+        scheme = scheme.toLowerCase(Locale.ROOT);
+        if ("https".equals(scheme)) {
+            return parsed.getPort() == -1 && ARTWORK_HOST.matcher(host.toLowerCase(Locale.ROOT)).find();
+        }
+        if ("http".equals(scheme) && origin != null && origin.startsWith("http://")) {
+            return url.startsWith(origin + "/");
+        }
+        return false;
+    }
 
     /** Same origin, exact proxy path, bounded length. */
     static boolean sameOrigin(String url, String origin) {

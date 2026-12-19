@@ -72,6 +72,24 @@ public class TrackQueueTest {
         // Runway runs dry while the plan still has items ahead: refill.
         java.util.List<String> shortNative = deep.subList(50, 82); // cursor t50, 31 ahead
         assertTrue(TrackQueue.needsTimeline(shortNative, "t50", deep));
+        // Starting on the last track must still pull in items before the cursor.
+        assertTrue(TrackQueue.needsTimeline(java.util.Collections.singletonList("t12"), 0, "t12",
+                java.util.Arrays.asList("t1", "t2", "t3", "t12")));
+        // Deleting an item beyond +8 must trigger sync instead of leaving a ghost.
+        java.util.List<String> deletedFar = new java.util.ArrayList<>(deep.subList(0, 20));
+        java.util.List<String> nativeFar = new java.util.ArrayList<>(deletedFar);
+        deletedFar.remove(15);
+        assertTrue(TrackQueue.needsTimeline(nativeFar, 0, "t0", deletedFar));
+        // Reordering before the cursor must trigger sync.
+        assertTrue(TrackQueue.needsTimeline(java.util.Arrays.asList("a", "b", "c", "d"), 3, "d",
+                java.util.Arrays.asList("b", "a", "c", "d")));
+        // Duplicate ids use nativeIndex and neighbor context.
+        java.util.List<String> dupNative = java.util.Arrays.asList("A", "B", "A", "C");
+        java.util.List<String> dupSame = java.util.Arrays.asList("A", "B", "A", "C");
+        java.util.List<String> dupChanged = java.util.Arrays.asList("A", "B", "A", "D");
+        assertEquals(2, TrackQueue.findAnchorIndex(dupNative, 2, "A", dupSame));
+        assertFalse(TrackQueue.needsTimeline(dupNative, 2, "A", dupSame));
+        assertTrue(TrackQueue.needsTimeline(dupNative, 2, "A", dupChanged));
     }
 
     @Test public void repeatNamesRoundTrip() {

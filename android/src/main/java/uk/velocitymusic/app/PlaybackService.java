@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 import android.util.Base64;
 
@@ -19,9 +20,9 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSourceBitmapLoader;
+import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
@@ -33,7 +34,6 @@ import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionCommand;
-import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionResult;
 
 import com.google.common.util.concurrent.Futures;
@@ -72,12 +72,12 @@ public final class PlaybackService extends MediaSessionService {
     private static final int TICK_MS = 1000;
     private static final int ART_MAX_CHARS = 200_000;
     private static final int ART_MAX_PX = 384;
-    private static final int PAUSE_NONE = 0, PAUSE_USER = 1, PAUSE_FOCUS = 2, PAUSE_NOISY = 3;
+    private static final int DELETE_HARD_LIMIT = 50_000;
 
-    // Read from any thread: dispatch() and audioActive() come from workers.
+    // Read from any thread: dispatch(), setHostVisible() and audioActive().
     private static volatile PlaybackService instance;
     private volatile boolean audioLive;
-    private volatile String recoveringId;
+    private volatile String activeTrackId;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object urlLock = new Object();
@@ -88,56 +88,82 @@ public final class PlaybackService extends MediaSessionService {
     };
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            if (player == null) return;
-            publish();
-            if (player.getPlayWhenReady()) main.postDelayed(this, TICK_MS);
+            if (player == null || coordinator == null) return;
+            publish(false);
         }
     };
     private final ResolvingDataSource.Resolver resolver = new ResolvingDataSource.Resolver() {
         @Override public DataSpec resolveDataSpec(DataSpec spec) throws IOException {
             String id = spec.uri.getSchemeSpecificPart();
-            if (id == null || id.isEmpty()) throw new IOException("velocity-no-id");
-            File local = store.fileOf(id);
-            if (local.isFile()) return spec.buildUpon().setUri(Uri.fromFile(local)).build();
+            if (id == null || id.isEmpty()) throw new NoUrlException("velocity-no-id");
+            if (store.has(id)) {
+                store.touch(id);
+                return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
+            }
             String url = null;
             long deadline = SystemClock.elapsedRealtime() + URL_WAIT_MS;
-            while (SystemClock.elapsedRealtime() < deadline) {
-                synchronized (urlLock) { url = urls.get(id); }
-                if (url != null && !StreamUrl.expired(url, System.currentTimeMillis())) break;
-                requestUrl(id);
-                try {
-                    synchronized (urlLock) { urlLock.wait(400); }
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    break;
+            while (true) {
+                boolean needRequest = false;
+                synchronized (urlLock) {
+                    if (store.has(id)) {
+                        store.touch(id);
+                        return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
+                    }
+                    url = urls.get(id);
+                    if (url != null && StreamUrl.expired(url, System.currentTimeMillis())) {
+                        urls.remove(id);
+                        url = null;
+                    }
+                    if (url != null) break;
+                    if (SystemClock.elapsedRealtime() >= deadline) break;
+                    needRequest = true;
                 }
-            }
-            synchronized (urlLock) {
-                url = urls.get(id);
-                if (url != null && StreamUrl.expired(url, System.currentTimeMillis())) {
-                    urls.remove(id);
-                    url = null;
+                if (needRequest) requestUrl(id);
+                synchronized (urlLock) {
+                    if (store.has(id)) {
+                        store.touch(id);
+                        return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
+                    }
+                    url = urls.get(id);
+                    if (url != null && StreamUrl.expired(url, System.currentTimeMillis())) {
+                        urls.remove(id);
+                        url = null;
+                    }
+                    if (url != null) break;
+                    long waitMs = Math.min(400, deadline - SystemClock.elapsedRealtime());
+                    if (waitMs <= 0) break;
+                    try {
+                        urlLock.wait(waitMs);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
             }
             if (url == null) {
                 urlRequests.finish(id);
-                throw new IOException("velocity-no-url");
+                throw new NoUrlException("velocity-no-url");
             }
             String framed = StreamUrl.continuous(url);
-            if (id.equals(recoveringId)) framed = StreamUrl.recovery(framed, 1);
+            if (id.equals(coordinator.recoveringId())) framed = StreamUrl.recovery(framed, 1);
             return spec.buildUpon().setUri(Uri.parse(framed)).build();
         }
     };
     private final MediaSession.Callback callback = new MediaSession.Callback() {
         @Override public MediaSession.ConnectionResult onConnect(MediaSession session, MediaSession.ControllerInfo controller) {
+            boolean trusted = isTrustedController(controller);
+            var commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon();
+            if (trusted) commands.add(BRIDGE);
             return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                            .buildUpon().add(BRIDGE).build())
+                    .setAvailableSessionCommands(commands.build())
                     .build();
         }
 
         @Override public ListenableFuture<SessionResult> onCustomCommand(MediaSession session,
                 MediaSession.ControllerInfo controller, SessionCommand command, Bundle args) {
+            if (!BRIDGE.equals(command) || !isTrustedController(controller)) {
+                return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED));
+            }
             String json = args == null ? null : args.getString("json");
             if (json != null) receive(json);
             return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
@@ -145,107 +171,93 @@ public final class PlaybackService extends MediaSessionService {
     };
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_ENDED) manualEnded = true;
-            publish();
+            coordinator.onPlaybackStateChanged(state);
+            publish(false);
         }
 
-        @Override public void onIsPlayingChanged(boolean playing) { publish(); }
+        @Override public void onIsPlayingChanged(boolean playing) {
+            coordinator.onIsPlayingChanged(playing);
+            publish(false);
+        }
 
         @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
-            if (ready) pauseCause = PAUSE_NONE;
-            else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) pauseCause = PAUSE_FOCUS;
-            else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) pauseCause = PAUSE_NOISY;
-            else pauseCause = PAUSE_USER;
-            publish();
+            int mapped = PlaybackCoordinator.PAUSE_USER;
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                mapped = PlaybackCoordinator.PAUSE_FOCUS;
+            } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                mapped = PlaybackCoordinator.PAUSE_NOISY;
+            } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                mapped = PlaybackCoordinator.PAUSE_END_OF_ITEM;
+            }
+            coordinator.onPlayWhenReadyChanged(ready, mapped);
+            publish(false);
         }
 
-        @Override public void onPlaybackSuppressionReasonChanged(int reason) { publish(); }
+        @Override public void onPlaybackSuppressionReasonChanged(int reason) { publish(false); }
 
         @Override public void onMediaItemTransition(MediaItem item, int reason) {
-            long played = SystemClock.elapsedRealtime() - itemStartWall;
-            if (!itemErrored && RetryPolicy.resetsFailures(played)) consecutiveFailures = 0;
-            itemRetries = 0;
-            itemErrored = false;
-            recoveringId = null;
-            manualEnded = false;
-            itemStartWall = SystemClock.elapsedRealtime();
-            publish();
+            activeTrackId = item == null ? null : item.mediaId;
+            coordinator.onMediaItemTransition();
+            publish(false);
         }
 
         @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
                 Player.PositionInfo newPosition, int reason) {
-            manualEnded = false;
-            publish();
+            coordinator.onPositionDiscontinuity();
+            publish(false);
         }
 
-        @Override public void onRepeatModeChanged(int mode) { publish(); }
+        @Override public void onRepeatModeChanged(int mode) { publish(false); }
 
-        @Override public void onShuffleModeEnabledChanged(boolean enabled) { publish(); }
+        @Override public void onShuffleModeEnabledChanged(boolean enabled) { publish(false); }
 
         @Override public void onPlayerError(PlaybackException error) {
-            itemErrored = true;
-            long position = Math.max(0, player.getCurrentPosition());
-            long duration = player.getDuration();
-            if (RetryPolicy.nearEnd(position, duration)) {
-                RetryPolicy.NearEndAction action = RetryPolicy.nearEndAction(
-                        player.getRepeatMode() == Player.REPEAT_MODE_ONE,
-                        player.hasNextMediaItem(), player.getPauseAtEndOfMediaItems());
-                manualEnded = action == RetryPolicy.NearEndAction.END;
-                if (action == RetryPolicy.NearEndAction.REPEAT) {
-                    player.seekTo(0);
-                    player.prepare();
-                } else if (action == RetryPolicy.NearEndAction.NEXT) {
-                    player.seekToNextMediaItem();
-                }
-                publish();
-                return;
-            }
-            boolean hasNext = player.hasNextMediaItem();
-            RetryPolicy.AfterError action = RetryPolicy.afterError(itemRetries, consecutiveFailures, hasNext);
-            if (action == RetryPolicy.AfterError.RETRY_SAME) {
-                itemRetries++;
-                recoveringId = currentId();
-                player.seekTo(position);
-                player.prepare();
-            } else if (action == RetryPolicy.AfterError.SKIP_NEXT) {
-                consecutiveFailures++;
-                player.seekToNextMediaItem();
-            } else {
-                consecutiveFailures++;
-                player.pause();
-                errorNative = PlaybackException.getErrorCodeName(error.errorCode);
-                errorCode = RetryPolicy.mediaCode(errorNative);
-                errorMessage = "";
-                errorSerial++;
-            }
-            publish();
+            String name = PlaybackException.getErrorCodeName(error.errorCode);
+            coordinator.onPlayerError(name, NoUrlException.causedBy(error));
+            publish(false);
         }
     };
 
     private ExoPlayer player;
+    private PlaybackCoordinator coordinator;
     private MediaSession session;
     private OfflineStore store;
     private ExecutorService disk;
     private String origin, userAgent;
-    private TrackQueue queue = new TrackQueue();
-    private boolean manualEnded, itemErrored;
-    private int itemRetries, consecutiveFailures, errorSerial, lastSeq, pauseCause = PAUSE_NONE;
-    private int errorCode;
-    private String errorNative, errorMessage;
-    private long itemStartWall = SystemClock.elapsedRealtime();
 
     static boolean ready() { return instance != null; }
 
-    /** MainActivity hands over payloads too large for the binder buffer. */
+    /** Single strictly-ordered FIFO in-process command channel from MainActivity. */
     static void dispatch(String json) {
         PlaybackService service = instance;
         if (service != null) service.main.post(() -> service.receive(json));
+    }
+
+    /** MainActivity pauses the 1 s state tick while hidden and refreshes on return. */
+    static void setHostVisible(boolean visible) {
+        PlaybackService service = instance;
+        if (service == null) return;
+        service.main.post(() -> {
+            if (service.coordinator == null || service.player == null) return;
+            service.coordinator.setHostVisible(visible);
+            if (visible) {
+                service.publish(true);
+            } else {
+                service.main.removeCallbacks(service.tick);
+            }
+        });
     }
 
     /** AppUpdates refuses an install while native audio is live. */
     static boolean audioActive() {
         PlaybackService service = instance;
         return service != null && service.audioLive;
+    }
+
+    private boolean isTrustedController(MediaSession.ControllerInfo controller) {
+        return controller != null
+                && getPackageName().equals(controller.getPackageName())
+                && controller.getUid() == Process.myUid();
     }
 
     @Override public void onCreate() {
@@ -266,8 +278,10 @@ public final class PlaybackService extends MediaSessionService {
                         .setReadTimeoutMs(50_000)
                         .createDataSource()),
                 resolver);
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(sources)
+                .setLoadErrorHandlingPolicy(new StreamLoadErrorPolicy());
         player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(sources))
+                .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(new DefaultLoadControl.Builder()
                         .setBufferDurationsMs(50_000, 900_000, 1_000, 2_500)
                         .build())
@@ -278,6 +292,8 @@ public final class PlaybackService extends MediaSessionService {
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
+        coordinator = new PlaybackCoordinator(new ExoPlayerPort(), origin, SystemClock::elapsedRealtime);
+        coordinator.setHostVisible(MainActivity.isHostVisible());
         player.addListener(listener);
         session = new MediaSession.Builder(this, player)
                 .setSessionActivity(sessionActivity())
@@ -298,8 +314,11 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
-        if (player != null) player.pause();
-        stopSelf();
+        // Keep playing when the user swipes the task away during active playback.
+        if (player == null || !player.getPlayWhenReady()) {
+            if (player != null) player.pause();
+            stopSelf();
+        }
         super.onTaskRemoved(rootIntent);
     }
 
@@ -323,141 +342,71 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     void receive(String json) {
+        if (player == null || coordinator == null) return;
+        String op = BridgeJson.peekString(json, "op");
+        if ("offline-put".equals(op)) {
+            coordinator.trackSessionAndSeq(BridgeJson.peekString(json, "session"),
+                    BridgeJson.peekInt(json, "seq", 0));
+            disk.execute(() -> putRaw(json));
+            return;
+        }
         try {
             command(new JSONObject(json));
         } catch (JSONException invalid) {
-            publish();
+            publish(false);
         }
     }
 
     private void command(JSONObject msg) throws JSONException {
         String op = msg.optString("op");
-        int seq = msg.optInt("seq", 0);
-        if (seq > 0) lastSeq = seq;
+        coordinator.trackSessionAndSeq(msg.optString("session"), msg.optInt("seq", 0));
+        boolean forcePublish = "sync".equals(op) || "hello".equals(op);
         switch (op) {
-            case "open": open(msg); break;
-            case "play": play(msg); break;
-            case "pause": pauseCause = PAUSE_USER; player.pause(); break;
-            case "seek": seek(msg); break;
-            case "next":
-                if (player.hasNextMediaItem()) {
-                    manualEnded = false;
-                    player.seekToNextMediaItem();
+            case "open": {
+                String id = msg.optString("id");
+                String url = msg.optString("url");
+                if (!id.isEmpty() && !url.isEmpty() && StreamUrl.sameOrigin(url, origin) && StreamUrl.signed(url)) {
+                    putUrl(id, url);
                 }
+                coordinator.open(msg);
+                activeTrackId = coordinator.activeTrackId();
                 break;
-            case "prev": previous(); break;
+            }
+            case "play": coordinator.play(msg); break;
+            case "pause": coordinator.pause(); break;
+            case "seek": coordinator.seek(msg); break;
+            case "next":
+                coordinator.next();
+                activeTrackId = coordinator.activeTrackId();
+                break;
+            case "prev":
+                coordinator.previous();
+                activeTrackId = coordinator.activeTrackId();
+                break;
             case "volume": {
                 double level = msg.optDouble("volume", 1);
                 player.setVolume((float) Math.max(0, Math.min(1, level)));
                 break;
             }
-            case "queue": queue(msg); break;
+            case "queue": {
+                TrackQueue parsed = TrackQueue.parse(msg, origin);
+                for (TrackQueue.Item item : parsed.items) {
+                    if (item.url != null) putUrl(item.id, item.url);
+                }
+                coordinator.applyQueue(msg);
+                activeTrackId = coordinator.activeTrackId();
+                break;
+            }
             case "urls": urls(msg); break;
             case "art": art(msg); break;
             case "offline-index": index(); break;
-            case "offline-put": put(msg); break;
             case "offline-delete": delete(msg); break;
             case "hello":
             case "sync":
             default:
                 break;
         }
-        publish();
-    }
-
-    private void open(JSONObject msg) {
-        String id = msg.optString("id");
-        if (id.isEmpty()) return;
-        String url = msg.optString("url");
-        if (!url.isEmpty() && StreamUrl.sameOrigin(url, origin) && StreamUrl.signed(url)) putUrl(id, url);
-        double level = msg.optDouble("volume", 1);
-        player.setVolume((float) Math.max(0, Math.min(1, level)));
-        long ms = Math.max(0, msg.optLong("ms"));
-        String current = currentId();
-        if (id.equals(current)) {
-            // A duplicate open never restarts the track from 0:00.
-            player.seekTo(ms);
-        } else {
-            int existing = player.getMediaItemCount() == 0 ? -1 : playerIds().indexOf(id);
-            if (existing >= 0) {
-                player.seekTo(existing, ms);
-                manualEnded = false;
-            } else {
-                JSONObject meta = msg.optJSONObject("meta");
-                TrackQueue.Item item = new TrackQueue.Item(id, null,
-                        meta == null ? "" : meta.optString("title", ""),
-                        meta == null ? "" : meta.optString("artist", ""),
-                        meta == null ? "" : meta.optString("album", ""),
-                        meta == null ? "" : meta.optString("artwork", ""),
-                        meta == null ? 0 : Math.max(0, meta.optLong("durationMs")));
-                player.setMediaItems(Collections.singletonList(mediaItem(item)));
-                player.seekTo(0, ms);
-                player.prepare();
-                resetItem();
-            }
-        }
-        if (msg.optBoolean("play")) player.play();
-    }
-
-    private void play(JSONObject msg) {
-        String id = msg.optString("id");
-        if (!id.isEmpty() && currentId() != null && !id.equals(currentId())) return;
-        if (player.getPlaybackState() == Player.STATE_ENDED || manualEnded || msg.optBoolean("restart")) {
-            player.seekTo(player.getCurrentMediaItemIndex(), 0);
-            manualEnded = false;
-        }
-        player.play();
-    }
-
-    private void seek(JSONObject msg) {
-        String id = msg.optString("id");
-        if (id.isEmpty() || !id.equals(currentId())) return;
-        long ms = Math.max(0, msg.optLong("ms"));
-        long duration = player.getDuration();
-        if (duration > 0 && ms >= duration) ms = Math.max(0, duration - 1);
-        player.seekTo(ms);
-        manualEnded = false;
-    }
-
-    private void previous() {
-        if (player.hasPreviousMediaItem()) {
-            manualEnded = false;
-            player.seekToPreviousMediaItem();
-        } else if (player.getCurrentPosition() > 3000) {
-            manualEnded = false;
-            player.seekTo(0);
-        }
-    }
-
-    private void queue(JSONObject msg) throws JSONException {
-        TrackQueue plan = TrackQueue.parse(msg, origin);
-        if (plan.items.isEmpty()) return;
-        queue = plan;
-        for (TrackQueue.Item item : plan.items) {
-            if (item.url != null) putUrl(item.id, item.url);
-        }
-        player.setRepeatMode(plan.repeatMode);
-        player.setShuffleModeEnabled(plan.shuffle);
-        player.setPauseAtEndOfMediaItems(plan.pauseAtEnd);
-        applyTimeline(plan);
-    }
-
-    /** The timeline is rebuilt only when the plan really needs it; URL
-     * refreshes and window re-centering never interrupt the playing item. */
-    private void applyTimeline(TrackQueue plan) {
-        String playing = currentId();
-        List<String> nativeIds = playerIds();
-        List<String> planIds = new ArrayList<>();
-        for (TrackQueue.Item item : plan.items) planIds.add(item.id);
-        if (!TrackQueue.needsTimeline(nativeIds, playing, planIds)) return;
-        int position = (int) Math.max(0, player.getCurrentPosition());
-        boolean prepared = player.getPlaybackState() != Player.STATE_IDLE;
-        List<MediaItem> items = new ArrayList<>();
-        for (TrackQueue.Item item : plan.items) items.add(mediaItem(item));
-        player.setMediaItems(items);
-        int target = playing == null ? -1 : planIds.indexOf(playing);
-        if (target >= 0) player.seekTo(target, nativeIds.indexOf(playing) >= 0 ? position : 0);
-        if (prepared || player.getPlayWhenReady()) player.prepare();
+        publish(forcePublish);
     }
 
     private void urls(JSONObject msg) {
@@ -510,7 +459,15 @@ public final class PlaybackService extends MediaSessionService {
         });
     }
 
-    private void put(JSONObject msg) {
+    /** Runs wholly on the single-threaded disk executor: no 700 KB parse/decode on Main. */
+    private void putRaw(String json) {
+        JSONObject msg;
+        try {
+            msg = new JSONObject(json);
+        } catch (JSONException invalid) {
+            ack("", -1, false, "offline-args");
+            return;
+        }
         String id = msg.optString("id");
         String data = msg.optString("data");
         int part = msg.optInt("part", -1);
@@ -525,16 +482,27 @@ public final class PlaybackService extends MediaSessionService {
             ack(id, part, false, "offline-decode");
             return;
         }
-        disk.execute(() -> {
-            String failure = null;
-            try {
-                store.put(id, part, msg.optInt("total", 0), msg.optLong("size", 0),
-                        msg.optString("sha256"), msg.optString("mime"), bytes);
-            } catch (IOException rejected) {
-                failure = rejected.getMessage();
+        String failure = null;
+        List<String> evicted = Collections.emptyList();
+        try {
+            evicted = store.put(id, part, msg.optInt("total", 0), msg.optLong("size", 0),
+                    msg.optString("sha256"), msg.optString("mime"), bytes, activeTrackId);
+            if (store.has(id)) {
+                synchronized (urlLock) {
+                    urlRequests.finish(id);
+                    urlLock.notifyAll();
+                }
             }
-            ack(id, part, failure == null, failure);
-        });
+        } catch (IOException rejected) {
+            failure = rejected.getMessage();
+        }
+        if (!evicted.isEmpty()) {
+            try {
+                MainActivity.post(new JSONObject().put("event", "offline-evicted")
+                        .put("ids", new JSONArray(evicted)).toString());
+            } catch (JSONException ignored) { }
+        }
+        ack(id, part, failure == null, failure);
     }
 
     private void ack(String id, int part, boolean ok, String error) {
@@ -550,7 +518,10 @@ public final class PlaybackService extends MediaSessionService {
         JSONArray ids = msg.optJSONArray("ids");
         if (ids == null) return;
         List<String> list = new ArrayList<>();
-        for (int i = 0; i < ids.length() && i < 1000; i++) list.add(ids.optString(i));
+        for (int i = 0; i < ids.length() && i < DELETE_HARD_LIMIT; i++) {
+            String id = ids.optString(i);
+            if (!id.isEmpty()) list.add(id);
+        }
         if (list.isEmpty()) return;
         disk.execute(() -> store.delete(list));
     }
@@ -576,32 +547,15 @@ public final class PlaybackService extends MediaSessionService {
         } catch (JSONException ignored) { }
     }
 
-    private void resetItem() {
-        itemRetries = 0;
-        itemErrored = false;
-        recoveringId = null;
-        manualEnded = false;
-        itemStartWall = SystemClock.elapsedRealtime();
-    }
-
-    private String currentId() {
-        MediaItem item = player.getCurrentMediaItem();
-        return item == null ? null : item.mediaId;
-    }
-
-    private List<String> playerIds() {
-        List<String> ids = new ArrayList<>();
-        for (int i = 0; i < player.getMediaItemCount(); i++) ids.add(player.getMediaItemAt(i).mediaId);
-        return ids;
-    }
-
     private MediaItem mediaItem(TrackQueue.Item item) {
         MediaMetadata.Builder meta = new MediaMetadata.Builder()
                 .setTitle(item.title.isEmpty() ? "Velocity Music" : item.title)
                 .setArtist(item.artist)
                 .setAlbumTitle(item.album);
         if (item.durationMs > 0) meta.setDurationMs(item.durationMs);
-        if (!item.artwork.isEmpty() && artworkAllowed(item.artwork)) meta.setArtworkUri(Uri.parse(item.artwork));
+        if (!item.artwork.isEmpty() && StreamUrl.artworkAllowed(item.artwork, origin)) {
+            meta.setArtworkUri(Uri.parse(item.artwork));
+        }
         byte[] jpeg;
         synchronized (artwork) { jpeg = artwork.get(item.id); }
         if (jpeg != null) meta.setArtworkData(jpeg, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
@@ -612,68 +566,78 @@ public final class PlaybackService extends MediaSessionService {
                 .build();
     }
 
-    private boolean artworkAllowed(String url) {
-        return url.startsWith("https://") || (origin.startsWith("http://") && url.startsWith(origin));
-    }
-
     private PendingIntent sessionActivity() {
         return PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** The state packet the WebView mirrors. ack >= the last transport seq. */
-    private void publish() {
-        if (player == null) return;
-        String id = currentId();
-        boolean ready = player.getPlayWhenReady();
-        int state = player.getPlaybackState();
-        boolean playing = player.isPlaying();
-        boolean buffering = state == Player.STATE_BUFFERING || (ready && player.isLoading());
-        long position = Math.max(0, player.getCurrentPosition());
-        long duration = player.getDuration();
-        boolean hasNext = player.hasNextMediaItem();
-        // A pause inside the last 50 ms of a finite item is the natural end:
-        // pauseAtEndOfMediaItems never enters STATE_ENDED on its own.
-        boolean ended = state == Player.STATE_ENDED || manualEnded
-                || (duration > 0 && !ready && position >= duration - 50 && !hasNext
-                        && state == Player.STATE_READY);
-        JSONObject packet = new JSONObject();
+    /** The state packet the WebView mirrors. ack >= last transport seq in session. */
+    private void publish(boolean forcePost) {
+        if (player == null || coordinator == null) return;
+        String id = coordinator.activeTrackId();
+        activeTrackId = id;
+        PlaybackCoordinator.StatePacket state;
         try {
-            packet.put("event", "state")
-                    .put("ack", lastSeq)
-                    .put("trackId", id == null ? "" : id)
-                    .put("index", player.getCurrentMediaItemIndex())
-                    .put("count", player.getMediaItemCount())
-                    .put("positionMs", position)
-                    .put("durationMs", duration > 0 ? duration : 0)
-                    .put("playWhenReady", ready)
-                    .put("playing", playing)
-                    .put("buffering", buffering)
-                    .put("suppressed", ready
-                            && player.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
-                    .put("ended", ended)
-                    .put("repeat", TrackQueue.nameOf(player.getRepeatMode()))
-                    .put("shuffle", player.getShuffleModeEnabled())
-                    .put("hasNext", hasNext)
-                    .put("hasPrevious", player.hasPreviousMediaItem());
-            String url = id == null ? null : urlFor(id);
-            packet.put("url", url == null ? JSONObject.NULL : url);
-            if (!ready) {
-                packet.put("pauseReason", pauseCause == PAUSE_FOCUS ? "focus-loss"
-                        : pauseCause == PAUSE_NOISY ? "noisy" : "user");
-            }
-            if (errorNative != null) {
-                packet.put("error", new JSONObject().put("code", errorCode)
-                        .put("nativeCode", errorNative).put("http", 0).put("message", errorMessage));
-                packet.put("errorId", errorSerial);
-                errorNative = null;
-            }
+            state = coordinator.buildState(id == null ? null : urlFor(id));
         } catch (JSONException ignored) {
             return;
         }
-        audioLive = playing || buffering;
-        MainActivity.post(packet.toString());
+        audioLive = state.audioLive();
+        if (forcePost || coordinator.hostVisible()) {
+            boolean delivered = MainActivity.postNow(state.json().toString());
+            if (delivered && state.hasError()) coordinator.acknowledgeError(state.errorId());
+        }
         main.removeCallbacks(tick);
-        if (ready && state != Player.STATE_ENDED) main.postDelayed(tick, TICK_MS);
+        if (state.scheduleTick()) main.postDelayed(tick, TICK_MS);
+    }
+
+    private final class ExoPlayerPort implements PlaybackCoordinator.MediaPlayerPort {
+        @Override public int getMediaItemCount() { return player.getMediaItemCount(); }
+        @Override public int getCurrentMediaItemIndex() { return player.getCurrentMediaItemIndex(); }
+        @Override public String getCurrentMediaId() {
+            MediaItem item = player.getCurrentMediaItem();
+            return item == null ? null : item.mediaId;
+        }
+        @Override public String getMediaIdAt(int index) { return player.getMediaItemAt(index).mediaId; }
+        @Override public long getCurrentPosition() { return Math.max(0, player.getCurrentPosition()); }
+        @Override public long getDuration() { return player.getDuration(); }
+        @Override public int getPlaybackState() { return player.getPlaybackState(); }
+        @Override public boolean getPlayWhenReady() { return player.getPlayWhenReady(); }
+        @Override public boolean isPlaying() { return player.isPlaying(); }
+        @Override public boolean isSuppressed() {
+            return player.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
+        }
+        @Override public int getRepeatMode() { return player.getRepeatMode(); }
+        @Override public boolean getShuffleModeEnabled() { return player.getShuffleModeEnabled(); }
+        @Override public boolean getPauseAtEndOfMediaItems() { return player.getPauseAtEndOfMediaItems(); }
+        @Override public boolean hasNextMediaItem() { return player.hasNextMediaItem(); }
+        @Override public boolean hasPreviousMediaItem() { return player.hasPreviousMediaItem(); }
+        @Override public void setMediaItems(List<TrackQueue.Item> items, int startIndex, long startPositionMs) {
+            List<MediaItem> converted = new ArrayList<>(items.size());
+            for (TrackQueue.Item item : items) converted.add(mediaItem(item));
+            player.setMediaItems(converted, startIndex, startPositionMs);
+        }
+        @Override public void removeMediaItems(int fromIndex, int toIndex) {
+            player.removeMediaItems(fromIndex, toIndex);
+        }
+        @Override public void addMediaItems(int index, List<TrackQueue.Item> items) {
+            List<MediaItem> converted = new ArrayList<>(items.size());
+            for (TrackQueue.Item item : items) converted.add(mediaItem(item));
+            player.addMediaItems(index, converted);
+        }
+        @Override public void replaceMediaItem(int index, TrackQueue.Item item) {
+            player.replaceMediaItem(index, mediaItem(item));
+        }
+        @Override public void seekTo(long positionMs) { player.seekTo(positionMs); }
+        @Override public void seekTo(int mediaItemIndex, long positionMs) { player.seekTo(mediaItemIndex, positionMs); }
+        @Override public void seekToNextMediaItem() { player.seekToNextMediaItem(); }
+        @Override public void seekToPreviousMediaItem() { player.seekToPreviousMediaItem(); }
+        @Override public void prepare() { player.prepare(); }
+        @Override public void play() { player.play(); }
+        @Override public void pause() { player.pause(); }
+        @Override public void setVolume(float volume) { player.setVolume(volume); }
+        @Override public void setRepeatMode(int mode) { player.setRepeatMode(mode); }
+        @Override public void setShuffleModeEnabled(boolean enabled) { player.setShuffleModeEnabled(enabled); }
+        @Override public void setPauseAtEndOfMediaItems(boolean pauseAtEnd) { player.setPauseAtEndOfMediaItems(pauseAtEnd); }
     }
 }

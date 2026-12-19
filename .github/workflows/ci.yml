@@ -28,6 +28,23 @@ jobs:
       - name: Verify signed Android release and package identity
         run: node android/release.mjs --verify
 
+      - name: Setup JDK for Android JVM tests
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Android JVM unit tests
+        run: gradle --no-daemon -p android test
+
       - name: Install frontend deps
         run: npm ci || npm install
         working-directory: frontend
