@@ -67,7 +67,25 @@ test('PostgreSQL metadata upsert stores catalog duration labels as integer secon
 
 test('duration normalization accepts only non-negative integer seconds', () => {
   for (const [value, expected] of [['4:12', 252], ['04:05', 245], ['1:02:03', 3723], [' 61 ', 61], [12.4, 12],
-    [NaN, 0], [-1, 0], ['', 0], ['4:75', 0], ['1:2:3:4', 0], [null, 0], [undefined, 0], [{}, 0]]) {
+    [NaN, 0], [-1, 0], [-5, 0], [Infinity, 0], [-Infinity, 0], ['', 0], ['4:75', 0], ['1:2:3:4', 0],
+    ['9'.repeat(400), 0], ['9999999999', 0], [3_000_000_000, 0],
+    [2_147_483_647, 2_147_483_647], [2_147_483_648, 0], [2_147_483_647.4, 2_147_483_647], [2_147_483_647.6, 0],
+    [null, 0], [undefined, 0], [{}, 0]]) {
     assert.equal(normalizeDurationSeconds(value), expected, String(value));
   }
+});
+
+test('trackMetaMerge normalizes incoming and previous durations within INT4 bounds', () => {
+  assert.equal(
+    mergeTrackMetadata({ id: 't1', durationSeconds: 120 }, { id: 't1', duration: '9'.repeat(400) }).durationSeconds,
+    120,
+  );
+  assert.equal(
+    mergeTrackMetadata({ id: 't1', durationSeconds: 3_000_000_000 }, { id: 't1', durationSeconds: '9999999999' }).durationSeconds,
+    0,
+  );
+  assert.equal(
+    mergeTrackMetadata({ id: 't1', durationSeconds: 0 }, { id: 't1', durationSeconds: '4:12' }).durationSeconds,
+    252,
+  );
 });

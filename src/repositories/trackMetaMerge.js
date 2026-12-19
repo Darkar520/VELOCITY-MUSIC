@@ -1,3 +1,5 @@
+import { normalizeDurationSeconds } from '../lib/durationSeconds.js';
+
 export function slimTrackMetadata(t) {
   return {
     id: t.id,
@@ -8,7 +10,7 @@ export function slimTrackMetadata(t) {
     albumId: t.albumId || null,
     genre: t.genre || '',
     cover: t.cover || '',
-    durationSeconds: t.durationSeconds || t.duration || 0,
+    durationSeconds: normalizeDurationSeconds(t.durationSeconds) || normalizeDurationSeconds(t.duration),
   };
 }
 
@@ -17,6 +19,7 @@ const mergeField = (value, previous, fallback) =>
 
 export function mergeTrackMetadata(previous, track) {
   const incoming = slimTrackMetadata(track);
+  const previousDuration = normalizeDurationSeconds(previous?.durationSeconds);
   return {
     ...previous,
     id: incoming.id,
@@ -29,6 +32,6 @@ export function mergeTrackMetadata(previous, track) {
     cover: mergeField(incoming.cover, previous?.cover, ''),
     durationSeconds: incoming.durationSeconds > 0
       ? incoming.durationSeconds
-      : (previous?.durationSeconds || 0),
+      : previousDuration,
   };
 }

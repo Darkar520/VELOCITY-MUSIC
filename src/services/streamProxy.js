@@ -165,7 +165,7 @@ export function planUpstreamRange(clientRange) {
 // Media clients that take Content-Length as the end of the resource. An open
 // range must give them the rest of the file, not a 512 KiB slice they would
 // report as end of stream (Media3/ExoPlayer, legacy Android MediaPlayer).
-const CONTINUOUS_CLIENT_UA = /\b(?:stagefright|AndroidXMedia3|ExoPlayerLib)\//i;
+const CONTINUOUS_CLIENT_UA = /\b(?:stagefright|AndroidXMedia3|ExoPlayerLib)\/|\bVelocityAndroid\/[\d.]+\s+Media3\b/i;
 
 export function wantsContinuousDelivery(req) {
   return req?.query?.delivery === 'continuous' ||
@@ -209,7 +209,18 @@ export function createStreamProxyHandler({
   resolveUrl, fetchImpl = fetch, timeoutMs = PROXY_TIMEOUT_MS, logger = console, playbackMetrics = null,
   priority = (_kind, _background, _signal, run) => run(), firstBlock = null,
   downloadStartupMs = timeoutMs === PROXY_TIMEOUT_MS ? 25000 : timeoutMs,
+  recoveryCooldownMs = 5000,
 }) {
+  // Bounds forced yt-dlp refreshes triggered by ?purpose=recovery per key.
+  const recoveryCooldowns = new Map();
+  const recordRecovery = (key, now) => {
+    if (!key || recoveryCooldownMs <= 0) return;
+    recoveryCooldowns.delete(key);
+    recoveryCooldowns.set(key, now);
+    if (recoveryCooldowns.size > 2000) {
+      recoveryCooldowns.delete(recoveryCooldowns.keys().next().value);
+    }
+  };
   return async function streamProxyHandler(req, res) {
     const v = validateProxyParams(req.query.artist, req.query.title);
     if (!v.ok) {
@@ -228,6 +239,12 @@ export function createStreamProxyHandler({
     // purpose/delivery are transport hints outside the HMAC signature. They
     // only choose priority and framing, never which track is served.
     const purpose = String(req.query.purpose || '');
+    const isRecovery = purpose === 'recovery';
+    const recoveryKey = isRecovery ? String(req.query.sig || videoId || `${v.artist}\0${v.title}`) : '';
+    const recoveryNow = Date.now();
+    const recoveryThrottled = isRecovery && recoveryCooldownMs > 0
+      && recoveryNow - (recoveryCooldowns.get(recoveryKey) || 0) < recoveryCooldownMs;
+    const bypassCaches = isRecovery && !recoveryThrottled;
     const head = req.method === 'HEAD';
     const { plan, download, chain, start: startOffset } = planDelivery({
       range: req.headers.range, purpose, continuous: wantsContinuousDelivery(req),
@@ -259,7 +276,7 @@ export function createStreamProxyHandler({
     // The route already checked the HMAC and expiry. Skip the asynchronous
     // URL resolver and its queue on an exact hit for this preparation. A
     // continuous client needs the whole file, so it never takes this slice.
-    const prepared = !head && !chain && req.headers.range === 'bytes=0-' && req.query.sig &&
+    const prepared = !head && !chain && !bypassCaches && req.headers.range === 'bytes=0-' && req.query.sig &&
       firstBlock?.getPrepared?.(req.query.sig);
     if (prepared) {
       res.writeHead(206, prepared.headers);
@@ -295,12 +312,15 @@ export function createStreamProxyHandler({
       let hops = 0;
       while (isRedirectStatus(upstream.status)) {
         if (hops >= MAX_REDIRECTS) {
+          cancelBody(upstream);
           return { kind: 'redirectBlocked', reason: 'too_many' };
         }
         const next = resolveRedirect(currentUrl, upstream.headers.get('location'));
         if (!next.ok) {
+          cancelBody(upstream);
           return { kind: 'redirectBlocked', reason: next.reason };
         }
+        cancelBody(upstream);
         currentUrl = next.url;
         hops += 1;
         upstream = await fetchImpl(currentUrl, { headers, signal, redirect: 'manual' });
@@ -405,34 +425,42 @@ export function createStreamProxyHandler({
     // presupuesto de arranque cubre resolución + primer bloque; después cada
     // lectura tiene su propio límite. Un fallo tras las cabeceras destruye la
     // respuesta: el cliente detecta el cuerpo corto y reanuda por Range.
-    const streamChain = async (url, controller, resetDeadline, clearDeadline) => {
+    const streamChain = async (url, controller, resetDeadline, clearDeadline, skipSeed = false) => {
       let start = chain.start;
       let first = true;
       let total = null;
       let nextBlock = null;
-      // A prepared first block (already in memory) starts audio at once.
-      const seed = !download ? firstBlock?.get?.(url) : null;
+      // A prepared first block (already in memory) starts audio at once,
+      // except when a forced refresh or recovery demands a fresh upstream.
+      const seed = !download && !skipSeed && !bypassCaches ? firstBlock?.get?.(url) : null;
+      const cancelPendingBlock = () => {
+        if (!nextBlock) return;
+        const pending = nextBlock;
+        nextBlock = null;
+        pending.then((entry) => cancelBody(entry?.r?.upstream)).catch(() => {});
+      };
       // Reintentos de chunk SOLO para 403 y SOLO a mitad de stream: los 403
       // por ráfaga de googlevideo se curan en ~1-2 s. El PRIMER chunk falla
       // rápido (sin reintentos) para que el reintento con forceRefresh del
       // handler re-resuelva una URL fresca.
-      const fetchChunk = async (range, allowRetries) => {
+      const fetchChunk = async (range, allowRetries, blockController, manageMainDeadline) => {
         const attempts = allowRetries ? 3 : 1;
         let last;
         for (let i = 0; i < attempts; i++) {
-          if (controller.signal.aborted) return { kind: 'networkError' };
+          if (blockController.signal.aborted) return { kind: 'networkError' };
           if (i > 0) {
             metric?.recordRetry();
-            await sleep(i === 1 ? 800 : i === 2 ? 1800 : 3200, controller.signal);
-            if (controller.signal.aborted) return { kind: 'networkError' };
+            await sleep(i === 1 ? 800 : i === 2 ? 1800 : 3200, blockController.signal);
+            if (blockController.signal.aborted) return { kind: 'networkError' };
           }
           try {
-            resetDeadline();
-            last = await priority('block', download, controller.signal, () => fetchUpstream(url, range, controller.signal));
+            if (manageMainDeadline) resetDeadline();
+            last = await priority('block', download, blockController.signal,
+              () => fetchUpstream(url, range, blockController.signal));
           } catch {
             last = { kind: 'networkError' };
           } finally {
-            clearDeadline();
+            if (manageMainDeadline) clearDeadline();
           }
           if (
             last.kind === 'ok' &&
@@ -442,17 +470,33 @@ export function createStreamProxyHandler({
           }
           if (!allowRetries) return last;
           if (!(last.kind === 'ok' && last.upstream.status === 403)) return last;
-          last.upstream.body?.cancel().catch(() => {});
+          cancelBody(last.upstream);
         }
         return last;
       };
-      const loadBlock = async (offset) => {
+      const loadBlock = async (offset, isLookahead = false) => {
         const seeded = seededBlock(seed, offset);
         if (seeded) return seeded;
         const rangeHeader = 'bytes=' + offset + '-' + (offset + RANGE_CHUNK_BYTES - 1);
-        return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start) };
+        if (!isLookahead) {
+          return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start, controller, true) };
+        }
+        // Lookahead gets its own controller/timer so a slow block N+1 header
+        // never cancels block N while it is still streaming to the client.
+        const lookaheadController = new AbortController();
+        const abortLookahead = () => lookaheadController.abort();
+        controller.signal.addEventListener('abort', abortLookahead, { once: true });
+        const timer = setTimeout(abortLookahead, timeoutMs);
+        try {
+          if (controller.signal.aborted) return { rangeHeader, r: { kind: 'networkError' } };
+          return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start, lookaheadController, false) };
+        } finally {
+          clearTimeout(timer);
+          controller.signal.removeEventListener('abort', abortLookahead);
+        }
       };
       const abandon = () => {
+        cancelPendingBlock();
         controller.abort();
         truncate(res);
         return { kind: 'ok', upstream: null };
@@ -502,6 +546,7 @@ export function createStreamProxyHandler({
         }
 
         if (up.status !== 206) {
+          cancelBody(up);
           if (!first) return abandon();
           clearDeadline();
           return { kind: 'upstreamBad', status: up.status };
@@ -509,7 +554,9 @@ export function createStreamProxyHandler({
 
         const boundedRange = boundedContentRange(rangeHeader, up.headers.get('content-range'));
         if (!boundedRange || (total != null && boundedRange.total !== total)) {
+          cancelBody(up);
           logRangeMismatch(start);
+          cancelPendingBlock();
           controller.abort();
           if (!res.headersSent) return { kind: 'upstreamRangeInvalid' };
           return abandon();
@@ -546,7 +593,7 @@ export function createStreamProxyHandler({
 
         // At most one future response. Its body stays flow-controlled while
         // the current sink waits for drain. Never advance past the actual end.
-        if (boundedRange.end + 1 < boundedRange.total) nextBlock = loadBlock(boundedRange.end + 1);
+        if (boundedRange.end + 1 < boundedRange.total) nextBlock = loadBlock(boundedRange.end + 1, true);
         const expectedBytes = boundedRange.end - boundedRange.start + 1;
         const stream = bodyStream(primed, controller, expectedBytes, false);
         try {
@@ -720,7 +767,7 @@ export function createStreamProxyHandler({
       };
 
       if (chain) {
-        return streamChain(targetUrl, controller, resetDeadline, clearDeadline);
+        return streamChain(targetUrl, controller, resetDeadline, clearDeadline, forceRefresh);
       }
 
       try {
@@ -731,11 +778,15 @@ export function createStreamProxyHandler({
         clearDeadline();
         if (r.kind !== 'ok') return r;
         const cls = classifyUpstreamStatus(r.upstream.status);
-        if (!cls.pass) return { kind: 'upstreamBad', status: r.upstream.status };
+        if (!cls.pass) {
+          cancelBody(r.upstream);
+          return { kind: 'upstreamBad', status: r.upstream.status };
+        }
         let boundedRange = null;
         if (plan.kind === 'bounded' && r.upstream.status === 206) {
           boundedRange = boundedContentRange(rangeHeader, r.upstream.headers.get('content-range'));
           if (!boundedRange) {
+            cancelBody(r.upstream);
             const requested = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
             const received = parseContentRange(r.upstream.headers.get('content-range'));
             const start = Number(requested?.[1]);
@@ -829,15 +880,20 @@ export function createStreamProxyHandler({
 
     // 1er intento con caché. Si el upstream falla (URL de audio expirada/403) o
     // hay error de red, se reintenta UNA vez re-resolviendo con URL fresca.
-    // A recovery request from byte zero starts from a fresh source.
-    let r = await attempt(purpose === 'recovery' && startOffset === 0);
+    // A recovery request from byte zero starts from a fresh source, bounded by
+    // recoveryCooldownMs so a signed URL cannot force-refresh yt-dlp in a loop.
+    const initialForce = bypassCaches && startOffset === 0;
+    if (initialForce) recordRecovery(recoveryKey, recoveryNow);
+    let r = await attempt(initialForce);
     // A valid first block does not guarantee the complete source is usable.
     // Retry a fresh resolution from byte zero, or after a failed tail check at
-    // any offset, sharing the original deadline. Never retry an explicit denial.
+    // any offset, sharing the original deadline. Never retry an explicit denial
+    // and never issue two consecutive forceRefresh attempts.
     const retryResolution = r.kind === 'resolveError' && r.status === 503 && r.retryable === true
       && (r.continuation || startOffset === 0) && remainingStartupMs() >= 1500;
-    if (!res.destroyed && !res.headersSent && !req.aborted && remainingStartupMs() > 0 &&
+    if (!initialForce && !recoveryThrottled && !res.destroyed && !res.headersSent && !req.aborted && remainingStartupMs() > 0 &&
         (retryResolution || r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
+      if (isRecovery) recordRecovery(recoveryKey, Date.now());
       r = await attempt(true);
     }
 
@@ -885,6 +941,10 @@ export function createStreamProxyHandler({
 
 // After the headers are out, only an aborted connection tells the client the
 // body is incomplete. end() would present a truncated file as complete.
+function cancelBody(upstream) {
+  try { upstream?.body?.cancel?.().catch(() => {}); } catch { /* ignore */ }
+}
+
 function truncate(res) {
   if (res.destroyed || res.writableEnded) return;
   if (typeof res.destroy === 'function') res.destroy();

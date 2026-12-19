@@ -1454,3 +1454,116 @@ test('planDelivery separates download, whole-body, continuous and bounded reques
   assert.equal(planDelivery({ range: 'bytes=9-', purpose: '', continuous: false }).chain, null);
   assert.equal(planDelivery({ range: 'bytes=0-4095', purpose: '', continuous: true }).start, 0);
 });
+
+test('VelocityAndroid Media3 UA receives continuous delivery', async () => {
+  const { wantsContinuousDelivery } = await import('../src/services/streamProxy.js');
+  assert.equal(wantsContinuousDelivery({ query: {}, headers: { 'user-agent': 'VelocityAndroid/3.48.0 Media3' } }), true);
+  assert.equal(wantsContinuousDelivery({ query: {}, headers: { 'user-agent': 'VelocityAndroid/3.47.1' } }), false);
+});
+
+test('purpose=recovery skips prepared/seed caches, avoids double forceRefresh and respects cooldown', async () => {
+  const url = 'https://media.googlevideo.com/videoplayback?itag=251&expire=2200000000';
+  const calls = [];
+  let preparedHits = 0;
+  let seedHits = 0;
+  const firstBlock = {
+    getPrepared: () => { preparedHits++; return { headers: { 'content-range': 'bytes 0-3/8', 'content-length': '4' }, data: Buffer.from('abcd') }; },
+    get: () => { seedHits++; return { headers: { 'content-range': 'bytes 0-3/8', 'content-length': '4' }, data: Buffer.from('abcd') }; },
+  };
+  const handler = createStreamProxyHandler({
+    firstBlock,
+    recoveryCooldownMs: 5000,
+    resolveUrl: async (_p, opts) => { calls.push(opts.forceRefresh); return { url }; },
+    fetchImpl: async () => new Response(null, { status: 403 }),
+  });
+
+  // First recovery call: forceRefresh once (no double attempt(true)), bypasses prepared & seed.
+  const res1 = makeRes();
+  await handler({ query: { artist: 'a', title: 't', id: 'vid1', sig: 'sig1', purpose: 'recovery' }, headers: { range: 'bytes=0-' } }, res1);
+  assert.equal(res1.statusCode, 502);
+  assert.deepEqual(calls, [true]);
+  assert.equal(preparedHits, 0);
+  assert.equal(seedHits, 0);
+
+  // Rapid second recovery call with same signature is throttled: serves from cache, never forces yt-dlp refresh.
+  const res2 = makeStreamingRes();
+  await handler({ query: { artist: 'a', title: 't', id: 'vid1', sig: 'sig1', purpose: 'recovery' }, headers: { range: 'bytes=0-' } }, res2);
+  assert.equal(res2.statusCode, 206);
+  assert.equal(preparedHits, 1);
+  assert.deepEqual(calls, [true]);
+});
+
+test('discarded upstream bodies are cancelled on redirect hops, non-206 and invalid bounded ranges', async () => {
+  let cancelled = 0;
+  const makeResponse = (status, headers = {}) => {
+    const resp = new Response('payload', { status, headers });
+    Object.defineProperty(resp, 'body', {
+      value: {
+        cancel: async () => { cancelled++; },
+        getReader: () => { throw new Error('must not read discarded body'); },
+      },
+    });
+    return resp;
+  };
+  let hop = 0;
+  const redirectHandler = createStreamProxyHandler({
+    resolveUrl: async () => ({ url: 'https://media.googlevideo.com/start' }),
+    fetchImpl: async () => (hop++ === 0
+      ? makeResponse(302, { location: 'https://127.0.0.1/blocked' })
+      : makeResponse(500)),
+  });
+  const r1 = makeRes();
+  await redirectHandler({ query: { artist: 'a', title: 't' }, headers: { range: 'bytes=0-10' } }, r1);
+  assert.equal(r1.statusCode, 502);
+  assert.equal(cancelled, 1);
+
+  const badStatusHandler = createStreamProxyHandler({
+    resolveUrl: async () => ({ url: 'https://media.googlevideo.com/bad' }),
+    fetchImpl: async () => makeResponse(404),
+  });
+  const r2 = makeRes();
+  await badStatusHandler({ query: { artist: 'a', title: 't' }, headers: { range: 'bytes=0-10' } }, r2);
+  assert.equal(r2.statusCode, 502);
+  assert.ok(cancelled >= 3);
+
+  const badRangeHandler = createStreamProxyHandler({
+    resolveUrl: async () => ({ url: 'https://media.googlevideo.com/range' }),
+    fetchImpl: async () => makeResponse(206, { 'content-range': 'bytes 50-60/100' }),
+  });
+  const r3 = makeRes();
+  await badRangeHandler({ query: { artist: 'a', title: 't' }, headers: { range: 'bytes=0-' } }, r3);
+  assert.equal(r3.statusCode, 502);
+  assert.ok(cancelled >= 5);
+});
+
+test('lookahead timeout on block N+1 does not abort block N while streaming', async () => {
+  const chunk = Buffer.alloc(RANGE_CHUNK_BYTES, 0x41);
+  const total = RANGE_CHUNK_BYTES * 2;
+  let blockCalls = 0;
+  const handler = createStreamProxyHandler({
+    timeoutMs: 120,
+    resolveUrl: async () => ({ url: 'https://media.googlevideo.com/two-blocks' }),
+    fetchImpl: async (_url, { signal }) => {
+      blockCalls++;
+      if (blockCalls === 1) {
+        return new Response(chunk, {
+          status: 206,
+          headers: {
+            'content-type': 'audio/mp4',
+            'content-range': `bytes 0-${RANGE_CHUNK_BYTES - 1}/${total}`,
+            'content-length': String(RANGE_CHUNK_BYTES),
+          },
+        });
+      }
+      // Block 2 hangs until its own lookahead abort fires.
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('lookahead aborted')), { once: true });
+      });
+    },
+  });
+  const res = makeStreamingRes();
+  res.destroy = () => { res.destroyed = true; res.end(); };
+  await handler({ query: { artist: 'a', title: 't', delivery: 'continuous' }, headers: { range: 'bytes=0-' } }, res);
+  const delivered = Buffer.concat(res.chunks);
+  assert.equal(delivered.length, RANGE_CHUNK_BYTES, 'block 0 finishes completely despite lookahead timeout');
+});
