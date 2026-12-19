@@ -165,6 +165,37 @@ public class PlaybackCoordinatorTest {
         return coordinator;
     }
 
+    @Test public void switchPlaylistBeforeOpenPreservesWholePlanAndModes() throws Exception {
+        FakePlayer p = new FakePlayer();
+        PlaybackCoordinator c = setup(p, new FakeClock());
+        c.applyQueue(queueJson("A1", "A1", "A2"));
+        c.open(new JSONObject().put("id","A1").put("play",true));
+        c.applyQueue(queueJson("B1","B1","B2","B3").put("repeat","all").put("shuffle",true));
+        assertEquals("A1", p.getCurrentMediaId());
+        assertFalse(p.shuffle);
+        c.open(new JSONObject().put("id","B1").put("ms",1234).put("play",true));
+        assertEquals(Arrays.asList("B1","B2","B3"), p.ids());
+        assertEquals("B1", p.getCurrentMediaId());
+        assertEquals(0, p.index);
+        assertEquals(1234, p.positionMs);
+        assertEquals(TrackQueue.REPEAT_ALL, p.repeatMode);
+        assertTrue(p.shuffle && p.hasNextMediaItem() && p.playing);
+        assertEquals(PlaybackCoordinator.STATE_READY, p.state);
+    }
+
+    @Test public void notificationResumeAfterStopRestoresRetryBudget() throws Exception {
+        FakePlayer p = new FakePlayer();
+        PlaybackCoordinator c = setup(p, new FakeClock());
+        c.open(new JSONObject().put("id","A1").put("play",true));
+        c.onPlayerError("HTTP",false);
+        c.onPlayerError("HTTP",false);
+        assertTrue(c.itemRetries() > 0 && c.consecutiveFailures() > 0);
+        c.onPlayWhenReadyChanged(true, PlaybackCoordinator.PAUSE_NONE);
+        assertEquals(0, c.itemRetries());
+        assertEquals(0, c.consecutiveFailures());
+        assertNull(c.pendingErrorNative());
+    }
+
     @Test public void coldStartQueueThenOpenPreparesAndPlays() throws Exception {
         FakePlayer p = new FakePlayer();
         FakeClock clock = new FakeClock();
@@ -260,12 +291,20 @@ public class PlaybackCoordinatorTest {
 
         c.applyQueue(queueJson("T5", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"));
         assertEquals(0, p.setMediaItemsCalls);
-        assertEquals(0, p.replaceCalls);
+        assertEquals(1, p.replaceCalls);
+        assertEquals("Title T5", p.items.get(4).title);
         assertTrue(p.transitionIds.isEmpty());
         assertEquals(Arrays.asList("T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"), p.ids());
         assertEquals(4, p.index);
         assertEquals("T5", p.getCurrentMediaId());
         assertEquals(45_000, p.positionMs);
+        JSONObject edited = queueJson("T5", "T4","T5","T6","T11");
+        edited.getJSONArray("items").getJSONObject(2).put("title","Edited");
+        c.applyQueue(edited);
+        assertEquals("Edited", p.items.get(2).title);
+        assertEquals(2, p.replaceCalls);
+        assertEquals(45_000, p.positionMs);
+        assertTrue(p.transitionIds.isEmpty());
     }
 
     @Test public void duplicateOpenDoesNotRewindAndPreviousChecksThreeSecondsFirst() throws Exception {

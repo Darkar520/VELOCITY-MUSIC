@@ -63,7 +63,6 @@ final class PlaybackCoordinator {
     private final Clock clock;
 
     private TrackQueue queue = new TrackQueue();
-    private TrackQueue.Item activeMeta;
     private final List<TrackQueue.Item> mirroredItems = new ArrayList<>();
     private boolean manualEnded, itemErrored, hostVisible = true;
     private int itemRetries, consecutiveFailures, errorSerial, lastSeq, pauseCause = PAUSE_NONE;
@@ -148,6 +147,15 @@ final class PlaybackCoordinator {
             }
             return;
         }
+        // A playlist may arrive while the previous source is still active.
+        // No anchor was available then. Install the whole plan on open.
+        int target = queue.indexOf(id);
+        if (target >= 0) {
+            setTimeline(queue, target, ms);
+            player.prepare();
+            if (wantPlay) player.play();
+            return;
+        }
         JSONObject meta = msg.optJSONObject("meta");
         TrackQueue.Item item = new TrackQueue.Item(id, null,
                 meta == null ? "" : meta.optString("title", ""),
@@ -157,7 +165,6 @@ final class PlaybackCoordinator {
                 meta == null ? 0 : Math.max(0, meta.optLong("durationMs")));
         mirroredItems.clear();
         mirroredItems.add(item);
-        activeMeta = item;
         player.setMediaItems(Collections.singletonList(item), 0, ms);
         player.prepare();
         if (wantPlay) player.play();
@@ -221,11 +228,21 @@ final class PlaybackCoordinator {
         TrackQueue plan = TrackQueue.parse(msg, origin);
         if (plan.items.isEmpty()) return plan;
         queue = plan;
+        applyTimeline(plan);
+        return plan;
+    }
+
+    private void setModes(TrackQueue plan) {
         player.setRepeatMode(plan.repeatMode);
         player.setShuffleModeEnabled(plan.shuffle);
         player.setPauseAtEndOfMediaItems(plan.pauseAtEnd);
-        applyTimeline(plan);
-        return plan;
+    }
+
+    private void setTimeline(TrackQueue plan, int target, long position) {
+        setModes(plan);
+        mirroredItems.clear();
+        mirroredItems.addAll(plan.items);
+        player.setMediaItems(plan.items, target, position);
     }
 
     /**
@@ -241,10 +258,7 @@ final class PlaybackCoordinator {
         for (TrackQueue.Item item : plan.items) planIds.add(item.id);
         if (nativeIds.isEmpty() || playing == null || nativeIndex < 0) {
             int target = Math.max(0, plan.indexOf(plan.currentId));
-            mirroredItems.clear();
-            mirroredItems.addAll(plan.items);
-            activeMeta = plan.items.get(target);
-            player.setMediaItems(plan.items, target, 0L);
+            setTimeline(plan, target, 0L);
             if (player.getPlayWhenReady()) player.prepare();
             return;
         }
@@ -253,8 +267,10 @@ final class PlaybackCoordinator {
         }
         int planIndex = TrackQueue.findAnchorIndex(nativeIds, nativeIndex, playing, planIds);
         if (planIndex < 0) return;
+        setModes(plan);
 
         boolean structureChanged = TrackQueue.needsTimeline(nativeIds, nativeIndex, playing, planIds);
+        int retainedStart = 0, retainedEnd = plan.items.size();
         if (structureChanged) {
             // 1. Mutate suffix after active item, keeping longest common prefix.
             int nativeAfter = nativeIds.size() - nativeIndex - 1;
@@ -285,22 +301,22 @@ final class PlaybackCoordinator {
                 player.addMediaItems(0,
                         new ArrayList<>(plan.items.subList(0, planIndex - beforeKeep)));
             }
+            retainedStart = planIndex - beforeKeep;
+            retainedEnd = planIndex + 1 + afterKeep;
         }
 
-        // Update metadata only on non-active items that genuinely changed.
-        if (!structureChanged) {
-            for (int i = 0; i < plan.items.size(); i++) {
-                if (i == planIndex) continue;
-                TrackQueue.Item next = plan.items.get(i);
-                TrackQueue.Item prev = i < mirroredItems.size() ? mirroredItems.get(i) : null;
-                if (prev == null || !prev.id.equals(next.id) || !prev.sameMetadata(next)) {
-                    player.replaceMediaItem(i, next);
-                }
+        // Inserted ranges already have fresh metadata. Retained items moved
+        // by the cursor offset, including the active item opened without art.
+        for (int i = retainedStart; i < retainedEnd; i++) {
+            int old = nativeIndex + i - planIndex;
+            TrackQueue.Item next = plan.items.get(i);
+            TrackQueue.Item prev = old >= 0 && old < mirroredItems.size() ? mirroredItems.get(old) : null;
+            if (prev == null || !prev.id.equals(next.id) || !prev.sameMetadata(next)) {
+                player.replaceMediaItem(i, next);
             }
         }
         mirroredItems.clear();
         mirroredItems.addAll(plan.items);
-        activeMeta = plan.items.get(planIndex);
     }
 
     void onPlaybackStateChanged(int state) {
@@ -319,6 +335,10 @@ final class PlaybackCoordinator {
 
     void onPlayWhenReadyChanged(boolean ready, int pauseReasonKind) {
         if (ready) {
+            if (itemErrored) {
+                consecutiveFailures = 0;
+                resetItem();
+            }
             pauseCause = PAUSE_NONE;
             manualEnded = false;
         } else if (pauseReasonKind == PAUSE_END_OF_ITEM) {

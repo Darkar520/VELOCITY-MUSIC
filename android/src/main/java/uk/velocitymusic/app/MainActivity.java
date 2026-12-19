@@ -133,15 +133,18 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private final Runnable reconnect = this::buildController;
+
     private void buildController() {
-        if (destroyed) return;
+        if (destroyed || controller != null || connecting != null) return;
         try {
             SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
             final ListenableFuture<MediaController> future = new MediaController.Builder(this, token)
                     .setListener(new MediaController.Listener() {
                         @Override public void onDisconnected(MediaController dead) {
                             MAIN.post(() -> {
-                                if (controller != null && controller.equals(dead)) controller = null;
+                                if (destroyed || controller != dead) return;
+                                controller = null;
                                 rebuildController();
                             });
                         }
@@ -175,7 +178,8 @@ public final class MainActivity extends Activity {
 
     private void rebuildController() {
         if (destroyed) return;
-        MAIN.postDelayed(this::buildController, 1000);
+        MAIN.removeCallbacks(reconnect);
+        MAIN.postDelayed(reconnect, 1000);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -367,12 +371,13 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
+        if (web != null && web.canGoBack()) web.goBack();
         else moveTaskToBack(true);
     }
 
     @Override public void onDestroy() {
         destroyed = true;
+        MAIN.removeCallbacks(reconnect);
         if (current.get() == this) {
             hostVisible = false;
             PlaybackService.setHostVisible(false);
@@ -389,7 +394,7 @@ public final class MainActivity extends Activity {
             controller = null;
         }
         if (web != null) {
-            ((ViewGroup) web.getParent()).removeView(web);
+            if (web.getParent() instanceof ViewGroup parent) parent.removeView(web);
             web.destroy();
             web = null;
         }
