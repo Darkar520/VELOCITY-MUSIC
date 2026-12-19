@@ -1,6 +1,7 @@
 import { isDocumentVisible, isStreamUrlFresh } from '../audioContinuity.js';
 import { selectPlaySync } from './audioMachine.js';
 import { runAudioEffects } from './runAudioEffects.js';
+import { isLocalSource } from './audioResource.js';
 
 // React effects can run after a Media Session action has changed the store.
 // Read the current snapshot at execution; never restore src/intent from a render.
@@ -15,7 +16,7 @@ export function syncAudioElement(ctx) {
   // Source mounting and readiness belong to STREAM_READY, including hydration.
   // A pending render must not remount a detached resource or promote readiness.
   if (track?.id !== machine.trackId || a.getAttribute('src') !== playSrc) return;
-  const fresh = Boolean(playSrc && (isStreamUrlFresh(playSrc) || String(playSrc).startsWith('blob:')));
+  const fresh = Boolean(playSrc && (isStreamUrlFresh(playSrc) || isLocalSource(playSrc)));
   const strategy = selectPlaySync(machine, { visible: isDocumentVisible(), audioPaused: a.paused });
   if (strategy === 'noop') return;
   if (strategy === 'pause') {

@@ -23,6 +23,7 @@ vi.mock('../coverEnrich.js', () => ({ enrichCoverIfNeeded: vi.fn() }));
 vi.mock('../audio/runAudioEffects.js', () => ({ runAudioEffects: vi.fn(), bumpAudioEpoch: vi.fn() }));
 
 import { usePlaybackController } from '../hooks/usePlaybackController.js';
+import { runAudioEffects } from '../audio/runAudioEffects.js';
 import { useAudioResumeGuard } from '../hooks/useAudioResumeGuard.js';
 import { useAudioElement } from '../hooks/useAudioElement.js';
 import { useAudioErrorRecovery } from '../hooks/useAudioErrorRecovery.js';
@@ -158,6 +159,27 @@ it('anchors an external focus loss as an interruption that resumes on return', (
   expect(usePlayerStore.getState().getMachineState()).toMatchObject({ intent: 'play', focus: 'yielded', yieldPosition: 32 });
   expect(usePlayerStore.getState().mediaInterrupted).toBe(true);
   expect(usePlayerStore.getState().playing).toBe(true);
+});
+
+it.each(['focus-loss','user'])('waits for a fresh sync before handling %s on return', async pauseReason => {
+  const { audio, send } = setup();
+  const real = await vi.importActual('../audio/runAudioEffects.js');
+  runAudioEffects.mockImplementation(real.runAudioEffects);
+  try {
+    const paused = statePacket({ playWhenReady:false, playing:false, pauseReason:'focus-loss', positionMs:32000 });
+    act(() => audio.receive(paused));
+    send.mockClear();
+    act(() => window.dispatchEvent(new Event('focus')));
+    const sync = send.mock.calls.at(-1)[0];
+    expect(sync.op).toBe('sync');
+    act(() => audio.receive({...paused,ack:sync.seq-1}));
+    expect(send.mock.calls.map(([p])=>p.op)).toEqual(['sync']);
+    await act(async () => audio.receive({...paused,pauseReason,ack:sync.seq,session:audio.session}));
+    expect(send.mock.calls.map(([p])=>p.op)).toEqual(pauseReason === 'user' ? ['sync'] : ['sync','play']);
+    expect(usePlayerStore.getState().getMachineState()).toMatchObject({
+      intent:pauseReason === 'user' ? 'pause' : 'play', focus:'own',
+    });
+  } finally { runAudioEffects.mockReset(); }
 });
 
 it('moves a user skip onto the native timeline without resolving anything JS-side', () => {

@@ -221,6 +221,49 @@ it('stores the offline copy part by part with sha and ack before opening a local
   expect(audio.offlineIds.has('rec1')).toBe(true);
 });
 
+it('promotes the active mirror when the same recording is opened', async () => {
+  vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).buffer } });
+  const { audio, send } = device();
+  const mirror = audio.storeOffline('rec1', async () => new AudioBlob(['music']), false, {mirror:true});
+  await waitFor(() => expect(audio.acks.size).toBe(1));
+  audio.src = '/offline-audio/rec1';
+  audio.play();
+  audio.cancelMirrorUploads();
+  expect(audio.uploading.cancelled).toBe(false);
+  audio.receive({event:'offline-ack',id:'rec1',part:0,ok:true});
+  await mirror;
+  await waitFor(() => expect(audio.opened).toBe(true));
+  expect(audio.error).toBeNull();
+  expect(send.mock.calls.map(([p])=>p.op)).toEqual(['offline-put','open']);
+});
+
+it('mirror cleanup after the final disk acknowledgement cannot delete the file', async () => {
+  vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).buffer } });
+  const { audio, send } = device();
+  const mirror = audio.storeOffline('rec1', async () => new AudioBlob(['music']), false, {mirror:true});
+  await waitFor(() => expect(audio.acks.size).toBe(1));
+  audio.receive({event:'offline-ack',id:'rec1',part:0,ok:true});
+  audio.cancelMirrorUploads();
+  await expect(mirror).rejects.toThrow('offline-cancelled');
+  expect(send.mock.calls.map(([p])=>p.op)).toEqual(['offline-put']);
+});
+
+it('a local open before the bridge connects waits for ready without a fatal error', async () => {
+  vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).buffer } });
+  const { audio, send } = device({loadBlob: async () => new AudioBlob(['music'])});
+  send.mockReturnValue(false);
+  audio.src = '/offline-audio/rec1';
+  audio.play();
+  await waitFor(() => expect(send).toHaveBeenCalled());
+  expect(audio).toMatchObject({paused:false,opened:false,error:null});
+  send.mockReturnValue(true);
+  audio.ready();
+  await waitFor(() => expect(audio.acks.size).toBe(1));
+  audio.receive({event:'offline-ack',id:'rec1',part:0,ok:true});
+  await waitFor(() => expect(audio.opened).toBe(true));
+  expect(send.mock.calls.map(([p])=>p.op)).toEqual(['offline-put','hello','offline-put','open']);
+});
+
 it('fails a local track without a readable copy and keeps it final', async () => {
   const { audio } = device();
   audio.loadBlob = vi.fn(async () => { throw Error('idb'); });

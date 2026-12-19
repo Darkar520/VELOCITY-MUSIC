@@ -1,3 +1,8 @@
+export const isLocalSource = source => {
+  const value = String(source || '');
+  return /^(blob:|data:)/.test(value) || value.startsWith('/offline-audio/');
+};
+
 // The reused element can retain the old currentSrc/time while loading a new src.
 // Neither native events nor watchdogs may attribute that clock to the new track.
 export function ownsLoadedAudioResource(a, machine) {

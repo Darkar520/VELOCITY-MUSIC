@@ -61,6 +61,17 @@ test('synchronization still starts the selected paused source when policy allows
   assert.equal(f.audio.paused, false);
 });
 
+test('synchronization can resume both native offline routes and data sources', () => {
+  for (const src of ['/offline-audio/a','data:audio/mpeg;base64,YQ==']) {
+    const f = fixture();
+    f.player.track.id = 'a';
+    f.player.playSrc = src;
+    f.audio.setAttribute('src',src);
+    syncAudioElement(f.ctx);
+    assert.equal(f.plays,1);
+  }
+});
+
 test('synchronization does not repeat play on healthy audio or reclaim yielded focus', () => {
   const f = fixture();
   f.player.track.id = 'a'; f.player.playSrc = 'blob:a';

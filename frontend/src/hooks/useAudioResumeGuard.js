@@ -95,15 +95,41 @@ export function useAudioResumeGuard({
       });
     };
 
+    let awaiting = null;
+    const synced = ({ detail: packet, target }) => {
+      if (target !== awaiting) return;
+      awaiting = null;
+      target.removeEventListener('synced', synced);
+      const machine = getMachine();
+      if (target === audioRef.current && isDocumentVisible() && packet.trackId === machine.trackId &&
+          !packet.playWhenReady && packet.pauseReason === 'focus-loss' &&
+          machine.intent === 'play' && machine.focus === 'yielded') {
+        dispatchAudio({ type: 'DOC_VISIBLE', currentTime: target.currentTime });
+      }
+    };
+    const stopSync = () => {
+      awaiting?.removeEventListener('synced', synced);
+      awaiting = null;
+    };
+    const syncForeground = () => {
+      stopSync();
+      const device = audioRef.current;
+      if (device?.native && device.addEventListener && device.removeEventListener) {
+        awaiting = device;
+        device.addEventListener('synced', synced);
+      }
+      if (!device?.sync?.()) stopSync();
+    };
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        audioRef.current?.sync?.();
+        syncForeground();
         if (!audioRef.current?.native) {
           scheduleResume(40);
           scheduleResume(350);
           scheduleResume(1000);
         }
       } else {
+        stopSync();
         const a = audioRef.current;
         dispatchAudio({
           type: 'DOC_HIDDEN',
@@ -113,12 +139,12 @@ export function useAudioResumeGuard({
     };
     const onFocus = () => {
       if (!isDocumentVisible()) return;
-      audioRef.current?.sync?.();
+      syncForeground();
       if (!audioRef.current?.native) scheduleResume(60);
     };
     const onPageShow = (e) => {
       if (!e.persisted && !isDocumentVisible()) return;
-      audioRef.current?.sync?.();
+      syncForeground();
       if (!audioRef.current?.native) scheduleResume(60);
     };
 
@@ -126,6 +152,7 @@ export function useAudioResumeGuard({
     window.addEventListener('focus', onFocus);
     window.addEventListener('pageshow', onPageShow);
     const removeListeners = () => {
+      stopSync();
       timers.forEach(clearTimeout);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('focus', onFocus);

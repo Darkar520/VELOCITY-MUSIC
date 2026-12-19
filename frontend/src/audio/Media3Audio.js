@@ -1,4 +1,6 @@
 import { sendToPlayer } from '../androidPlayback.js';
+import { isLocalSource } from './audioResource.js';
+export { isLocalSource };
 
 const PART = 512 * 1024;
 const DELETE_PAGE = 500;
@@ -11,10 +13,6 @@ const MESSAGES = {
   4: 'Android no admite esta fuente de audio.',
 };
 const seconds = ms => Math.max(0, Number(ms) || 0) / 1000;
-export const isLocalSource = source => {
-  const value = String(source || '');
-  return /^(blob:|data:)/.test(value) || value.startsWith('/offline-audio/');
-};
 
 function createSessionId() {
   try {
@@ -140,7 +138,12 @@ export class Media3Audio extends EventTarget {
     if (!this.paused && this.source && !this.opened) this.open();
     this.emit('ready');
   }
-  sync() { return !!this.command('sync'); }
+  sync() {
+    this.syncSeq = this.seq + 1;
+    if (this.command('sync')) return true;
+    this.syncSeq = 0;
+    return false;
+  }
 
   play() {
     if (!this.source || !this.id) return Promise.reject(new DOMException('Sin pista', 'AbortError'));
@@ -166,8 +169,9 @@ export class Media3Audio extends EventTarget {
       try {
         await this.storeOffline(id, () => source.startsWith('blob:')
           ? fetch(source).then(response => response.blob()) : this.loadBlob(id), true);
-      } catch {
+      } catch (error) {
         if (this.id === id && this.source === source && !this.paused) {
+          if (error?.message === 'offline-port') return; // ready() retries the pending selection
           this.fail({ code: 4, nativeCode: 'OFFLINE_COPY_FAILED',
             message: 'No se pudo preparar la copia local de esta pista en Android.' });
         }
@@ -228,6 +232,7 @@ export class Media3Audio extends EventTarget {
     if (packet.event === 'state') this.applyState(packet);
     else if (packet.event === 'offline-index') {
       this.offlineIds = new Set((packet.ids || []).map(String));
+      this.offlineFree = packet.cap > 0 ? Math.max(0, packet.cap - packet.bytes) : Infinity;
       this.indexWaiters.splice(0).forEach(resolve => resolve(this.offlineIds));
     } else if (packet.event === 'offline-evicted') {
       const ids = (packet.ids || []).map(String);
@@ -249,6 +254,7 @@ export class Media3Audio extends EventTarget {
     } else if (!(Number(p.ack) >= this.barrier)) {
       return;
     }
+    const previousState = this.nativeState;
     this.nativeState = p;
     this.nativeId = p.trackId ? String(p.trackId) : null;
     if (!this.nativeId) {
@@ -257,6 +263,7 @@ export class Media3Audio extends EventTarget {
       if (playing) { this.paused = true; this.buffering = this.active = false; this.settlePlay(); this.emit('pause'); }
       return;
     }
+    if (this.opened && this.nativeId === this.id && p.count <= 1) this.emit('shortqueue');
     let adopted = false;
     if (this.nativeId !== this.id || !this.opened) {
       // Media3 changed item without this document. The controller decides
@@ -307,6 +314,8 @@ export class Media3Audio extends EventTarget {
       this.buffering = this.active = false;
       this.settlePlay();
       this.emit('pause');
+    } else if (!p.playWhenReady && p.pauseReason === 'user' && previousState?.pauseReason === 'focus-loss') {
+      this.notify('pause', p);
     }
     const suppressed = !!p.suppressed && !!p.playWhenReady;
     if (suppressed !== this.suppressed) {
@@ -332,6 +341,10 @@ export class Media3Audio extends EventTarget {
     } else if (!p.playing) this.active = false;
     if (!this.seeking) this.position = seconds(p.positionMs);
     if (adopted || this.position !== previous) this.emit('timeupdate');
+    if (this.syncSeq && p.ack >= this.syncSeq && (!p.session || p.session === this.session)) {
+      this.syncSeq = 0;
+      this.dispatchEvent(new CustomEvent('synced', { detail: p }));
+    }
   }
 
   sendQueue(plan) { return !!this.command('queue', plan); }
@@ -402,15 +415,20 @@ export class Media3Audio extends EventTarget {
   storeOffline(id, load, priority = false, options = {}) {
     id = String(id);
     if (this.offlineIds.has(id)) return Promise.resolve();
-    if (this.uploading?.id === id && !this.uploading.cancelled) return this.uploading.promise;
+    if (this.uploading?.id === id && !this.uploading.cancelled) {
+      if (priority || !options.mirror) this.uploading.mirror = false;
+      if (options.near) this.uploading.near = true;
+      return this.uploading.promise;
+    }
     const index = this.uploads.findIndex(job => job.id === id && !job.cancelled);
     if (index >= 0) {
       const [job] = this.uploads.splice(index, 1);
+      if (options.near) job.near = true;
       if (priority) { job.mirror = false; this.uploads.unshift(job); }
       else { if (!options?.mirror) job.mirror = false; this.uploads.splice(index, 0, job); }
       return job.promise;
     }
-    const job = { id, load, mirror: !priority && options?.mirror === true, cancelled: false, hadParts: false };
+    const job = { id, load, mirror: !priority && options?.mirror === true, near: !!options.near, cancelled: false };
     job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     priority ? this.uploads.unshift(job) : this.uploads.push(job);
     this.pump();
@@ -426,12 +444,13 @@ export class Media3Audio extends EventTarget {
     try {
       const blob = await job.load();
       if (job.cancelled) throw cancelledError();
+      if (job.mirror && !job.near && blob?.size > this.offlineFree) throw Error('offline-capacity');
       await this.upload(job.id, blob, job);
       if (job.cancelled) throw cancelledError();
       this.offlineIds.add(job.id);
+      if (Number.isFinite(this.offlineFree)) this.offlineFree = Math.max(0, this.offlineFree - blob.size);
       job.resolve();
     } catch (error) {
-      if (job.cancelled && job.hadParts) this.command('offline-delete', { ids: [job.id] });
       job.reject(error);
     } finally {
       this.uploading = null;
@@ -449,11 +468,11 @@ export class Media3Audio extends EventTarget {
       const ack = this.waitAck(id, part);
       if (job) job.cancelWait = () => { ack.cancel(); ack.reject(cancelledError()); };
       const sent = this.command('offline-put', {
+        background: !!job?.mirror && !job.near,
         id, part, total, size: bytes.length, sha256, mime: blob.type || 'audio/mpeg',
         data: base64(bytes.subarray(part * PART, Math.min(bytes.length, (part + 1) * PART))),
       });
       if (!sent) { ack.cancel(); throw Error('offline-port'); }
-      if (job) job.hadParts = true;
       const reply = await ack.promise;
       if (job?.cancelled) throw cancelledError();
       if (!reply.ok) throw Error(reply.error || 'offline-rejected');
