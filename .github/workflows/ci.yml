@@ -25,9 +25,6 @@ jobs:
       - name: Install backend deps
         run: npm ci || npm install
 
-      - name: Verify signed Android release and package identity
-        run: node android/release.mjs --verify
-
       - name: Setup JDK for Android JVM tests
         uses: actions/setup-java@v4
         with:
@@ -36,6 +33,13 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Verify signed Android release and package identity
+        run: |
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          node android/release.mjs --verify
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -43,7 +47,11 @@ jobs:
           gradle-version: '8.13'
 
       - name: Android JVM unit tests
-        run: gradle --no-daemon -p android test
+        run: >-
+          gradle --no-daemon -p android
+          -Pvelocity.buildDir="${{ runner.temp }}/velocity-android-build"
+          --project-cache-dir "${{ runner.temp }}/velocity-android-cache"
+          testProdDebugUnitTest testQaDebugUnitTest
 
       - name: Install frontend deps
         run: npm ci || npm install

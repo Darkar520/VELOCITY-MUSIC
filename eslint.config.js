@@ -14,6 +14,9 @@ export default [
   {
     ignores: [
       'node_modules/**',
+      'android/build/**',
+      'android/.gradle/**',
+      'android/out/**',
       'frontend/**',   // config propia (React)
       'public/**',     // build generado
       'bin/**',        // binarios descargados en runtime
