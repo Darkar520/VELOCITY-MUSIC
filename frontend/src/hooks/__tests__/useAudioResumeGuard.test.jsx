@@ -39,6 +39,28 @@ it('observes an exhausted stream only after progress stops, once, while offline 
   } finally { delete navigator.onLine; }
 });
 
+it('defers to the native player: no WebView watchdog, only a sync on return to foreground', async () => {
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android VelocityAndroid/3.48.0');
+  try {
+    const { deps, audio } = setup({ position: 32 });
+    audio.readyState = 2;
+    audio.sync = vi.fn(() => true);
+    // Clocks frozen far beyond the 5 s and 15 s budgets: Media3 owns them.
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    expect(deps.dispatchAudio).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(15000));
+    expect(deps.onStallTimeout).not.toHaveBeenCalled();
+    expect(deps.dispatchAudio).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'PIPELINE_DEAD' }));
+    expect(deps.stuckCheckRef.current).toBeNull();
+    expect(audio.sync).not.toHaveBeenCalled();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(audio.sync).toHaveBeenCalledOnce();
+    expect(deps.dispatchAudio).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'PIPELINE_DEAD' }));
+  } finally { ua.mockRestore(); }
+});
+
 it('does not classify the paused element during next-track preparation as loss of audio focus', async () => {
   const { deps } = setup({ status: 'none', paused: true, position: 0 });
   await act(() => vi.advanceTimersByTimeAsync(12000));

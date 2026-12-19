@@ -1,5 +1,21 @@
 # Trazabilidad de errores de audio (anti-regresión)
 
+## A48 · Android 3.48.0: continuidad nativa con Media3
+
+La reproducción deja `android.media.MediaPlayer` y pasa a un único `ExoPlayer` dentro de `PlaybackService` (`MediaSessionService`). La cola nativa admite 500 pistas, incluidas descargas, repetición y orden aleatorio. `MainActivity` usa `MediaController`; el canal `velocity-media-v2` añade `seq/ack`, adopción de pista y sincronización de posición. El servicio publica el estado nativo y no depende de temporizadores de WebView para avanzar.
+
+Las fuentes remotas conservan la firma HMAC, los rangos de 512 KiB y la renovación `need-urls`. Las descargas llegan por partes al almacén privado, se validan con tamaño y SHA-256 y se renombran atómicamente. Un archivo local tiene prioridad. Los controles del sistema, la carátula y la notificación leen el mismo `MediaSession` que el reproductor.
+
+Regresión de arranque encontrada en QA: `SessionToken` rechazaba `PlaybackService` porque el manifiesto no declaraba la acción `androidx.media3.session.MediaSessionService`. El controlador fallaba antes de crear el servicio y los `offline-put` directos expiraban sin acuse. La declaración explícita del `intent-filter` y su contrato en `test/android-release.test.js` impiden repetir ese fallo.
+
+La revisión del puente añadió tres controles más: `BridgeOutbox` retiene comandos grandes y `offline-put` hasta que su transporte real está listo, sin adelantar comandos posteriores; `UrlRequests` libera la marca en timeout para permitir otra firma y el resolver nunca acepta una URL expirada; `RetryPolicy.NearEndAction` impide que un error en los últimos dos segundos salte con autoplay desactivado o ignore repeat-one. Doce regresiones JVM cubren estos casos y la preservación de uploads pendientes cuando llega `open`; fallaron primero en rojo por ausencia de implementación.
+
+Controles automáticos: tests JVM de `StreamUrl`, `TrackQueue`, `RetryPolicy`, `OfflineStore`, `BridgeOutbox` y `UrlRequests`; suites JS `media3Audio`, `androidQueue`, `media3Integration`, `playbackSources`, `offlineErrorRecovery` y `useMediaSession`; build y verificación de firma del APK.
+
+En el emulador API 33 se subieron dos WAV mediante `offline-put` con acuse y SHA-256, sin URL remota. En el binario QA definitivo, `web-report.json` registró QA Uno avanzando oculto a 2021 y 3039 ms, la transición a `qa-tone-2` con `hidden:true`, `playing:true` y posición 14 ms, y el fin natural de QA Dos a 4010 ms. `dumpsys media_session` confirmó QA Dos en estado de reproducción, posición 24 ms, búfer 4000 ms y cola de dos elementos con la actividad oculta. La notificación mostró QA Dos y los controles del sistema pausaron QA Uno a 3055 ms, lo reanudaron en la misma posición y avanzaron a QA Dos. Evidencias: `E:\Velocity-lab-media3\runtime-hidden` y `runtime-controls`. Esto valida el pipeline nativo y sus estados, no una medición acústica del altavoz.
+
+La pantalla de bloqueo, suspensión real, foco frente a otras apps y One UI siguen requiriendo el Samsung físico; ningún test JVM, handshake WebMessage o emulador los certifica.
+
 ### Android 3.47.1 · Carátulas tardías con la interfaz suspendida
 
 La versión anterior solo preparaba cuatro imágenes y descartaba los mensajes de portada recibidos después de que Android asumiera la cola. El servicio ahora acepta imágenes de la misma cola y pista. Si no hay imagen, espera 1,2 segundos y pide solo la portada actual a `/img`, con dos reintentos a los 3 y 6 segundos de cada fallo. Un cambio de pista invalida la respuesta pendiente. El modo manual sin conexión y los recursos locales no entregan una dirección de recuperación.

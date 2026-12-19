@@ -51,6 +51,10 @@ it('signs, caches and downloads the same capability profile without rewriting si
   expect(api.peekStreamUrl(params)).toBe(signed);
   const download = await api.signDownloadUrl(params);
   expect(new URL(download, location.href).searchParams.get('quality')).toBe('high-aac');
+  // Download runs at background priority on the same HMAC: purpose rides
+  // outside the signature and never leaks into the interactive playback URL.
+  expect(new URL(download, location.href).searchParams.get('purpose')).toBe('download');
+  expect(new URL(signed, location.href).searchParams.has('purpose')).toBe(false);
   await api.prefetchStream(params);
   expect(new URL(fetchMock.mock.calls.at(-1)[0], location.href).searchParams.get('quality')).toBe('high-aac');
   expect(api.buildSignedStreamUrl({ ...params, exp: 1, sig: 'old-signature' })).toContain('quality=high&');

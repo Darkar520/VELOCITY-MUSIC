@@ -3,6 +3,7 @@ import { request as networkRequest, isManualOffline, isEffectivelyOffline } from
  * queue shared by songs and playlists everywhere else. */
 import { useCallback, useEffect, useRef } from 'react';
 import { api } from '../api.js';
+import { forDownload } from '../audio/streamPurpose.js';
 import * as offline from '../offline.js';
 import { cacheTrack, saveMeta, trackById, bestCoverFor, hasCover } from '../catalog.js';
 import { slimTrack } from '../helpers.js';
@@ -25,7 +26,7 @@ async function fetchAudio(url, job, onHeaders, onBytes) {
   };
   arm(30000);
   try {
-    const response = await networkRequest(url, { signal: controller.signal, cache: 'no-store' });
+    const response = await networkRequest(forDownload(url), { signal: controller.signal, cache: 'no-store' });
     if (!response.ok) {
       const data = await response.json?.().catch(() => null);
       throw Object.assign(new Error(`http_${response.status}`), {

@@ -19,6 +19,14 @@ function representation(url) {
   };
 }
 
+// True only when both URLs carry the same encoding (itag, size, revision and
+// mime). Bytes of one may then continue the other at any offset.
+export function sameRepresentation(a, b) {
+  const x = representation(a);
+  const y = representation(b);
+  return Boolean(x && y && x.key === y.key);
+}
+
 export function createMediaContinuation({extract, fetchImpl = fetch, now = Date.now, streamCache}) {
   const cache = new Map();
   const share = createCancellableInflight();

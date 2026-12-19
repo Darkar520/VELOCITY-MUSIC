@@ -23,14 +23,14 @@ import { createPlaybackMetrics } from '../src/services/playbackMetrics.js';
 
 const RUNS = { numRuns: 100 };
 
-test('a cached WEB_REMIX second block failure frees the next resolution without resetting the deadline', async () => {
+test('a failed WEB_REMIX tail check evicts that exact cached URL at any offset and retries once under the same deadline', async () => {
   const url = 'https://media.googlevideo.com/videoplayback?c=WEB_REMIX&itag=251&clen=1750000&mime=audio%2Fwebm&lmt=2017&expire=2200000000';
   const key = 'yt:abcdefghijk#high';
   const cache = new StreamCache();
   const complete = createMediaContinuation({
     streamCache:cache, fetchImpl:async()=>new Response(null,{status:403}), extract:async()=>null,
   });
-  for (const [offset,fromCache,evict] of [[2*RANGE_CHUNK_BYTES,true,false],[RANGE_CHUNK_BYTES,false,false],[RANGE_CHUNK_BYTES,true,true]]) {
+  for (const [offset,fromCache] of [[2*RANGE_CHUNK_BYTES,true],[RANGE_CHUNK_BYTES,false],[RANGE_CHUNK_BYTES,true]]) {
     cache.set(key,url);
     const calls = [];
     const handler = createStreamProxyHandler({
@@ -40,12 +40,13 @@ test('a cached WEB_REMIX second block failure frees the next resolution without 
     const res = makeRes();
     await handler({query:{artist:'test',title:'track',id:'abcdefghijk',quality:'high'},headers:{range:'bytes='+offset+'-'}},res);
     assert.equal(res.statusCode,503);
-    assert.equal(calls.length,1);
+    assert.deepEqual(calls.map(c => c.forceRefresh),[false,true]);
     assert.ok(calls[0].timeoutMs <= (offset === RANGE_CHUNK_BYTES ? 22000 : 10000));
-    assert.equal(cache.get(key),evict ? null : url);
+    assert.ok(calls[1].timeoutMs <= calls[0].timeoutMs, 'the retry shares the original deadline');
+    assert.equal(calls[1].preferComplete,true);
+    assert.equal(cache.get(key),null);
   }
 });
-
 test('startup shares the preparation budget while continuation and seeks remain independent', async () => {
   const signed='/api/stream-proxy?sig=example';
   assert.equal(forPlayback(signed,28000),signed+'&startupMs=17000');
@@ -890,7 +891,7 @@ test('full download preserves signed duration and terminal source failure for th
     return {status:'degraded',errorCode:'YT_PREMIUM_REQUIRED',retryable:false};
   }});
   const res = makeRes();
-  await handler({query:{artist:'A',title:'B',durationSeconds:'180'},headers:{}},res);
+  await handler({query:{artist:'A',title:'B',durationSeconds:'180',purpose:'download'},headers:{}},res);
   assert.equal(attempts,1);
   assert.equal(res.statusCode,503);
   assert.equal(res.body.code,'YT_PREMIUM_REQUIRED');
@@ -938,7 +939,7 @@ test('Handler: 403 intermedio reintenta el mismo bloque sin duplicar ni perder a
   assert.equal(ranges[1], ranges[2]);
 });
 
-test('downloads request a complete source on the very first resolution, playback still prefers a fast prefix', async () => {
+test('only purpose=download asks for a complete source in the background; interactive playback never does, with or without Range', async () => {
   const calls = [];
   const handler = createStreamProxyHandler({
     resolveUrl:async (_, opts) => {
@@ -951,12 +952,13 @@ test('downloads request a complete source on the very first resolution, playback
       body:webBody(Buffer.from('abcd')),
     }),
   });
-  for (const headers of [{},{range:'bytes=0-'}]) {
+  for (const [headers,purpose] of [[{},'download'],[{range:'bytes=0-'}],[{}]]) {
     const res=makeStreamingRes();
-    await handler({query:{artist:'A',title:'B',id:'abcdefghijk'},headers},res);
+    await handler({query:{artist:'A',title:'B',id:'abcdefghijk',...(purpose && {purpose})},headers},res);
     assert.equal(res.statusCode,headers.range?206:200);
+    assert.equal(Buffer.concat(res.chunks).toString(),'abcd');
   }
-  assert.deepEqual(calls,[[true,true,true],[false,false,false]]);
+  assert.deepEqual(calls,[[true,true,true],[false,false,false],[false,false,false]]);
 });
 
 test('Handler: 403 en modo full dispara reintento con forceRefresh', async () => {
@@ -1074,28 +1076,32 @@ test('Unit: error tras cabeceras enviadas termina sin estado', async () => {
   assert.equal(res.ended, true);
 });
 
-test('2 MiB full download immediately retries at 512 KiB on 403 and keeps exact bytes', async () => {
-  const expected = Buffer.alloc(3 * RANGE_CHUNK_BYTES + 27, 43);
-  const ranges = [];
-  let resolutions = 0;
-  const handler = createStreamProxyHandler({
-    resolveUrl: async () => { resolutions++; return {url:'https://cdn/audio'}; },
-    fetchImpl: async (_, {headers}) => {
-      const [start,end] = headers.Range.slice(6).split('-').map(Number);
-      ranges.push([start,end]);
-      if (end-start+1 > 512*1024) return new Response(null, {status:403});
-      const last = Math.min(end, expected.length-1);
-      return new Response(expected.subarray(start,last+1), {status:206, headers:{
-        'content-range':'bytes '+start+'-'+last+'/'+expected.length,
-      }});
-    },
-  });
-  const res = makeStreamingRes();
-  await handler({query:{artist:'A',title:'B'},headers:{}},res);
-  assert.deepEqual(ranges[0],[0,2097151]);
-  assert.deepEqual(ranges.slice(1),[0,1,2,3].map(n=>[n*524288,(n+1)*524288-1]));
-  assert.equal(resolutions,1);
-  assert.deepEqual(Buffer.concat(res.chunks),expected);
+test('whole bodies request 512 KiB blocks from the first byte, never a refused 2 MiB probe', async () => {
+  assert.equal(DOWNLOAD_CHUNK_BYTES, RANGE_CHUNK_BYTES);
+  for (const purpose of ['download', undefined]) {
+    const expected = Buffer.alloc(3 * RANGE_CHUNK_BYTES + 27, 43);
+    const ranges = [];
+    let resolutions = 0;
+    const handler = createStreamProxyHandler({
+      resolveUrl: async () => { resolutions++; return {url:'https://cdn/audio'}; },
+      fetchImpl: async (_, {headers}) => {
+        const [start,end] = headers.Range.slice(6).split('-').map(Number);
+        ranges.push([start,end]);
+        if (end-start+1 > 512*1024) return new Response(null, {status:403});
+        const last = Math.min(end, expected.length-1);
+        return new Response(expected.subarray(start,last+1), {status:206, headers:{
+          'content-range':'bytes '+start+'-'+last+'/'+expected.length,
+        }});
+      },
+    });
+    const res = makeStreamingRes();
+    await handler({query:{artist:'A',title:'B',...(purpose && {purpose})},headers:{}},res);
+    assert.deepEqual(ranges,[0,1,2,3].map(n=>[n*524288,(n+1)*524288-1]));
+    assert.equal(resolutions,1);
+    assert.equal(res.statusCode,200);
+    assert.equal(res.headers['Content-Length'],String(expected.length));
+    assert.deepEqual(Buffer.concat(res.chunks),expected);
+  }
 });
 
 test('one bounded lookahead starts before drain, never a third', async () => {
@@ -1232,4 +1238,219 @@ test('playback starts ahead of blocked downloads, cancellation removes pending w
   ready();
   await Promise.all([b,c]);
   assert.deepEqual(order,['d1','p1','d2']);
+});
+
+// ── Media3/ExoPlayer y MediaPlayer: entrega continua, HEAD y truncamiento ──
+
+function rangeServer(expected, seen = []) {
+  return async (_url, { headers }) => {
+    seen.push(headers.Range);
+    const m = /^bytes=(\d+)-(\d+)$/.exec(headers.Range || '');
+    if (!m) return new Response(expected, { status: 200, headers: { 'content-type': 'audio/webm' } });
+    const start = Number(m[1]);
+    if (start >= expected.length) {
+      return new Response(null, { status: 416, headers: { 'content-range': 'bytes */' + expected.length } });
+    }
+    const end = Math.min(Number(m[2]), expected.length - 1);
+    return new Response(expected.subarray(start, end + 1), { status: 206, headers: {
+      'content-type': 'audio/webm',
+      'content-range': `bytes ${start}-${end}/${expected.length}`,
+      'content-length': String(end - start + 1),
+    } });
+  };
+}
+
+function patterned(size) {
+  const data = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) data[i] = (i * 31 + 7) & 0xff;
+  return data;
+}
+
+test('interactive playback without Range keeps interactive priority and the 45 s budget; purpose=download stays in the background', async () => {
+  const expected = patterned(RANGE_CHUNK_BYTES + 99);
+  for (const [purpose, background, maxBudget] of [[undefined, false, 45000], ['download', true, 25000]]) {
+    const blocks = [];
+    const budgets = [];
+    const handler = createStreamProxyHandler({
+      resolveUrl: async (_params, options) => { budgets.push(options.timeoutMs); return { url: 'https://cdn/audio' }; },
+      fetchImpl: rangeServer(expected),
+      priority: (kind, isBackground, _signal, run) => { blocks.push([kind, isBackground]); return run(); },
+    });
+    const res = makeStreamingRes();
+    await handler({ query: { artist: 'A', title: 'B', ...(purpose && { purpose }) }, headers: {} }, res);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(Buffer.concat(res.chunks), expected);
+    assert.ok(budgets[0] <= maxBudget && budgets[0] > maxBudget - 2000, `budget ${budgets[0]} for ${purpose || 'playback'}`);
+    assert.ok(blocks.length >= 2 && blocks.every(([kind, isBackground]) => kind === 'block' && isBackground === background));
+  }
+});
+
+test('ExoPlayer-style sequential open ranges receive the rest of the file with honest 206 headers', async () => {
+  const expected = patterned(2 * RANGE_CHUNK_BYTES + 777);
+  const clients = [
+    { query: { delivery: 'continuous' }, headers: {} },
+    { query: {}, headers: { 'user-agent': 'VelocityAndroid/3.48.0 AndroidXMedia3/1.10.1' } },
+    { query: {}, headers: { 'user-agent': 'stagefright/1.2 (Linux;Android 16)' } },
+  ];
+  for (const client of clients) {
+    for (const start of [0, RANGE_CHUNK_BYTES + 100, expected.length - 1]) {
+      const seen = [];
+      const handler = createStreamProxyHandler({ resolveUrl: async () => ({ url: 'https://cdn/audio' }), fetchImpl: rangeServer(expected, seen) });
+      const res = makeStreamingRes();
+      await handler({ query: { artist: 'A', title: 'B', ...client.query }, headers: { ...client.headers, range: `bytes=${start}-` } }, res);
+      assert.equal(res.statusCode, 206);
+      assert.equal(res.headers['Content-Range'], `bytes ${start}-${expected.length - 1}/${expected.length}`);
+      assert.equal(res.headers['Content-Length'], String(expected.length - start));
+      assert.equal(res.headers['Accept-Ranges'], 'bytes');
+      assert.deepEqual(Buffer.concat(res.chunks), expected.subarray(start));
+      assert.equal(res.writableEnded, true);
+      assert.ok(seen.every(range => /^bytes=\d+-\d+$/.test(range)), 'upstream only ever sees bounded blocks');
+    }
+  }
+});
+
+test('control: a browser without continuous delivery keeps the bounded 206 slice (A39/A46)', async () => {
+  const expected = patterned(2 * RANGE_CHUNK_BYTES + 777);
+  const handler = createStreamProxyHandler({ resolveUrl: async () => ({ url: 'https://cdn/audio' }), fetchImpl: rangeServer(expected) });
+  const res = makeStreamingRes();
+  await handler({ query: { artist: 'A', title: 'B' }, headers: { range: 'bytes=1000-', 'user-agent': 'Mozilla/5.0 Chrome/140' } }, res);
+  assert.equal(res.statusCode, 206);
+  assert.equal(res.headers['content-range'], `bytes 1000-${1000 + RANGE_CHUNK_BYTES - 1}/${expected.length}`);
+  assert.equal(Buffer.concat(res.chunks).length, RANGE_CHUNK_BYTES);
+});
+
+test('a continuous open range beyond the end answers 416 with the real size', async () => {
+  const expected = patterned(4000);
+  const handler = createStreamProxyHandler({ resolveUrl: async () => ({ url: 'https://cdn/audio' }), fetchImpl: rangeServer(expected) });
+  const res = makeRes();
+  await handler({ query: { artist: 'A', title: 'B', delivery: 'continuous' }, headers: { range: 'bytes=5000-' } }, res);
+  assert.equal(res.statusCode, 416);
+  assert.equal(res.headers['Content-Range'], 'bytes */4000');
+});
+
+test('a prepared first block in memory starts a continuous body and upstream continues after it', async () => {
+  const expected = patterned(RANGE_CHUNK_BYTES + 4321);
+  const seen = [];
+  const firstBlock = {
+    complete: async (url) => url,
+    get: () => ({
+      data: expected.subarray(0, RANGE_CHUNK_BYTES),
+      headers: { 'Content-Type': 'audio/webm', 'content-range': `bytes 0-${RANGE_CHUNK_BYTES - 1}/${expected.length}` },
+    }),
+  };
+  const handler = createStreamProxyHandler({ firstBlock, resolveUrl: async () => ({ url: 'https://cdn/audio' }), fetchImpl: rangeServer(expected, seen) });
+  const res = makeStreamingRes();
+  await handler({ query: { artist: 'A', title: 'B', delivery: 'continuous' }, headers: { range: 'bytes=0-' } }, res);
+  assert.equal(res.statusCode, 206);
+  assert.deepEqual(seen, [`bytes=${RANGE_CHUNK_BYTES}-${2 * RANGE_CHUNK_BYTES - 1}`]);
+  assert.deepEqual(Buffer.concat(res.chunks), expected);
+});
+
+test('HEAD answers size and type from a one-byte probe and never pulls the audio body', async () => {
+  const expected = patterned(3 * RANGE_CHUNK_BYTES);
+  for (const [range, status, length, contentRange] of [
+    [undefined, 200, String(expected.length), undefined],
+    ['bytes=100-', 206, String(expected.length - 100), `bytes 100-${expected.length - 1}/${expected.length}`],
+    [`bytes=${expected.length}-`, 416, undefined, `bytes */${expected.length}`],
+  ]) {
+    const seen = [];
+    let readers = 0;
+    let cancelled = 0;
+    const handler = createStreamProxyHandler({
+      resolveUrl: async () => ({ url: 'https://cdn/audio' }),
+      fetchImpl: async (url, init) => {
+        const response = await rangeServer(expected, seen)(url, init);
+        const body = { getReader() { readers++; return response.body.getReader(); }, async cancel() { cancelled++; } };
+        return { status: response.status, headers: response.headers, body };
+      },
+    });
+    const res = makeRes();
+    await handler({ method: 'HEAD', query: { artist: 'A', title: 'B' }, headers: range ? { range } : {} }, res);
+    assert.deepEqual(seen, ['bytes=0-0']);
+    assert.equal(readers, 0);
+    assert.equal(cancelled, 1);
+    assert.equal(res.statusCode, status);
+    assert.equal(res.headers['Content-Length'], length);
+    assert.equal(res.headers['Content-Range'], contentRange);
+    assert.equal(res.ended, true);
+  }
+});
+
+test('a failure after headers destroys the response instead of ending a truncated body', async () => {
+  const expected = patterned(2 * RANGE_CHUNK_BYTES + 10);
+  const failures = [
+    ['network error', async () => { throw new Error('reset'); }],
+    ['server error', async () => new Response(null, { status: 500 })],
+    ['repeated 403', async () => new Response(null, { status: 403 })],
+  ];
+  for (const [name, laterBlock] of failures) {
+    for (const request of [{ query: {}, headers: {} }, { query: { delivery: 'continuous' }, headers: { range: 'bytes=0-' } }]) {
+      const serve = rangeServer(expected);
+      const handler = createStreamProxyHandler({
+        resolveUrl: async () => ({ url: 'https://cdn/audio' }),
+        fetchImpl: async (url, init) => init.headers.Range.startsWith('bytes=0-') ? serve(url, init) : laterBlock(),
+      });
+      const res = makeStreamingRes();
+      await handler({ query: { artist: 'A', title: 'B', ...request.query }, headers: request.headers }, res);
+      assert.equal(res.destroyed, true, name);
+      assert.equal(res.writableEnded, false, name);
+      assert.equal(Buffer.concat(res.chunks).length, RANGE_CHUNK_BYTES, name);
+    }
+  }
+});
+
+test('WEB_REMIX eviction also covers whole bodies and continuous starts; a continuation never splices another encoding', async () => {
+  const url = 'https://media.googlevideo.com/videoplayback?c=WEB_REMIX&itag=251&clen=1750000&mime=audio%2Fwebm&lmt=2017&expire=2200000000';
+  const other = url.replace('itag=251', 'itag=250');
+  const key = 'yt:abcdefghijk#high';
+  const query = { artist: 'a', title: 't', id: 'abcdefghijk', quality: 'high' };
+  for (const [headers, extra] of [[{}, {}], [{ range: 'bytes=0-' }, { delivery: 'continuous' }]]) {
+    const cache = new StreamCache();
+    cache.set(key, url);
+    const complete = createMediaContinuation({ streamCache: cache, fetchImpl: async () => new Response(null, { status: 403 }), extract: async () => null });
+    const refresh = [];
+    const handler = createStreamProxyHandler({
+      firstBlock: { complete },
+      resolveUrl: async (_params, options) => { refresh.push(options.forceRefresh); return { url, fromCache: !options.forceRefresh }; },
+      fetchImpl: async () => { throw new Error('no audio body without a verified tail'); },
+    });
+    const res = makeRes();
+    await handler({ query: { ...query, ...extra }, headers }, res);
+    assert.equal(res.statusCode, 503);
+    assert.deepEqual(refresh, [false, true]);
+    assert.equal(cache.get(key), null);
+  }
+  const cache = new StreamCache();
+  cache.set(key, url);
+  const probed = [];
+  const complete = createMediaContinuation({
+    streamCache: cache, extract: async () => null,
+    fetchImpl: async (target) => { probed.push(target); return new Response(null, { status: 403 }); },
+  });
+  let resolutions = 0;
+  const handler = createStreamProxyHandler({
+    firstBlock: { complete },
+    resolveUrl: async () => ({ url: resolutions++ ? other : url, fromCache: resolutions === 1 }),
+    fetchImpl: async () => { throw new Error('two encodings must not be spliced'); },
+  });
+  const res = makeRes();
+  await handler({ query: { ...query, delivery: 'continuous' }, headers: { range: 'bytes=700000-' } }, res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(resolutions, 2);
+  assert.ok(probed.length > 0 && probed.every(target => target === url), 'the other encoding is never probed or served');
+});
+
+test('planDelivery separates download, whole-body, continuous and bounded requests', async () => {
+  const { planDelivery, openRangeStart, wantsContinuousDelivery } = await import('../src/services/streamProxy.js');
+  assert.equal(openRangeStart('bytes=123-'), 123);
+  assert.equal(openRangeStart('bytes=1-2'), null);
+  assert.equal(openRangeStart('bytes=-5'), null);
+  assert.equal(wantsContinuousDelivery({ query: { delivery: 'continuous' }, headers: {} }), true);
+  assert.equal(wantsContinuousDelivery({ query: {}, headers: { 'user-agent': 'Mozilla/5.0' } }), false);
+  assert.deepEqual(planDelivery({ range: undefined, purpose: 'download', continuous: false }).chain, { start: 0, partial: false });
+  assert.equal(planDelivery({ range: undefined, purpose: 'download', continuous: false }).download, true);
+  assert.deepEqual(planDelivery({ range: 'bytes=9-', purpose: '', continuous: true }).chain, { start: 9, partial: true });
+  assert.equal(planDelivery({ range: 'bytes=9-', purpose: 'download', continuous: true }).chain, null);
+  assert.equal(planDelivery({ range: 'bytes=9-', purpose: '', continuous: false }).chain, null);
+  assert.equal(planDelivery({ range: 'bytes=0-4095', purpose: '', continuous: true }).start, 0);
 });

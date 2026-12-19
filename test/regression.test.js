@@ -165,8 +165,12 @@ test('Regresión: proxy reintenta con forceRefresh cuando upstream responde 403'
 
   assert.equal(attempts, 2, 'debe haber 2 intentos de resolución');
   assert.equal(forcedAttempt, true, 'el 2º intento debe tener forceRefresh=true');
-  assert.equal(fetchCount, 3, 'descarta primero el rechazo por tamaño y renueva una sola vez');
-  assert.deepEqual(ranges, ['bytes=0-2097151','bytes=0-524287','bytes=0-2097151']);
+  // La entrega continua encadena bloques de 512 KiB desde el primer intento:
+  // la sonda grande de 2 MiB que googlevideo siempre rechazaba (403) ya no
+  // existe, así que el 403 de la URL expirada y el 200 de la fresca llegan
+  // con el mismo Range acotado. La renovación sigue siendo exactamente una.
+  assert.equal(fetchCount, 2, 'un bloque de 512 KiB por intento y una sola renovación');
+  assert.deepEqual(ranges, ['bytes=0-524287', 'bytes=0-524287']);
   assert.equal(res.statusCode, 200);
 });
 

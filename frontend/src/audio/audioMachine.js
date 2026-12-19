@@ -61,16 +61,25 @@ export function reduce(state, event) {
 
   switch (event.type) {
     case 'NATIVE_ADOPT': {
-      // An already playing native stream is authoritative. Synchronizing its
-      // clock must never issue a second play, clearSrc or network request.
-      if (state.trackId !== event.from || !event.track?.id || !canStartPlayback(state)) break;
+      // The Android player is authoritative for its own item and play state,
+      // even while this document was paused, yielded or suspended. Mirroring
+      // it must never issue play, pause, clearSrc or a network request.
+      // `from` only scopes a legacy MediaPlayer handoff to its source item.
+      if (!event.track?.id || (event.from != null && state.trackId !== event.from)) break;
+      const trackId = String(event.track.id);
       const position = Math.max(0, Number(event.position) || 0);
-      next = { ...state, trackId:event.track.id, intent:event.paused ? 'pause' : 'play',
-        livePosition:position, sessionPosition:null, yieldTrackId:null, yieldPosition:null,
-        srcStatus:'ready' };
-      push(effects, {type:'syncReact', patch:{track:event.track, time:position,
-        duration:event.duration, playSrc:event.track.url, playing:!event.paused,
-        mediaInterrupted:false, loadingAudio:!!event.buffering}});
+      const paused = event.paused === true;
+      // Permanent audio focus loss is an external pause (A7), never USER_PAUSE.
+      const yielded = paused && event.pauseReason === 'focus-loss';
+      const intent = paused && !yielded ? 'pause' : 'play';
+      next = { ...state, trackId, intent, focus:yielded ? 'yielded' : 'own', pendingGestureResume:false,
+        livePosition:position, sessionPosition:null, yieldTrackId:yielded ? trackId : null,
+        yieldPosition:yielded ? position : null, srcStatus:'ready' };
+      const patch = {track:event.track, time:position, playing:intent === 'play',
+        mediaInterrupted:yielded || event.interrupted === true, loadingAudio:!paused && !!event.buffering};
+      if (Number.isFinite(event.duration) && event.duration > 0) patch.duration = event.duration;
+      if (event.track.url) patch.playSrc = event.track.url;
+      push(effects, {type:'syncReact', patch});
       break;
     }
     case 'HYDRATE': {

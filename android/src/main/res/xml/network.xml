@@ -1,0 +1,5 @@
+<network-security-config>
+    <!-- Prod talks to the origin over TLS only; the QA flavor overlay opens
+         the loopback interface for the adb reverse staging channel. -->
+    <base-config cleartextTrafficPermitted="false"/>
+</network-security-config>

@@ -23,44 +23,38 @@ function streaming() {
   return {audio, send, emit, ended};
 }
 
-it('does not wait for a redundant initial seek and completes a stalled final range exactly once', () => {
+it('does not wait for a redundant initial seek and never infers the end from a frozen clock', () => {
   const {audio, send, emit, ended} = streaming();
   expect(audio.seeking).toBe(false);
   expect(send.mock.calls.map(c => c[0].op)).toEqual(['open']);
   emit('timeupdate', 199123);
   emit('waiting', 199925);
-  for (let i=0;i<6;i++) { vi.advanceTimersByTime(500); emit('timeupdate',199925); }
+  // A frozen clock near the end is a stalled range, not an end of track:
+  // inferring EOF here skipped songs that the player was still buffering.
+  for (let i=0;i<60;i++) { vi.advanceTimersByTime(500); emit('timeupdate',199925); }
   expect(ended).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(500);
+  expect(audio.ended).toBe(false);
+  emit('ended', 200000);
   expect(ended).toHaveBeenCalledOnce();
   expect(audio.ended && audio.paused).toBe(true);
   emit('ended', 200000);
   expect(ended).toHaveBeenCalledOnce();
 });
 
-it('covers the last native half-second sample but extends the grace period on forward progress', () => {
-  const {emit, ended} = streaming();
-  emit('timeupdate', 199490);
-  vi.advanceTimersByTime(3000);
-  emit('timeupdate', 199950);
-  vi.advanceTimersByTime(3000);
-  expect(ended).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(500);
-  expect(ended).toHaveBeenCalledOnce();
-});
-
-it.each(['pause','skip','seek','error','midway','offline','natural'])('honors %s while checking the final range', kind => {
-  const {audio, emit, ended} = streaming();
-  if (kind === 'offline') audio.source = 'blob:' + location.origin + '/offline';
-  emit('timeupdate', kind === 'midway' ? 130000 : 199895);
-  if (kind === 'pause') audio.pause();
-  if (kind === 'skip') audio.src = '/api/stream-proxy?exp=1&sig=second';
-  if (kind === 'seek') { audio.currentTime = 199.97; emit('seeked',199970); emit('timeupdate',199970); }
-  if (kind === 'error') emit('error',199895);
-  if (kind === 'natural') emit('ended',200000);
-  expect(ended).toHaveBeenCalledTimes(kind === 'natural' ? 1 : 0);
-  vi.advanceTimersByTime(5000);
-  expect(ended).toHaveBeenCalledTimes(kind === 'natural' ? 1 : 0);
+it('reports the native error code and message and defaults to a network error', () => {
+  const {audio, emit} = streaming();
+  const errors = vi.fn();
+  audio.addEventListener('error', errors);
+  audio.receive({serial:audio.serial, event:'error', ms:5000, code:4, message:'Formato no soportado'});
+  expect(audio.error).toEqual({code:4, message:'Formato no soportado'});
+  expect(audio.paused && !audio.ended).toBe(true);
+  expect(errors).toHaveBeenCalledOnce();
+  audio.src = '/api/stream-proxy?exp=1&sig=second';
+  audio.play();
+  audio.receive({serial:audio.serial, event:'error', code:99, message:''});
+  expect(audio.error).toEqual({code:2, message:'No se pudo reproducir la pista en Android.'});
+  emit('ended', 200000);
+  expect(audio.ended).toBe(false);
 });
 it('selects Android playback exclusively for the native release with the new transport', () => {
   const ref = React.createRef();

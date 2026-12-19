@@ -16,6 +16,7 @@
 import { useEffect, useRef } from 'react';
 import { startupBudget } from '../../../shared/playbackBudget.js';
 import { ownsLoadedAudioResource } from '../audio/audioResource.js';
+import { usesNativeAudio } from '../installPlatform.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import {
   isDocumentVisible,
@@ -63,6 +64,12 @@ export function useAudioResumeGuard({
       if (!isDocumentVisible() || getMachine().pendingGestureResume) return;
       const a = audioRef.current;
       if (!a) return;
+      // The ended event of a finished track can be lost while hidden. Deliver
+      // it instead of resuming: play() on an ended source restarts at 0:00.
+      if (a.ended && getMachine().intent === 'play' && ownsLoadedAudioResource(a, getMachine())) {
+        a.dispatchEvent(new Event('ended'));
+        return;
+      }
       // One nearly identical sample on focus is not evidence of a stopped
       // clock. Only use the watchdog's sustained observation of THIS source.
       const pending = playErrorRef?.current?.pending;
@@ -90,6 +97,7 @@ export function useAudioResumeGuard({
 
     const onVis = () => {
       if (document.visibilityState === 'visible') {
+        audioRef.current?.sync?.();
         scheduleResume(40);
         scheduleResume(350);
         scheduleResume(1000);
@@ -111,6 +119,16 @@ export function useAudioResumeGuard({
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('focus', onFocus);
     window.addEventListener('pageshow', onPageShow);
+    const removeListeners = () => {
+      timers.forEach(clearTimeout);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+    // The Android player owns focus, buffering, stall recovery and end of
+    // track. A WebView clock watchdog would misread a suspended document as a
+    // dead pipeline (PIPELINE_DEAD) and pause audio that is still playing.
+    if (usesNativeAudio()) return removeListeners;
 
     // Android can suspend repeating timers before the 45 s startup budget
     // expires. Arm a single independent deadline from the native waiting
@@ -256,10 +274,7 @@ export function useAudioResumeGuard({
       clearObservation();
       element?.removeEventListener?.('waiting', onWaiting);
       for (const event of resetEvents) element?.removeEventListener?.(event, clearObservation);
-      timers.forEach(clearTimeout);
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('pageshow', onPageShow);
+      removeListeners();
       if (stuckCheckRef.current) { clearInterval(stuckCheckRef.current); stuckCheckRef.current = null; }
     };
   }, [authed]); // eslint-disable-line react-hooks/exhaustive-deps

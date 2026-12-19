@@ -19,7 +19,8 @@ export function useMediaSession({
   const setMediaSessionState = (state, positionHint) => {
     const session = navigator.mediaSession;
     if (!session) return;
-    if (state === 'playing' && (audioRef.current?.paused || usePlayerStore.getState().getMachineState().focus === 'yielded')) state = 'paused';
+    const player = usePlayerStore.getState();
+    if (state === 'playing' && isFrozen(player, audioRef.current, player.loadingAudio)) state = 'paused';
     try { session.playbackState = state; } catch {}
     const duration = audioRef.current?.duration;
     if (Number.isFinite(duration) && duration > 0 && Number.isFinite(positionHint)) {
@@ -156,25 +157,38 @@ export function useMediaSession({
   useEffect(() => {
     const session = navigator.mediaSession;
     if (!session?.setPositionState) return;
-    let last = { at: -Infinity, position: 0 };
+    let last = { at: -Infinity, position: 0, frozen: null };
     const apply = () => {
       const state = usePlayerStore.getState();
       const duration = state.duration;
       if (!(duration > 0 && Number.isFinite(duration))) return;
       const position = Math.min(Math.max(0, mediaInterrupted && interruptPositionRef.current != null ? interruptPositionRef.current : state.time), duration);
+      const frozen = isFrozen(state, audioRef.current, state.loadingAudio);
       const now = Date.now();
-      if (now - last.at < 1000 && Math.abs(position - last.position) < 1.5) return;
+      if (frozen === last.frozen && now - last.at < 1000 && Math.abs(position - last.position) < 1.5) return;
       try {
+        // setPositionState rejects playbackRate 0. The specified way to stop
+        // the OS clock is the paused state, whose actual playback rate is 0.
+        if (frozen) session.playbackState = 'paused';
+        else if (session.playbackState === 'paused' && state.playing) session.playbackState = 'playing';
         session.setPositionState({ duration, position, playbackRate: 1 });
-        last = { at: now, position };
+        last = { at: now, position, frozen };
       } catch {}
     };
     apply();
-    let lastTime = usePlayerStore.getState().time;
-    return usePlayerStore.subscribe(state => { if (state.time !== lastTime) { lastTime = state.time; apply(); } });
-  }, [dur, playing, mediaInterrupted, track?.id, interruptPositionRef]);
+    return usePlayerStore.subscribe((state, previous) => {
+      if (state.time !== previous.time || state.loadingAudio !== previous.loadingAudio ||
+          state.playing !== previous.playing || state.mediaInterrupted !== previous.mediaInterrupted) apply();
+    });
+  }, [dur, playing, mediaInterrupted, track?.id, interruptPositionRef, audioRef]);
 
   return { setMediaSessionState };
+}
+
+// Paused, interrupted (yielded focus) or buffering audio is not advancing.
+function isFrozen(state, audio, buffering) {
+  return !state.playing || state.mediaInterrupted || buffering === true || !audio || audio.paused !== false ||
+    state.getMachineState().focus === 'yielded';
 }
 
 export default useMediaSession;

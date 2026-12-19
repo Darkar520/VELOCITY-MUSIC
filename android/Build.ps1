@@ -4,22 +4,37 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$Jdk = $env:JAVA_HOME,
+    [string]$Gradle,
+    [string]$GradleWork,
     [switch]$Qa,
     [string]$QaVersion,
     [switch]$CreateKey
 )
 $ErrorActionPreference = 'Stop'
 function Invoke-CheckedTool([string]$Program, [string[]]$Arguments) {
+    # Native tools (javac, Gradle) write notes to stderr; under Stop those
+    # records become terminating errors that would kill a healthy build.
+    $ErrorActionPreference = 'Continue'
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Failed $Program (exit $LASTEXITCODE)" }
+    $ErrorActionPreference = 'Stop'
 }
 $WebRoot = (Resolve-Path -LiteralPath $WebRoot).Path
 $tools = "$Sdk/build-tools/36.0.0"
-$platform = "$Sdk/platforms/android-36/android.jar"
 $java = "$Jdk/bin/java.exe"
-foreach ($file in $java, $platform, "$tools/aapt2.exe", "$WebRoot/index.html") {
+foreach ($file in $java, "$Jdk/bin/keytool.exe", "$tools/zipalign.exe", "$WebRoot/index.html") {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
 }
+if (!$Gradle) {
+    if ($env:GRADLE_HOME -and (Test-Path -LiteralPath "$env:GRADLE_HOME/bin/gradle.bat" -PathType Leaf)) {
+        $Gradle = "$env:GRADLE_HOME/bin/gradle.bat"
+    } elseif (Get-Command gradle.bat -ErrorAction SilentlyContinue) {
+        $Gradle = (Get-Command gradle.bat).Source
+    } else {
+        $Gradle = 'E:\AndroidToolchain\gradle-8.13\bin\gradle.bat'
+    }
+}
+if (!(Test-Path -LiteralPath $Gradle -PathType Leaf)) { throw "Missing gradle.bat" }
 $version = [regex]::Match((Get-Content "$PSScriptRoot/../shared/androidRelease.js" -Raw), "ANDROID_VERSION = '(\d+\.\d+\.\d+)'").Groups[1].Value
 if ($QaVersion) {
     if (!$Qa -or $QaVersion -notmatch '^[1-9]\d{0,2}(\.(0|[1-9]\d{0,2})){2}$') { throw 'Invalid QA override' }
@@ -29,42 +44,50 @@ if (!$version) { throw 'Invalid package version' }
 $parts = [version]$version
 $code = $parts.Major * 1000000 + $parts.Minor * 1000 + $parts.Build
 $package = 'uk.velocitymusic.app'
-$variant = 'release'
-if ($Qa) { $package += '.qa'; $variant = 'qa' }
+$channel = 'prod'
+if ($Qa) { $package += '.qa'; $channel = 'qa' }
 $dest = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
-$work = Join-Path $dest ([IO.Path]::GetRandomFileName())
-foreach ($name in 'classes','dex','generated','assets','res/drawable-nodpi') {
-    New-Item -ItemType Directory -Path "$work/$name" -Force | Out-Null
+if (!$GradleWork) { $GradleWork = $env:VELOCITY_GRADLE_WORK }
+if ($GradleWork) {
+    $buildDir = Join-Path $GradleWork 'gradle-build'
+    $projectCache = Join-Path $GradleWork 'gradle-project-cache'
+} else {
+    $buildDir = Join-Path $dest 'gradle-build'
+    $projectCache = Join-Path $dest 'gradle-project-cache'
 }
-Copy-Item "$WebRoot/index.html","$WebRoot/assets" -Destination "$work/assets/" -Recurse
-Copy-Item "$PSScriptRoot/res/*" -Destination "$work/res/" -Recurse -Force
-Copy-Item "$WebRoot/icon-512.png" "$work/res/drawable-nodpi/velocity.png"
-if ($Qa) { Copy-Item "$PSScriptRoot/qa/*" "$work/res/" -Recurse -Force }
-
-Invoke-CheckedTool "$tools/aapt2.exe" @('compile','--dir',"$work/res",'-o',"$work/res.zip")
-Invoke-CheckedTool "$tools/aapt2.exe" @('link','--manifest',"$PSScriptRoot/AndroidManifest.xml",'-I',$platform,
-    '--java',"$work/generated",'--custom-package','uk.velocitymusic.app','--rename-manifest-package',$package,
-    '--min-sdk-version','26','--target-sdk-version','36','--version-code',"$code",'--version-name',$version,
-    '-o',"$work/app.apk","$work/res.zip")
-$sources = @(Get-ChildItem "$PSScriptRoot/src","$work/generated" -Filter '*.java' -Recurse | ForEach-Object { $_.FullName })
-Invoke-CheckedTool "$Jdk/bin/javac.exe" (@('-J-Xmx256m','--release','8','-encoding','UTF-8','-classpath',$platform,'-d',"$work/classes") + $sources)
-$classes = @(Get-ChildItem "$work/classes" -Filter '*.class' -Recurse | ForEach-Object { $_.FullName })
-Invoke-CheckedTool $java (@('-Xmx384m',"-Djava.io.tmpdir=$work",'-cp',"$tools/lib/d8.jar",'com.android.tools.r8.D8',
-    '--release','--min-api','26','--lib',$platform,'--output',"$work/dex") + $classes)
-# jar normalizes the ZIP separators even on Windows. AssetManager needs '/'.
-Invoke-CheckedTool "$Jdk/bin/jar.exe" @('uf',"$work/app.apk",'-C',"$work/dex",'classes.dex','-C',$work,'assets')
+New-Item -ItemType Directory -Force -Path $buildDir, $projectCache | Out-Null
+$env:JAVA_HOME = $Jdk
+$env:ANDROID_HOME = $Sdk
+# The APK ships the PWA shell only: index.html plus the hashed bundle. The
+# rest of the Pages output (OTA archives, deploy headers) stays out of it.
+$stage = Join-Path $dest 'webroot'
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Copy-Item -LiteralPath "$WebRoot/index.html" -Destination $stage -Force
+Copy-Item -LiteralPath "$WebRoot/assets" -Destination $stage -Recurse -Force
+# The AGP toolchain owns compilation, R8 shrinking and packaging.
+Invoke-CheckedTool $Gradle @('--console=plain','--project-cache-dir',$projectCache,'-p',$PSScriptRoot,
+    "-Pvelocity.buildDir=$buildDir","-Pvelocity.webAssets=$stage",
+    "-Pvelocity.versionName=$version","-Pvelocity.versionCode=$code",
+    "assemble$($channel)Release")
+$unsigned = Get-ChildItem -LiteralPath (Join-Path $buildDir "outputs/apk/$channel/release") -Filter '*-release-unsigned.apk' |
+    Select-Object -First 1
+if (!$unsigned) { throw "Missing Gradle output under $buildDir/outputs/apk/$channel/release" }
+$unsigned = $unsigned.FullName
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [IO.Compression.ZipFile]::OpenRead("$work/app.apk")
+$archive = [IO.Compression.ZipFile]::OpenRead($unsigned)
 try {
-    foreach ($asset in (Get-ChildItem "$work/assets/assets" -File)) {
+    foreach ($asset in (Get-ChildItem "$stage/assets" -File)) {
         if (!$archive.GetEntry("assets/assets/$($asset.Name)")) { throw "Missing Android asset $($asset.Name)" }
     }
     if (!$archive.GetEntry('assets/index.html')) { throw 'Missing Android entry' }
 } finally { $archive.Dispose() }
-Invoke-CheckedTool "$tools/zipalign.exe" @('-f','4',"$work/app.apk","$work/aligned.apk")
+$aligned = Join-Path $dest "aligned-$version.apk"
+Invoke-CheckedTool "$tools/zipalign.exe" @('-f','4',$unsigned,$aligned)
 
 # Keep signing identities outside Git, protected by Windows DPAPI for this user.
 $keys = Join-Path $env:LOCALAPPDATA 'VelocityMusic/AndroidSigning'
+$variant = 'release'
+if ($Qa) { $variant = 'qa' }
 $key = Join-Path $keys "$variant.p12"
 $secret = Join-Path $keys "$variant.dpapi"
 $apk = Join-Path $dest "Velocity-Music-$version.apk"
@@ -89,9 +112,10 @@ try {
         $env:VM_APK_PASSWORD = ([PSCredential]::new('velocity',$protected)).GetNetworkCredential().Password
     }
     Invoke-CheckedTool $java @('-jar',"$tools/lib/apksigner.jar",'sign','--ks',$key,'--ks-pass','env:VM_APK_PASSWORD',
-        '--ks-key-alias','velocity','--out',$apk,"$work/aligned.apk")
+        '--ks-key-alias','velocity','--out',$apk,$aligned)
 } finally {
     Remove-Item Env:VM_APK_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $aligned -Force -ErrorAction SilentlyContinue
 }
 Invoke-CheckedTool $java @('-jar',"$tools/lib/apksigner.jar",'verify','--verbose','--print-certs',$apk)
 Get-FileHash -LiteralPath $apk -Algorithm SHA256 | Format-List

@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.48.0",
+      "size": 1240094,
+      "sha256": "788578f9735293c239d13bbb99fe24d4c39fb2c439fafa212b33e81f2663b858",
+      "native": "75eae7b3e881946aca33447a46b11c3b04474199cf15182ed0f358803536cff6",
+      "notes": [
+        "Reproducción nativa con AndroidX Media3: la sesión multimedia, la notificación y los controles del sistema sobreviven a la interfaz.",
+        "Cola nativa de hasta 500 pistas, avance automático, repetición, orden aleatorio y reproducción sin conexión desde el almacenamiento privado.",
+        "Recuperación acotada de errores de red, renovación de enlaces firmados y sincronización de foco, pausa y posición con la interfaz."
+      ]
+    },
+    {
       "version": "3.47.1",
       "size": 279369,
       "sha256": "9a065acf9e52263923d289db44ee3ff90ce59abb814476437f02011f4b15222b",

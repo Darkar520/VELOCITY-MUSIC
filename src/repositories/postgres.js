@@ -2,6 +2,7 @@
  * Repositorios respaldados por PostgreSQL. Implementan la misma interfaz que los
  * repositorios en memoria. Reciben una función `query(text, params)`.
  */
+import { normalizeDurationSeconds } from '../lib/durationSeconds.js';
 
 const USER_COLS = 'id, email, password_hash, display_name, avatar, is_guest';
 const mapUser = (r) => r ? {
@@ -125,7 +126,8 @@ export function createPgTrackMetaRepo(query) {
              cover=CASE WHEN EXCLUDED.cover IS NOT NULL AND EXCLUDED.cover <> '' THEN EXCLUDED.cover ELSE track_meta.cover END,
              duration_seconds=CASE WHEN EXCLUDED.duration_seconds > 0 THEN EXCLUDED.duration_seconds ELSE track_meta.duration_seconds END,
              updated_at=now()`,
-          [t.id, t.title || '', t.artist || '', t.artistId || null, t.album || '', t.albumId || null, t.genre || '', t.cover || '', t.durationSeconds || t.duration || 0],
+          [t.id, t.title || '', t.artist || '', t.artistId || null, t.album || '', t.albumId || null, t.genre || '', t.cover || '',
+            normalizeDurationSeconds(t.durationSeconds) || normalizeDurationSeconds(t.duration)],
         );
       }
     },

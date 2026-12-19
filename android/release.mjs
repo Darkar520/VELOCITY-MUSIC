@@ -16,8 +16,12 @@ const digest = contents => createHash('sha256').update(contents).digest('hex');
 const cert = '35b0d4cbe7d519209d94bc1655aed9d4ab7f17205398899a69025e9f1f15408a';
 export const notes = JSON.parse(readFileSync(file('android/release.json'), 'utf8'));
 export const history = releaseHistory(JSON.parse(readFileSync(metadata, 'utf8')));
+export const nativeOutputDirectory = (env = process.env) =>
+  env.VELOCITY_ANDROID_OUTPUT ? resolve(env.VELOCITY_ANDROID_OUTPUT) : file('android/out');
 
 // Normalize text across Windows and Linux. Web bundles are intentionally independent.
+// The Gradle layout is the native source of record: build scripts, every file
+// under android/src (main, QA overlays and the JVM tests) and the app icon.
 export function nativeDigest() {
   function list(folder) {
     return readdirSync(file(folder), { withFileTypes: true }).flatMap(entry => {
@@ -25,11 +29,12 @@ export function nativeDigest() {
       return entry.isDirectory() ? list(name) : [name];
     });
   }
-  const files = ['android/Build.ps1', 'android/AndroidManifest.xml', 'frontend/public/icon-512.png',
-    ...list('android/src'), ...list('android/res')].sort();
+  const files = ['android/Build.ps1', 'android/build.gradle.kts', 'android/settings.gradle.kts',
+    'android/gradle.properties', 'android/proguard-rules.pro', 'frontend/public/icon-512.png',
+    ...list('android/src')].sort();
   return digest(JSON.stringify(files.map(name => {
     const content = readFileSync(file(name));
-    return [name, digest(/\.(java|xml|ps1)$/.test(name) ? content.toString().replace(/\r\n/g, '\n') : content)];
+    return [name, digest(/\.(java|xml|ps1|kts|pro)$/.test(name) ? content.toString().replace(/\r\n/g, '\n') : content)];
   })));
 }
 
@@ -60,7 +65,7 @@ function release() {
     throw Error('Release versions are immutable. Increment shared/androidRelease.js and update android/release.json.');
   }
   if (process.platform !== 'win32') throw Error('Run on the Windows release host with its original DPAPI key.');
-  const output = file('android/out');
+  const output = nativeOutputDirectory();
   mkdirSync(output, { recursive: true });
   const options = { cwd: root, stdio: 'inherit' };
   execFileSync('cmd.exe', ['/d', '/c', 'npm.cmd --prefix frontend run build:pages'], options);

@@ -1,6 +1,16 @@
+import { androidCode } from '../../shared/androidUpdates.js';
+
+// First Android release whose PlaybackService is a Media3 MediaSessionService.
+export const MEDIA3_RELEASE = '3.48.0';
+
 export function usesNativeAudio() {
   const ua = globalThis.navigator?.userAgent || '';
   return /\bVelocityAndroid\/\d/.test(ua) && !/VelocityAndroid\/3\.45\.0\b/.test(ua);
+}
+
+export function usesMedia3() {
+  const version = /\bVelocityAndroid\/(\d+\.\d+\.\d+)\b/.exec(globalThis.navigator?.userAgent || '')?.[1];
+  return usesNativeAudio() && androidCode(version) >= androidCode(MEDIA3_RELEASE);
 }
 
 export function installPlatform(device = globalThis.navigator) {

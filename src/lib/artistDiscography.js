@@ -1,4 +1,5 @@
 import { normalizeText } from './normalize.js';
+import { normalizeDurationSeconds } from './durationSeconds.js';
 
 const runsText = (value) => Array.isArray(value?.runs)
   ? value.runs.map((run) => run?.text || '').join('').trim()
@@ -144,7 +145,7 @@ export function mapArtistTopSongs(items, artistId, artistName) {
       artistId,
       album: albumTitle,
       albumId: albumRun?.navigationEndpoint?.browseEndpoint?.browseId || null,
-      durationSeconds: duration,
+      durationSeconds: normalizeDurationSeconds(duration) || null,
       cover,
       artworkUrl: cover,
       mainstream: true,

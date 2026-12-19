@@ -85,3 +85,7 @@ current-url.txt
 *.apk.idsig
 *-qa.apk
 android/out/
+android/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties

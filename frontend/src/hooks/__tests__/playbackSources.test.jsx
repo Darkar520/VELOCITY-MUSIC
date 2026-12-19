@@ -215,6 +215,32 @@ it('cycles through downloaded tracks while hidden and ignores a late ended after
   }
 });
 
+it('advances a finished track despite a stale yield marker instead of arming a 0:00 replay', () => {
+  mocks.peek.mockImplementation(params => '/api/stream-proxy?track=' + params.id);
+  mocks.blob.mockImplementation(() => new Promise(() => {}));
+  const { result, track, audio, deps } = setup();
+  const second = { ...track, id: 'second' };
+  cacheTrack(second);
+  const queue = [track.id, second.id];
+  // Natural completion keeps the element unpaused; only the yield marker is stale.
+  Object.defineProperties(audio, {
+    readyState: { configurable: true, get: () => 4 },
+    currentSrc: { configurable: true, get: () => audio.getAttribute('src') ? new URL(audio.getAttribute('src'), location.href).href : '' },
+    ended: { configurable: true, get: () => true },
+    paused: { configurable: true, get: () => false },
+  });
+  const handlers = renderHook(() => useAudioElement({
+    ...deps, getMachine: result.current.getMachine,
+    dispatchAudio: result.current.dispatchAudio, onTrackEnded: result.current.next,
+  }));
+  act(() => result.current.play(track, queue));
+  usePlayerStore.getState().patchMachine({ focus: 'yielded' });
+  act(() => handlers.result.current.onEnded());
+  expect(usePlayerStore.getState().track.id).toBe('second');
+  expect(result.current.getMachine()).toMatchObject({ trackId: 'second', intent: 'play', focus: 'own', srcStatus: 'ready' });
+  expect(usePlayerStore.getState().time).toBe(0);
+});
+
 it('preloads a downloaded next track before background and starts it from the prepared blob', async () => {
   let resolveNextBlob;
   mocks.peek.mockImplementation(params => '/api/stream-proxy?track=' + params.id);

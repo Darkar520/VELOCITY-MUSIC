@@ -70,7 +70,8 @@ export function useAudioElement({
     // una URL fresca y asignarla sin interrumpir la reproducción. ──
     // Solo actuar si la pista está sonando y hay más de 30s reproducidos
     // (evitar race con el arranque inicial).
-    const currentSrc = a.currentSrc || a.getAttribute('src') || '';
+    // Media3 renews its own signatures through need-urls without a source swap.
+    const currentSrc = a.native ? '' : a.currentSrc || a.getAttribute('src') || '';
     if (currentSrc && /[?&](exp|expire)=/.test(currentSrc) && a.currentTime > 30 && playingRef.current) {
       try {
         const urlObj = new URL(currentSrc, location.href);
@@ -254,7 +255,15 @@ export function useAudioElement({
   };
 
   const onEnded = () => {
-    if (!canStartPlayback(getMachine()) || !ownsResource(audioRef.current) || !audioRef.current.ended) return;
+    const m = getMachine();
+    if (m.intent !== 'play' || m.pendingGestureResume || !ownsResource(audioRef.current) || !audioRef.current.ended) return;
+    // A track that really reached its end finished playing even if a late
+    // focus signal marked it yielded: leaving it armed made the next
+    // foreground resume restart the finished track from 0:00. A paused
+    // element, however, never ends on its own: its ended event is stale
+    // from before an external pause, and advancing would play over the app
+    // that owns audio focus (A7).
+    if (m.focus === 'yielded' && audioRef.current.paused) return;
     dispatchAudio({ type: 'ENDED' });
     onTrackEnded();
   };

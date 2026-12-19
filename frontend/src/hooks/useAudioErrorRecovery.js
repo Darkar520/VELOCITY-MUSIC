@@ -20,6 +20,11 @@
 import { api } from '../api.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { isEffectivelyOffline, isManualOffline, useConnectionStore } from '../store/connectionStore.js';
+import { isDocumentVisible } from '../audioContinuity.js';
+
+// A failure this close to the end is the end of the song. Reopening it seeked
+// to a stale live position and replayed seconds or minutes already heard.
+const END_TOLERANCE_SECONDS = 2;
 
 const MAX_PLAY_RETRIES = 2;
 const RETRY_DELAYS = [180, 450];
@@ -30,7 +35,7 @@ export function useAudioErrorRecovery({
   playErrorRef, consecutiveFailsRef,
   track: renderedTrack, queue: renderedQueue, quality, getPlayerState,
   getMachine, dispatchAudio, setTrack, setLoadingAudio, setPlaying,
-  showToast, next, retrySource, advanceUnavailable, allowOfflineAdvance = false,
+  showToast, next, retrySource, advanceUnavailable, allowOfflineAdvance = false, onTrackEnded,
 }) {
   const handleAudioError = (failure) => {
     // Ignorar errores al vaciar src o sin URL real (cambio de pista).
@@ -48,6 +53,18 @@ export function useAudioErrorRecovery({
     // A broken range can deliver MediaError (already paused) before 'pause',
     // or wait indefinitely with no data. Never treat a pause alone as EOF.
     const machine = getMachine();
+    // Media3 already retried once and skipped up to three failed items. Its
+    // final error is reported as is; a WebView retry would fight that policy.
+    if (a.error?.final) {
+      playErrorRef.current = { id: null, n: 0 };
+      api.reportPlaybackError({ trackId: machine.trackId || renderedTrack?.id,
+        errorCode: a.error.nativeCode || `MEDIA3_${a.error.code}`, errorMessage: a.error.message }).catch(() => {});
+      dispatchAudio({ type: 'USER_PAUSE' });
+      setLoadingAudio(false);
+      setPlaying(false);
+      showToast(a.error.message);
+      return;
+    }
     // ended can synchronously mount the next song before the React render.
     const player = getPlayerState?.();
     const track = player?.track ?? renderedTrack;
@@ -84,6 +101,14 @@ export function useAudioErrorRecovery({
     const interruptedAt = Number.isFinite(failure?.position)
       ? failure.position : Number(a.currentTime);
     const duration = Number(a.duration);
+    if (onTrackEnded && Number.isFinite(duration) && duration > END_TOLERANCE_SECONDS &&
+        Number.isFinite(interruptedAt) && interruptedAt >= duration - END_TOLERANCE_SECONDS) {
+      playErrorRef.current = { id: null, n: 0 };
+      setLoadingAudio(false);
+      dispatchAudio({ type: 'ENDED' });
+      onTrackEnded();
+      return;
+    }
     const isBlob = rawSrc.startsWith('blob:');
     if (isBlob && retrySource) {
       if (st.id === cur && st.localUrl === rawSrc) return;
@@ -178,9 +203,9 @@ export function useAudioErrorRecovery({
           delete retry.pending;
         }
       };
-      // A full stall deadline has already elapsed. Avoid a second timer
-      // that could be deferred as soon as the background tab is silent.
-      if (failure?.kind === 'stall' && attempt === 1) void renew();
+      // A full stall deadline has already elapsed, and a hidden page can defer
+      // timers indefinitely. Start the first renewal in this task.
+      if ((failure?.kind === 'stall' || !isDocumentVisible()) && attempt === 1) void renew();
       else setTimeout(renew, delay);
       return;
     }

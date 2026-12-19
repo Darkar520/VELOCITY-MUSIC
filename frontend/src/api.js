@@ -6,6 +6,7 @@ import { PLAYBACK_START_MS } from '../../shared/playbackBudget.js';
 // En desarrollo, Vite hace proxy de /api -> http://localhost:3000 (ver vite.config.js).
 // En producción, el backend sirve este frontend como estático, así que /api es el mismo origen.
 import { compatiblePlaybackQuality } from './audio/playbackFormat.js';
+import { forDownload } from './audio/streamPurpose.js';
 
 let token = localStorage.getItem('velocity.token') || null;
 let authGeneration = 0;
@@ -38,6 +39,9 @@ export function isAuthed() {
 function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
+
+// The backend signs at most 100 entries per request.
+const QUEUE_SIGN_PAGE = 50;
 
 const DIRECT_SESSION_FAILURE_KEY = 'velocity.directPlaybackSessionFailures';
 const DIRECT_URL_EXPIRY_MARGIN_SECONDS = 15;
@@ -279,16 +283,38 @@ export const api = {
   // URL base del proxy (sin firma). Preferir ensureStreamUrl para <audio>/descargas.
   // quality: 'high' | 'medium' | 'low' (mapeado desde la preferencia del usuario)
   // stream: URL directa (opcional, para SoundCloud/fuentes sin resolución).
+  // Returns one absolute URL or null per track, in order. Queues are signed
+  // in pages; a page that still fails after one retry leaves its tracks null
+  // so the rest of the queue keeps playing. Auth and request errors throw.
   async signQueue(tracks, signal) {
-    const params = tracks.map(t => ({ ...t, artist:t.artist.trim(), title:t.title.trim(),
-      quality:compatiblePlaybackQuality(t.quality) }));
-    const response = await networkRequest('/api/stream-sign/queue', {
-      method:'POST', signal, headers:{...authHeaders(), 'Content-Type':'application/json'},
-      body:JSON.stringify({tracks:params}),
-    });
-    const {signatures} = await jsonOrThrow(response,signal);
-    if (!signatures || signatures.length !== params.length) throw Error('Firma de cola incompleta');
-    return params.map((track,i) => new URL(this.buildSignedStreamUrl({...track,...signatures[i]}),location.href).href);
+    const params = tracks.map(t => ({ ...t, artist:String(t?.artist ?? '').trim(), title:String(t?.title ?? '').trim(),
+      quality:compatiblePlaybackQuality(t?.quality) }));
+    const urls = new Array(params.length).fill(null);
+    for (let start = 0; start < params.length; start += QUEUE_SIGN_PAGE) {
+      const page = params.slice(start, start + QUEUE_SIGN_PAGE);
+      let signatures = null;
+      for (let attempt = 0; attempt < 2 && !signatures; attempt += 1) {
+        if (signal?.aborted) throw playbackPrepareAbortError();
+        try {
+          const response = await networkRequest('/api/stream-sign/queue', {
+            method:'POST', signal, headers:{...authHeaders(), 'Content-Type':'application/json'},
+            body:JSON.stringify({tracks:page}),
+          });
+          const data = await jsonOrThrow(response, signal);
+          if (!Array.isArray(data?.signatures) || data.signatures.length !== page.length) throw Error('Firma de cola incompleta');
+          signatures = data.signatures;
+        } catch (error) {
+          if (signal?.aborted || error?.name === 'AbortError') throw error;
+          if (error?.status >= 400 && error.status < 500) throw error;
+        }
+      }
+      signatures?.forEach((signature, i) => {
+        if (signature?.exp && signature?.sig) {
+          urls[start + i] = new URL(this.buildSignedStreamUrl({...page[i], ...signature}), location.href).href;
+        }
+      });
+    }
+    return urls;
   },
   streamUrl({ artist, title, id, quality, stream, durationSeconds }) {
     quality = compatiblePlaybackQuality(quality);
@@ -502,7 +528,7 @@ export const api = {
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
       const data = await jsonOrThrow(await networkRequest(`/api/stream-sign?${query}`, { headers: authHeaders(), signal: controller.signal }));
-      return this.buildSignedStreamUrl({ ...params, exp: data.exp, sig: data.sig });
+      return forDownload(this.buildSignedStreamUrl({ ...params, exp: data.exp, sig: data.sig }));
     } finally { clearTimeout(timeout); }
   },
   // Precarga (warm-up) de la resolución de una pista en la caché del backend.

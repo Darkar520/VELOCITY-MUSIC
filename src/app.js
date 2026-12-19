@@ -840,19 +840,31 @@ export function createApp(deps = {}) {
 
     // Sign only the playback parameters. Resolving every item here would
     // compete with the current song and exhaust short-lived provider URLs.
+    // Each entry is validated on its own: an invalid one signs as null at its
+    // position and never discards the rest of the queue. Clients page longer
+    // queues in windows of at most QUEUE_SIGN_MAX entries.
+    const QUEUE_SIGN_MAX = 100;
+    const queueText = value => typeof value === 'string' && value.trim() && value.length <= 250 && !/[\r\n]/.test(value);
+    const queueTrackValid = t => Boolean(t) && typeof t === 'object' &&
+      ['artist','title','id','quality'].every(k => queueText(t[k])) &&
+      (t.stream == null || (typeof t.stream === 'string' && t.stream.length <= 1500 && !/[\r\n]/.test(t.stream)));
     app.post('/api/stream-sign/queue', requireAuth, streamSignLimiter, (req, res) => {
       const tracks = req.body?.tracks;
-      if (!Array.isArray(tracks) || !tracks.length || tracks.length > 32 ||
-          tracks.some(t => !t || !['artist','title','id','quality'].every(k =>
-            typeof t[k] === 'string' && t[k].trim() && t[k].length <= 250 && !/[\r\n]/.test(t[k])) ||
-            (t.stream != null && (typeof t.stream !== 'string' || t.stream.length > 1500 || /[\r\n]/.test(t.stream))))) {
+      if (!Array.isArray(tracks) || !tracks.length || tracks.length > QUEUE_SIGN_MAX) {
         return res.status(400).json({error:'Cola inválida.'});
       }
-      const signatures = tracks.map(t => signStreamParams({
-        artist:t.artist.trim(), title:t.title.trim(), id:t.id.trim(), quality:t.quality.trim(),
-        stream:t.stream?.trim() || undefined, ...trackDuration(t),
-      }, streamSecret));
-      res.set('Cache-Control','no-store').json({signatures});
+      const invalid = [];
+      const signatures = tracks.map((t, index) => {
+        if (!queueTrackValid(t)) {
+          invalid.push(index);
+          return null;
+        }
+        return signStreamParams({
+          artist:t.artist.trim(), title:t.title.trim(), id:t.id.trim(), quality:t.quality.trim(),
+          stream:t.stream?.trim() || undefined, ...trackDuration(t),
+        }, streamSecret);
+      });
+      res.set('Cache-Control','no-store').json({signatures, invalid});
     });
 
     // Prepara reproducción: resuelve antes de arrancar <audio> y solo firma

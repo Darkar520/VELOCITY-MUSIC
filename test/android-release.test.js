@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { ANDROID_VERSION, ANDROID_APK } from '../shared/androidRelease.js';
-import { history, nativeDigest, notes } from '../android/release.mjs';
+import { history, nativeDigest, nativeOutputDirectory, notes } from '../android/release.mjs';
 import { androidCode, releaseHistory } from '../shared/androidUpdates.js';
 
 test('the installation offer links to the verified release APK, including its offline assets', () => {
@@ -19,6 +20,19 @@ test('the installation offer links to the verified release APK, including its of
   assert.equal(latest.native, nativeDigest(), 'Android changes require npm run release:android');
   assert.equal(latest.size, apk.length);
   assert.equal(createHash('sha256').update(apk).digest('hex'), latest.sha256);
+});
+
+test('PlaybackService declares the Media3 session intent required by SessionToken', () => {
+  const manifest = readFileSync(new URL('../android/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const service = manifest.match(/<service[\s\S]*?PlaybackService[\s\S]*?<\/service>/)?.[0];
+  assert.ok(service, 'PlaybackService must have an explicit service declaration');
+  assert.match(service, /androidx\.media3\.session\.MediaSessionService/);
+});
+
+test('the native build output directory can live outside the repository', () => {
+  const external = resolve('external-release');
+  assert.equal(nativeOutputDirectory({ VELOCITY_ANDROID_OUTPUT: external }), external);
+  assert.match(nativeOutputDirectory({}), /android[\\/]out$/);
 });
 
 test('Android release order is numeric and untrusted download paths or malformed data are rejected', () => {

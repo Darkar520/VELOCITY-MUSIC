@@ -1,7 +1,14 @@
-import { expect, it, vi } from 'vitest';
-import { nativeOrder, queueEntries } from '../hooks/useAndroidQueue.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, renderHook, waitFor } from '@testing-library/react';
+const queueApi = vi.hoisted(() => ({ signQueue: vi.fn() }));
+vi.mock('../api.js', () => ({ api: queueApi }));
+import { nativeOrder, queueEntries, queueWindow, nativeRepeat, media3Plan, useMedia3Queue } from '../hooks/useAndroidQueue.js';
 import { initialState, reduce } from '../audio/audioMachine.js';
 import { AndroidAudio } from '../audio/AndroidAudio.js';
+import { usePlayerStore } from '../store/playerStore.js';
+import { makeTrack, resetStores, seedCatalog } from './uiFixtures.js';
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); usePlayerStore.getState().patchMachine(initialState()); resetStores(); });
 
 const item = id => ({id,artist:'Artista',title:'Tema '+id});
 
@@ -31,17 +38,31 @@ it('plans from the current cursor, honors repeat, cached shuffle and a local dow
   expect(nativeOrder(Array.from({length:50},(_,i)=>String(i)),'0','1',false,false,null,item)).toHaveLength(32);
 });
 
-it('adopts a native clock without reopening audio and rejects stale or yielded transfers', () => {
+it('mirrors the native item and play state from any local state and rejects only another source item', () => {
   const state = {...initialState(),trackId:'A',intent:'play',srcStatus:'ready'};
   const event = {type:'NATIVE_ADOPT',from:'A',track:item('C'),position:58,duration:170,paused:false};
   const next = reduce(state,event);
-  expect(next.state).toMatchObject({trackId:'C',livePosition:58,srcStatus:'ready',intent:'play'});
+  expect(next.state).toMatchObject({trackId:'C',livePosition:58,srcStatus:'ready',intent:'play',focus:'own'});
   expect(next.effects.map(e=>e.type)).toEqual(['syncReact']);
-  expect(next.effects[0].patch).toMatchObject({playing:true,time:58,track:{id:'C'}});
-  expect(reduce(state,{...event,paused:true}).state.intent).toBe('pause');
-  for (const change of [{trackId:'D'},{intent:'pause'},{focus:'yielded'},{pendingGestureResume:true}]) {
-    expect(reduce({...state,...change},event).effects).toEqual([]);
+  expect(next.effects[0].patch).toMatchObject({playing:true,time:58,duration:170,track:{id:'C'},mediaInterrupted:false});
+  // The native player already switched items: a paused, yielded or gesture-gated
+  // document must follow it, otherwise both players diverge.
+  for (const change of [{intent:'pause'},{focus:'yielded'},{pendingGestureResume:true},{srcStatus:'stale'}]) {
+    const adopted = reduce({...state,...change},event);
+    expect(adopted.state).toMatchObject({trackId:'C',intent:'play',focus:'own',pendingGestureResume:false,srcStatus:'ready'});
+    expect(adopted.effects.map(e=>e.type)).toEqual(['syncReact']);
   }
+  expect(reduce({...state,trackId:'D'},event).effects).toEqual([]);
+  expect(reduce(state,{...event,track:{}}).effects).toEqual([]);
+  const userPause = reduce(state,{...event,paused:true,pauseReason:'user'});
+  expect(userPause.state).toMatchObject({intent:'pause',focus:'own'});
+  expect(userPause.effects[0].patch).toMatchObject({playing:false,mediaInterrupted:false,loadingAudio:false});
+  // A7: a permanent focus loss is an external pause, never a user pause.
+  const focusLoss = reduce(state,{...event,from:undefined,paused:true,pauseReason:'focus-loss'});
+  expect(focusLoss.state).toMatchObject({trackId:'C',intent:'play',focus:'yielded',yieldTrackId:'C',yieldPosition:58});
+  expect(focusLoss.effects[0].patch).toMatchObject({playing:true,mediaInterrupted:true});
+  const buffering = reduce(state,{...event,buffering:true});
+  expect(buffering.effects[0].patch.loadingAudio).toBe(true);
 });
 
 it('isolates a resumed native serial from delayed callbacks for the previous item', async () => {
@@ -65,4 +86,89 @@ it('isolates a resumed native serial from delayed callbacks for the previous ite
   expect(audio.currentSrc).toBe(url);
   expect(audio.duration).toBe(170);
   expect(send.mock.calls.map(c=>c[0].op)).toEqual(['open','plan','adopt']);
+});
+
+it('accepts a handoff that MediaPlayer completed while this document was paused', async () => {
+  const send = vi.fn(()=>true);
+  const audio = new AndroidAudio(send);
+  audio.src = '/api/stream-proxy?id=A';
+  const from=audio.serial;
+  const playing=audio.play();
+  audio.receive({event:'playing',serial:from});
+  await playing;
+  const apply = vi.fn((_,adopt)=>adopt());
+  const url = location.origin + '/api/stream-proxy?id=C';
+  audio.planQueue([{...item('C'),url}],false,apply);
+  audio.pause();
+  audio.receive({event:'handoff',from,serial:1000000009,url,id:'C',ms:0,duration:170000,paused:true});
+  expect(apply).toHaveBeenCalledOnce();
+  expect(audio.paused).toBe(true);
+  expect(audio.currentSrc).toBe(url);
+  expect(send.mock.calls.map(c=>c[0].op)).toEqual(['open','plan','pause','adopt']);
+});
+
+it('bounds the native window around the cursor for both directions', () => {
+  const big = Array.from({length: 600}, (_, i) => 'r' + i);
+  expect(queueWindow(big, 'r100')).toEqual({ ids: big.slice(50, 550), whole: false });
+  expect(queueWindow(big, 'r10').ids[0]).toBe('r0');
+  expect(queueWindow(big, 'r590').ids[0]).toBe('r100');
+  expect(queueWindow(big, 'r590').ids).toHaveLength(500);
+  expect(queueWindow(['a','b'], 'a')).toEqual({ ids: ['a','b'], whole: true });
+  expect(queueWindow(['a','b'], 'zz')).toEqual({ ids: ['zz'], whole: true });
+});
+
+it('maps repeat-one, autoplay wrapping and stop-at-end', () => {
+  expect(nativeRepeat({ repeat: true })).toBe('one');
+  expect(nativeRepeat({ repeat: false, autoplay: true, whole: true, length: 2 })).toBe('all');
+  expect(nativeRepeat({ repeat: false, autoplay: true, whole: false, length: 2 })).toBe('off');
+  expect(nativeRepeat({ repeat: false, autoplay: false, whole: true, length: 2 })).toBe('off');
+  expect(nativeRepeat({ repeat: false, autoplay: true, whole: true, length: 1 })).toBe('off');
+});
+
+it('plans Media3 items with metadata, the current cursor and stop-at-end', () => {
+  const first = makeTrack({ id: 't1' });
+  const second = makeTrack({ id: 't2', title: 'Aerials' });
+  seedCatalog([first, second]);
+  const urls = new Map([['t1', '/api/stream-proxy?exp=1&sig=a'], ['t2', null]]);
+  const plan = media3Plan({ tracks: [first, second], urls, trackId: 't1', repeat: false, autoplay: true, shuffle: false, whole: true });
+  expect(plan).toMatchObject({ currentId: 't1', repeat: 'all', pauseAtEnd: false, shuffle: false });
+  expect(plan.items[0]).toMatchObject({ id: 't1', url: '/api/stream-proxy?exp=1&sig=a', title: first.title, artist: first.artist });
+  expect(plan.items[1]).toMatchObject({ id: 't2', url: null, title: 'Aerials', artist: first.artist });
+  const stop = media3Plan({ tracks: [first], urls, trackId: 't1', repeat: false, autoplay: false, shuffle: true, whole: true });
+  expect(stop).toMatchObject({ pauseAtEnd: true, repeat: 'off', shuffle: true });
+});
+
+it('signs and publishes the Media3 queue once, renews on need-urls and prunes the offline mirror', async () => {
+  const first = makeTrack({ id: 't1' });
+  const second = makeTrack({ id: 't2', title: 'Aerials' });
+  seedCatalog([first, second]);
+  usePlayerStore.setState({ track: first, queue: ['t1', 't2'] });
+  const audio = Object.assign(new EventTarget(), { native: true, opened: true,
+    sendQueue: vi.fn(() => true), sendUrls: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set(['ghost', 't1'])),
+    deleteOffline: vi.fn(() => true), storeOffline: vi.fn(() => Promise.resolve()) });
+  const streamParamsFor = t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' });
+  const props = { audioRef: { current: audio }, trackId: 't1', queue: ['t1', 't2'], playing: true,
+    autoplay: true, repeat: false, shuffle: false, quality: 'high', downloaded: new Set(), backendDown: false,
+    account: { name: 'tester' }, streamParamsFor };
+  queueApi.signQueue.mockResolvedValueOnce([
+    '/api/stream-proxy?exp=9999999999&sig=a', '/api/stream-proxy?exp=9999999999&sig=b']);
+  const { rerender } = renderHook(p => useMedia3Queue(p), { initialProps: props });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
+  const plan = audio.sendQueue.mock.calls[0][0];
+  expect(plan).toMatchObject({ currentId: 't1', repeat: 'all', pauseAtEnd: false });
+  expect(plan.items.map(i => i.id)).toEqual(['t1', 't2']);
+  expect(plan.items[0].url).toContain('sig=a');
+  expect(queueApi.signQueue).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(audio.deleteOffline).toHaveBeenCalledWith(['ghost', 't1']));
+  // A re-render over the same signed window republishes nothing.
+  rerender({ ...props, queue: ['t1', 't2'] });
+  await Promise.resolve();
+  expect(audio.sendQueue).toHaveBeenCalledTimes(1);
+  // Media3 ran out of signatures: it asks only for the missing item.
+  queueApi.signQueue.mockResolvedValueOnce(['/api/stream-proxy?exp=9999999999&sig=fresh']);
+  audio.dispatchEvent(new CustomEvent('needurls', { detail: ['t2'] }));
+  await waitFor(() => expect(audio.sendUrls).toHaveBeenCalledWith({ t2: '/api/stream-proxy?exp=9999999999&sig=fresh' }));
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(2));
+  expect(audio.sendQueue.mock.calls[1][0].items[1].url).toContain('sig=fresh');
 });

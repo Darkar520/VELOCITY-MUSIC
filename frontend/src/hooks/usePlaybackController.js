@@ -17,9 +17,9 @@ import { slimTrack } from '../helpers.js';
 import { mergeRadioTail, withinStation } from '../radioNext.js';
 import { cacheTrack, trackById, saveMeta, bestCoverFor, normalizeTrack } from '../catalog.js';
 import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioContinuity.js';
-import { runAudioEffects, bumpAudioEpoch } from '../audio/runAudioEffects.js';
+import { bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
-import { useAndroidQueue } from './useAndroidQueue.js';
+import { useAndroidQueue, useMedia3Queue } from './useAndroidQueue.js';
 
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
 import { usePlayerStore } from '../store/playerStore.js';
@@ -195,7 +195,9 @@ export function usePlaybackController(deps) {
     const machine = getMachine();
     if (event.type === 'DOC_VISIBLE' && (!isDocumentVisible() || machine.pendingGestureResume)) return machine;
     if (['TRACK_SET','USER_PAUSE','USER_PLAY','ENDED'].includes(event.type)) gestureRef.current?.abort();
-    if ((event.type === 'DOC_VISIBLE' || event.type === 'USER_PLAY') && machine.srcStatus === 'ready') {
+    // Media3 renews signatures itself; an open native item never goes stale.
+    const nativeOpen = audioRef.current?.native && audioRef.current.opened;
+    if ((event.type === 'DOC_VISIBLE' || event.type === 'USER_PLAY') && machine.srcStatus === 'ready' && !nativeOpen) {
       const src = audioRef.current?.getAttribute?.('src');
       if (src && /[?&](?:expire|exp)=/.test(src) && !isStreamUrlFresh(src)) {
         store.dispatchPolicy({type:'STREAM_STALE', position:event.currentTime ?? store.time});
@@ -567,6 +569,8 @@ export function usePlaybackController(deps) {
   useAndroidQueue({audioRef, trackId:track?.id, queue, playing, autoplay, repeat, shuffle,
     quality:QUALITY_MAP[quality] || 'high', downloaded, backendDown, account, selectNext,
     streamParamsFor, dispatchAudio, getMachine, effectCtxRef});
+  useMedia3Queue({audioRef, trackId:track?.id, queue, playing, autoplay, repeat, shuffle,
+    quality:QUALITY_MAP[quality] || 'high', downloaded, backendDown, account, streamParamsFor});
 
   const prefetchNext = useCallback((currentId, ids, qParam) => {
     const queueIds = Array.isArray(ids) ? ids : [];
@@ -866,6 +870,42 @@ export function usePlaybackController(deps) {
     playErrorRefDep, consecutiveFailsRefDep,
   ]);
 
+  // Media3 changes item or play state while this document is hidden, frozen
+  // or busy. Mirror it idempotently; never reopen, pause or re-sign its audio.
+  const reconcileNative = useCallback(({ change, packet, device }) => {
+    if (!mountedRef.current || !device || device !== audioRef.current) return;
+    const machine = getMachine();
+    const id = String(packet.trackId);
+    if (change === 'track') {
+      // A new user selection is resolving or about to open: it wins.
+      if (device.source && !device.opened) return;
+      if (!device.source && (!packet.playWhenReady ||
+          (machine.intent === 'play' && machine.srcStatus !== 'ready'))) return;
+      device.adopt(packet);
+    } else if (machine.trackId !== device.id) return;
+    const store = usePlayerStore.getState();
+    const t = trackById(id) || (store.track?.id === id ? store.track : null) || { id, title: '', artist: '' };
+    const changed = machine.trackId !== id;
+    if (changed) {
+      bumpAudioEpoch(effectCtxRef.current);
+      resolveAbortRef.current?.abort();
+      resolveAbortRef.current = null;
+      resetAutomatic();
+      playSnapRef.current = t;
+      const previousUrl = objUrlRef.current;
+      objUrlRef.current = null;
+      if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch { /* ignore */ } }
+    }
+    dispatchAudio({
+      type: 'NATIVE_ADOPT', track: { ...t, url: device.source },
+      position: device.currentTime, duration: packet.durationMs > 0 ? packet.durationMs / 1000 : undefined,
+      paused: !packet.playWhenReady, pauseReason: packet.pauseReason,
+      buffering: !!packet.buffering, interrupted: !!packet.suppressed && !!packet.playWhenReady,
+    });
+    if (!changed) return;
+    const queueIds = store.queue.length ? store.queue : [t.id];
+    afterPlaySideEffects(t, queueIds, QUALITY_MAP[quality] || 'high', { keepMix: true });
+  }, [audioRef, getMachine, dispatchAudio, resetAutomatic, objUrlRef, afterPlaySideEffects, quality]);
   const togglePlay = useCallback(() => {
     resetAutomatic();
     if (!track) return;
@@ -900,6 +940,12 @@ export function usePlaybackController(deps) {
   const orderIds = queue.length ? queue : (track ? [track.id] : []);
 
   const next = useCallback((options) => {
+    // A user skip moves Media3's own timeline; automatic and filtered
+    // selections keep the app's queue policy.
+    if (!options?.automatic && !options?.skip && !options?.offlineOnly && audioRef.current?.skip?.(1)) {
+      resetAutomatic();
+      return true;
+    }
     // Media Session actions can precede React's passive ref mirrors in background.
     const current = usePlayerStore.getState();
     const cur = current.track || trackRef.current || track;
@@ -928,7 +974,7 @@ export function usePlaybackController(deps) {
     play(t, skip ? ids : step.queue, { keepMix: true, temporaryDownload: step.temporary,
       automatic: options?.automatic === true, trail:skip || [cur.id] });
     return true;
-  }, [track, orderIds, selectNext, trackRef, queueRef, play, backendDown, audioRef, dispatchAudio]);
+  }, [track, orderIds, selectNext, trackRef, queueRef, play, backendDown, audioRef, dispatchAudio, resetAutomatic]);
 
   const prev = useCallback(() => {
     const current = usePlayerStore.getState();
@@ -938,9 +984,12 @@ export function usePlaybackController(deps) {
       : (orderIds.length ? orderIds : (cur ? [cur.id] : []));
     if (!cur || !ids.length) return;
     const a = audioRef.current;
+    if (a?.skip?.(-1)) return;
     if (a && (a.currentTime || 0) > 3) {
       dispatchAudio({ type: 'USER_SEEK', position: 0 });
-      if (getMachine().intent === 'play') runAudioEffects([{ type: 'play' }], effectCtxRef.current);
+      // A user restart reclaims focus through the machine; a bare play effect
+      // was rejected while yielded and left the track stopped at 0:00.
+      if (getMachine().intent === 'play') dispatchAudio({ type: 'USER_PLAY' });
       return;
     }
     const local = isEffectivelyOffline() || backendDown || navigator.onLine === false;
@@ -1021,6 +1070,7 @@ export function usePlaybackController(deps) {
     removeFromQueueToast,
     prefetchNext,
     temporaryDownloadRef,
+    reconcileNative,
   };
 }
 

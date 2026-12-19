@@ -316,6 +316,7 @@ export default function App() {
     restoreInterruptPosition, applySessionResume,
     fadeInAudio, effectCtxRef, nextCover, prevCover,
     addToQueue, reorderQueue, removeFromQueue, removeFromQueueToast, prefetchNext, temporaryDownloadRef,
+    reconcileNative,
   } = usePlaybackController({
     account: authed ? cacheIdentity(email || '', getToken()) : '',
     audioRef, selfPauseRef, playingRef, fadeRafRef, fadeSafetyRef, pendingFadeRef,
@@ -650,6 +651,7 @@ export default function App() {
     track, queue, quality, getPlayerState: usePlayerStore.getState,
     getMachine, dispatchAudio, setTrack, setLoadingAudio, setPlaying,
     showToast, next, retrySource, advanceUnavailable, allowOfflineAdvance: settings.autoplay && !repeat,
+    onTrackEnded: onEnded,
   });
   audioRecoveryRef.current = handleAudioError;
 
@@ -810,6 +812,7 @@ export default function App() {
     <InstallOffer account={cacheIdentity(email || '', getToken())} standalone={isStandalone} offline={backendDown} />
     <AndroidUpdates playing={playing} />
     <AudioEndpoint audioRef={audioRef}
+      onNativeState={reconcileNative}
       onTimeUpdate={audioHandlers.onTimeUpdate}
       onLoadedMetadata={audioHandlers.onLoadedMetadata}
       onCanPlay={audioHandlers.onCanPlay}

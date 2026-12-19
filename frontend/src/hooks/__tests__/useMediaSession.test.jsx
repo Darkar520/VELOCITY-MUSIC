@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useMediaSession } from '../useMediaSession.js';
 import { usePlayerStore } from '../../store/playerStore.js';
+import { initialState } from '../../audio/audioMachine.js';
 
 let session;
 function setup(track = { id: 'lock-art', title: 'Song', artist: 'Artist', cover: '/img?u=https%3A%2F%2Flh3.googleusercontent.com%2Fa%3Dw512-h512&id=lock-art' }) {
@@ -43,6 +44,36 @@ it('does not crash or lose other actions if a browser rejects nexttrack', () => 
   expect(() => setup()).not.toThrow();
   expect(session.setActionHandler).toHaveBeenCalledWith('pause', expect.any(Function));
   expect(session.setActionHandler).toHaveBeenCalledWith('seekto', expect.any(Function));
+});
+
+it('freezes the OS clock through the paused state and never a zero playback rate', () => {
+  usePlayerStore.getState().patchMachine(initialState());
+  usePlayerStore.setState({ time: 30, duration: 200, playing: false, loadingAudio: false, mediaInterrupted: false });
+  const audio = { duration: 200, currentTime: 30, volume: 1, paused: true };
+  const props = { track: { id: 'frozen', title: 'F', artist: 'A' }, playing: false, dur: 200, vol: 1,
+    audioRef: { current: audio }, ctlRef: { current: { dispatchAudio: vi.fn(), getMachine: () => ({ trackId: 'frozen' }) } },
+    nextTrackActionRef: { current: vi.fn() }, prevTrackActionRef: { current: vi.fn() },
+    interruptPositionRef: { current: null } };
+  const { result } = renderHook(() => useMediaSession(props));
+  expect(session.playbackState).toBe('paused');
+  // Buffering audio is not advancing: the OS clock stops via the paused state.
+  act(() => usePlayerStore.setState({ playing: true, loadingAudio: true }));
+  expect(session.playbackState).toBe('paused');
+  expect(result.current.setMediaSessionState('playing', 30)).toBeUndefined();
+  expect(session.playbackState).toBe('paused');
+  // A yielded session reports an interrupt position and stays paused.
+  act(() => usePlayerStore.setState({ mediaInterrupted: true, loadingAudio: false }));
+  expect(session.playbackState).toBe('paused');
+  act(() => usePlayerStore.setState({ mediaInterrupted: false, audio: null }));
+  // Healthy playback resumes the OS clock without ever writing rate 0.
+  audio.paused = false;
+  act(() => usePlayerStore.setState({ time: 31 }));
+  expect(session.playbackState).toBe('playing');
+  result.current.setMediaSessionState('playing', 31);
+  expect(session.playbackState).toBe('playing');
+  const rates = session.setPositionState.mock.calls.map(call => call[0].playbackRate);
+  expect(rates.length).toBeGreaterThan(0);
+  expect(rates.every(rate => rate > 0)).toBe(true);
 });
 
 it('coalesces normal clock updates but immediately reports a seek', () => {

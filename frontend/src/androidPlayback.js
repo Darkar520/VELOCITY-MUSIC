@@ -1,13 +1,30 @@
-import { installPlatform } from './installPlatform.js';
+import { installPlatform, usesMedia3 } from './installPlatform.js';
 import { canStartPlayback } from './audio/audioMachine.js';
 import { androidCode } from '../../shared/androidUpdates.js';
 import { installedVersion } from './androidUpdates.js';
 import { loadAndroidArtwork, nativeCoverSource } from './androidArtwork.js';
 
 let port, onAction, snapshot, output;
-let artwork, generation = 0;
+let artwork, generation = 0, media3Art = null;
+
+// Media3 loads allowlisted artwork itself. The JPEG encoded here also covers
+// offline and manual covers that Android cannot fetch on its own.
+function bindMedia3Artwork(id, cover, manual) {
+  if (!id) return () => {};
+  const key = ++generation;
+  const cancel = loadAndroidArtwork(cover, manual, art => {
+    if (key !== generation) return;
+    media3Art = { id: String(id), ...art };
+    sendToPlayer({ op: 'art', ...media3Art });
+  });
+  return () => {
+    cancel();
+    if (key === generation && media3Art?.id === String(id)) media3Art = null;
+  };
+}
 
 export function bindAndroidArtwork(id, cover, manual) {
+  if (usesMedia3()) return bindMedia3Artwork(id, cover, manual);
   if (androidCode(installedVersion()) < androidCode('3.46.0')) return null;
   const key = ++generation;
   artwork = { id, key, source: nativeCoverSource(cover, manual) };
@@ -35,15 +52,18 @@ export function sendToPlayer(command) {
   return true;
 }
 const send = () => {
-  if (!port || !snapshot) return;
+  if (!port || !snapshot || usesMedia3()) return;
   try { port.postMessage(JSON.stringify(snapshot())); } catch { /* navigation closed the port */ }
 };
 
 // Only Android posts this channel to the exact top-level origin. Never accept
-// messages from iframes, other windows or the ordinary web version.
+// messages from iframes, other windows or the ordinary web version. A Media3
+// release speaks protocol v2 only; older releases keep the v1 MediaPlayer.
+export const mediaChannel = () => usesMedia3() ? 'velocity-media-v2' : 'velocity-media-v1';
+
 if (installPlatform() === 'native' && typeof window !== 'undefined') {
   window.addEventListener('message', e => {
-    if (e.source != null || e.data !== 'velocity-media-v1' || !e.ports?.[0]) return;
+    if (e.source != null || e.data !== mediaChannel() || !e.ports?.[0]) return;
     port?.close();
     port = e.ports[0];
     port.onmessage = event => {
@@ -53,6 +73,7 @@ if (installPlatform() === 'native' && typeof window !== 'undefined') {
     };
     send();
     output?.ready();
+    if (media3Art) sendToPlayer({ op: 'art', ...media3Art });
   });
 }
 
@@ -78,13 +99,14 @@ export function playbackSnapshot(player, el) {
 }
 
 export function bindAndroidControls(actions) {
-  if (installPlatform() !== 'native') return;
+  // MediaSessionService receives Media3 controller commands directly.
+  if (installPlatform() !== 'native' || usesMedia3()) return;
   onAction = command => dispatchMediaCommand(actions, command);
   return () => { onAction = null; };
 }
 
 export function observeAndroidPlayback(store, el) {
-  if (!el || installPlatform() !== 'native') return;
+  if (!el || installPlatform() !== 'native' || usesMedia3()) return;
   let previousImage, previousState;
   snapshot = () => {
     const state = store.getState();

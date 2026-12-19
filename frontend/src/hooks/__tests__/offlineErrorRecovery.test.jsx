@@ -44,6 +44,86 @@ it.each([
   } finally { delete navigator.onLine; vi.clearAllTimers(); }
 });
 
+it('treats an error in the last two seconds as the end of the track', () => {
+  const track = { id: 'ending', title: 'Fin', artist: 'Art' };
+  const signed = location.origin + '/api/stream-proxy?exp=1&sig=s';
+  const audio = { getAttribute: () => signed, currentSrc: signed, currentTime: 199,
+    duration: 200, readyState: 4, paused: false, ended: false, error: { code: 2 } };
+  const dispatchAudio = vi.fn();
+  const onTrackEnded = vi.fn();
+  const playError = { current: { id: null, n: 0 } };
+  const { result } = renderHook(() => useAudioErrorRecovery({
+    audioRef: { current: audio }, effectCtxRef: { current: {} }, selfPauseRef: { current: false },
+    playingRef: { current: true }, trackRef: { current: track }, playErrorRef: playError,
+    consecutiveFailsRef: { current: 0 }, track, queue: [track.id, 'next'], quality: 'high',
+    getMachine: () => ({ trackId: track.id, intent: 'play', focus: 'own', srcStatus: 'ready' }),
+    dispatchAudio, setTrack: vi.fn(), setLoadingAudio: vi.fn(), setPlaying: vi.fn(),
+    showToast: vi.fn(), next: vi.fn(), onTrackEnded,
+  }));
+  result.current.handleAudioError();
+  expect(dispatchAudio).toHaveBeenCalledWith({ type: 'ENDED' });
+  expect(onTrackEnded).toHaveBeenCalledOnce();
+  expect(api.ensureStreamUrl).not.toHaveBeenCalled();
+  expect(playError.current).toEqual({ id: null, n: 0 });
+});
+
+it('renews mid-track errors after a retry delay, not as a finished track', async () => {
+  vi.useFakeTimers();
+  try {
+    const track = { id: 'midway', title: 'Mid', artist: 'Art' };
+    const signed = location.origin + '/api/stream-proxy?exp=1&sig=s';
+    const audio = { getAttribute: () => signed, currentSrc: signed, currentTime: 40,
+      duration: 200, readyState: 4, paused: false, ended: false, error: { code: 2 } };
+    const dispatchAudio = vi.fn();
+    const onTrackEnded = vi.fn();
+    const { result } = renderHook(() => useAudioErrorRecovery({
+      audioRef: { current: audio }, effectCtxRef: { current: {} }, selfPauseRef: { current: false },
+      playingRef: { current: true }, trackRef: { current: track }, playErrorRef: { current: { id: null, n: 0 } },
+      consecutiveFailsRef: { current: 0 }, track, queue: [track.id], quality: 'high',
+      getMachine: () => ({ trackId: track.id, intent: 'play', focus: 'own', srcStatus: 'ready' }),
+      dispatchAudio, setTrack: vi.fn(), setLoadingAudio: vi.fn(), setPlaying: vi.fn(),
+      showToast: vi.fn(), next: vi.fn(), onTrackEnded,
+    }));
+    result.current.handleAudioError();
+    expect(dispatchAudio).not.toHaveBeenCalledWith({ type: 'ENDED' });
+    expect(onTrackEnded).not.toHaveBeenCalled();
+    expect(api.ensureStreamUrl).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(180);
+    expect(api.ensureStreamUrl).toHaveBeenCalledTimes(1);
+    expect(api.ensureStreamUrl).toHaveBeenCalledWith(expect.objectContaining({ id: 'midway' }),
+      expect.objectContaining({ forceRefresh: true, purpose: 'recovery' }));
+  } finally { vi.useRealTimers(); }
+});
+
+it('reports a final Media3 error as is, without a WebView retry ladder', () => {
+  const track = { id: 'native-fail', title: 'N', artist: 'A' };
+  const signed = location.origin + '/api/stream-proxy?exp=1&sig=s';
+  const audio = { getAttribute: () => signed, currentSrc: signed, currentTime: 40,
+    duration: 200, readyState: 4, paused: false, ended: false,
+    error: { final: true, code: 3, nativeCode: 'EXO_DECODER_INIT', message: 'Codec no soportado' } };
+  const dispatchAudio = vi.fn();
+  const showToast = vi.fn();
+  const onTrackEnded = vi.fn();
+  const next = vi.fn();
+  const { result } = renderHook(() => useAudioErrorRecovery({
+    audioRef: { current: audio }, effectCtxRef: { current: {} }, selfPauseRef: { current: false },
+    playingRef: { current: true }, trackRef: { current: track }, playErrorRef: { current: { id: null, n: 0 } },
+    consecutiveFailsRef: { current: 0 }, track, queue: [track.id, 'next'], quality: 'high',
+    getMachine: () => ({ trackId: track.id, intent: 'play', focus: 'own', srcStatus: 'ready' }),
+    dispatchAudio, setTrack: vi.fn(), setLoadingAudio: vi.fn(), setPlaying: vi.fn(),
+    showToast, next, onTrackEnded,
+  }));
+  result.current.handleAudioError();
+  expect(dispatchAudio).toHaveBeenCalledWith({ type: 'USER_PAUSE' });
+  expect(showToast).toHaveBeenCalledWith('Codec no soportado');
+  expect(api.reportPlaybackError).toHaveBeenCalledWith(expect.objectContaining({
+    errorCode: 'EXO_DECODER_INIT', errorMessage: 'Codec no soportado',
+  }));
+  expect(api.ensureStreamUrl).not.toHaveBeenCalled();
+  expect(onTrackEnded).not.toHaveBeenCalled();
+  expect(next).not.toHaveBeenCalled();
+});
+
 it('replaces a failed direct URL with the signed proxy once and preserves position', async () => {
   vi.useFakeTimers();
   const directUrl = 'https://rr1.googlevideo.com/videoplayback?expire=1900000000';

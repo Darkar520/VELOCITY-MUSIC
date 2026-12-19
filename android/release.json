@@ -1,8 +1,8 @@
 {
-  "version": "3.47.1",
+  "version": "3.48.0",
   "notes": [
-    "Android recupera la carátula de cada canción de la cola aunque la interfaz esté suspendida.",
-    "La pantalla de bloqueo y la notificación reciben las portadas tardías y conservan la imagen al volver a la app.",
-    "Actualizaciones verificadas desde Perfil, con descarga en segundo plano y opción de solo Wi-Fi."
+    "Reproducción nativa con AndroidX Media3: la sesión multimedia, la notificación y los controles del sistema sobreviven a la interfaz.",
+    "Cola nativa de hasta 500 pistas, avance automático, repetición, orden aleatorio y reproducción sin conexión desde el almacenamiento privado.",
+    "Recuperación acotada de errores de red, renovación de enlaces firmados y sincronización de foco, pausa y posición con la interfaz."
   ]
 }

@@ -80,7 +80,7 @@ test('top-songs shelf requires its browse params and maps all provider-ranked tr
   assert.equal(artistTopSongsItems(page).length, 1);
   assert.deepEqual(mapArtistTopSongs([rawTrack], 'UC-pink-floyd', 'Pink Floyd'), [{
     id: 'track-id-01', title: 'Time', artist: 'Pink Floyd', artistId: 'UC-pink-floyd',
-    album: 'The Dark Side of the Moon', albumId: 'MPREb_dark-side', durationSeconds: '6:53',
+    album: 'The Dark Side of the Moon', albumId: 'MPREb_dark-side', durationSeconds: 413,
     cover: 'cover.jpg', artworkUrl: 'cover.jpg', mainstream: true,
   }]);
 });

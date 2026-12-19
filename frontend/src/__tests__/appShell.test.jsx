@@ -509,7 +509,8 @@ describe('App shell — flujos críticos', () => {
       await vi.advanceTimersByTimeAsync(600);
     });
     apiMock.peekPlaybackUrl.mockImplementation(p=>p.id===b.id?broken:null);
-    apiMock.ensureStreamUrl.mockResolvedValue(broken);
+    // The renewal is a network request: the native error arrives while it is in flight.
+    apiMock.ensureStreamUrl.mockImplementation(()=>new Promise(resolve=>setTimeout(()=>resolve(broken),100)));
     let attempts=0;
     playSpy.mockImplementation(function(){
       if(this.getAttribute('src')===broken && ++attempts<=8){
@@ -521,6 +522,8 @@ describe('App shell — flujos críticos', () => {
     Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
     try{
       await act(async()=>{fireEvent.ended(audio);});
+      // A hidden page can defer timers indefinitely: the first renewal starts at once.
+      expect(apiMock.ensureStreamUrl.mock.calls.filter(([,o])=>o?.forceRefresh)).toHaveLength(1);
       Object.defineProperties(audio,{readyState:{value:0,configurable:true},ended:{value:false,configurable:true},error:{value:{code:4},configurable:true}});
       await act(async()=>{fireEvent.error(audio);await vi.advanceTimersByTimeAsync(900);});
       expect(attempts).toBeLessThanOrEqual(2);

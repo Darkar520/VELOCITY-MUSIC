@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mockear fetch antes de importar api.js
 const mockFetch = vi.fn();
@@ -318,5 +318,83 @@ describe('api.lyrics', () => {
     });
     const r = await api.lyrics({ artist: 'X', title: 'Y' });
     expect(r.synced).toContain('Hello');
+  });
+});
+
+describe('api.signQueue', () => {
+  beforeEach(() => { mockFetch.mockReset(); setToken('queue-session'); });
+  afterEach(() => setToken(null));
+
+  const ok = signatures => ({ ok: true, text: async () => JSON.stringify({ signatures }) });
+  const future = () => Math.floor(Date.now() / 1000) + 3600;
+  const track = i => ({ id: 'r' + i, artist: 'Artist ' + i, title: 'Song ' + i, quality: 'high' });
+
+  it('signs the whole queue in order across pages with absolute URLs', async () => {
+    mockFetch.mockImplementation(async (url, options) => {
+      const body = JSON.parse(options.body);
+      expect(options.method).toBe('POST');
+      expect(options.headers['Content-Type']).toBe('application/json');
+      return ok(body.tracks.map((_, i) => ({ exp: future(), sig: 'sig-' + body.tracks[0].id + '-' + i })));
+    });
+    const tracks = Array.from({ length: 60 }, (_, i) => track(i));
+    const urls = await api.signQueue(tracks);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).tracks).toHaveLength(50);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).tracks[0].artist).toBe('Artist 0');
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).tracks).toHaveLength(10);
+    expect(urls).toHaveLength(60);
+    expect(urls.every(Boolean)).toBe(true);
+    expect(urls[0]).toContain('id=r0');
+    expect(urls[59]).toContain('id=r59');
+    expect(new URL(urls[0], location.href).href).toBe(urls[0]);
+  });
+
+  it('retries a transient page failure once and keeps every track', async () => {
+    let calls = 0;
+    mockFetch.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, status: 503, statusText: 'unavailable', text: async () => 'not json' };
+      return ok([{ exp: future(), sig: 'late' }]);
+    });
+    const urls = await api.signQueue([track(0)]);
+    expect(calls).toBe(2);
+    expect(urls[0]).toContain('sig=late');
+  });
+
+  it('leaves a persistently failing page as nulls without dropping the rest', async () => {
+    mockFetch.mockImplementation(async (url, options) => {
+      const page = JSON.parse(options.body).tracks;
+      if (page.length > 1) return ok(page.map((_, i) => ({ exp: future(), sig: 'p' + i })));
+      return { ok: false, status: 500, statusText: 'boom', text: async () => '' };
+    });
+    const urls = await api.signQueue(Array.from({ length: 51 }, (_, i) => track(i)));
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(urls.slice(0, 50).every(Boolean)).toBe(true);
+    expect(urls.slice(50)).toEqual([null]);
+  });
+
+  it('propagates a client error without retrying', async () => {
+    mockFetch.mockImplementation(async () => ({ ok: false, status: 403, statusText: 'Forbidden',
+      text: async () => JSON.stringify({ error: 'nope' }) }));
+    await expect(api.signQueue([track(0)])).rejects.toMatchObject({ status: 403 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops immediately when the caller aborts', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(api.signQueue([track(0)], controller.signal)).rejects.toBeTruthy();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('trims names and normalizes quality in the request body', async () => {
+    let body;
+    mockFetch.mockImplementation(async (url, options) => {
+      body = JSON.parse(options.body);
+      return ok([{ exp: future(), sig: 'normalized' }]);
+    });
+    await api.signQueue([{ id: 'x', artist: '  Spaced  ', title: ' Song ' }]);
+    expect(body.tracks[0]).toMatchObject({ artist: 'Spaced', title: 'Song' });
+    expect(body.tracks[0].quality).toBe('medium');
   });
 });

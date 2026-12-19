@@ -2,7 +2,7 @@ import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { MAX_REDIRECTS, isRedirectStatus, resolveRedirect } from '../lib/redirectPolicy.js';
-import { CONTINUATION_TIMEOUT_MS } from './mediaContinuation.js';
+import { CONTINUATION_TIMEOUT_MS, sameRepresentation } from './mediaContinuation.js';
 import { startupBudget } from '../../shared/playbackBudget.js';
 
 /**
@@ -43,7 +43,9 @@ export const PROXY_TIMEOUT_MS = 10000;
  * cuando lo necesita).
  */
 export const RANGE_CHUNK_BYTES = 512 * 1024;
-export const DOWNLOAD_CHUNK_BYTES = 2 * 1024 * 1024;
+// Downloads use the same block: a larger probe was always refused (403) and
+// only added a round trip before every transfer.
+export const DOWNLOAD_CHUNK_BYTES = RANGE_CHUNK_BYTES;
 const AUDIO_CACHE_HEADERS = {
   'Cache-Control': 'private, no-store, no-transform',
   'CDN-Cache-Control': 'no-store',
@@ -160,6 +162,41 @@ export function planUpstreamRange(clientRange) {
   return { kind: 'bounded', range: 'bytes=' + start + '-' + (start + RANGE_CHUNK_BYTES - 1) };
 }
 
+// Media clients that take Content-Length as the end of the resource. An open
+// range must give them the rest of the file, not a 512 KiB slice they would
+// report as end of stream (Media3/ExoPlayer, legacy Android MediaPlayer).
+const CONTINUOUS_CLIENT_UA = /\b(?:stagefright|AndroidXMedia3|ExoPlayerLib)\//i;
+
+export function wantsContinuousDelivery(req) {
+  return req?.query?.delivery === 'continuous' ||
+    CONTINUOUS_CLIENT_UA.test(String(req?.headers?.['user-agent'] || ''));
+}
+
+/** `bytes=N-` → N; cualquier otra forma → null. */
+export function openRangeStart(clientRange) {
+  const m = /^bytes\s*=\s*(\d+)\s*-\s*$/i.exec(String(clientRange ?? '').trim());
+  const start = m ? Number(m[1]) : NaN;
+  return Number.isSafeInteger(start) ? start : null;
+}
+
+/**
+ * Elige cómo se sirve una petición:
+ *   purpose=download             → descarga (prioridad de fondo, 25 s, fuente completa)
+ *   sin Range                    → 200 completo encadenando bloques (interactivo por defecto)
+ *   bytes=N- con entrega continua → 206 N-(total-1)/total encadenando bloques
+ *   resto                        → relay acotado/passthrough (navegadores, A39/A46)
+ */
+export function planDelivery({ range, purpose, continuous }) {
+  const download = purpose === 'download';
+  const plan = planUpstreamRange(range);
+  const open = openRangeStart(range);
+  let chain = null;
+  if (plan.kind === 'full') chain = { start: 0, partial: false };
+  else if (continuous && !download && open != null) chain = { start: open, partial: true };
+  const bounded = /^bytes=(\d+)-/i.exec(plan.range || '');
+  const start = chain ? chain.start : bounded ? Number(bounded[1]) : null;
+  return { plan, download, chain, start };
+}
 /**
  * Crea el handler de Express del Stream_Proxy.
  *
@@ -171,7 +208,6 @@ export function planUpstreamRange(clientRange) {
 export function createStreamProxyHandler({
   resolveUrl, fetchImpl = fetch, timeoutMs = PROXY_TIMEOUT_MS, logger = console, playbackMetrics = null,
   priority = (_kind, _background, _signal, run) => run(), firstBlock = null,
-  downloadChunkBytes = DOWNLOAD_CHUNK_BYTES,
   downloadStartupMs = timeoutMs === PROXY_TIMEOUT_MS ? 25000 : timeoutMs,
 }) {
   return async function streamProxyHandler(req, res) {
@@ -185,6 +221,17 @@ export function createStreamProxyHandler({
     const stream = String(req.query.stream || '').trim() || undefined;
     const videoId = String(req.query.id || '').trim() || undefined;
     const quality = String(req.query.quality || '').trim() || undefined;
+    const resolveParams = {
+      artist: v.artist, title: v.title, stream, videoId, quality,
+      ...(req.query.durationSeconds > 0 && { durationSeconds: Number(req.query.durationSeconds) }),
+    };
+    // purpose/delivery are transport hints outside the HMAC signature. They
+    // only choose priority and framing, never which track is served.
+    const purpose = String(req.query.purpose || '');
+    const head = req.method === 'HEAD';
+    const { plan, download, chain, start: startOffset } = planDelivery({
+      range: req.headers.range, purpose, continuous: wantsContinuousDelivery(req),
+    });
     const metric = playbackMetrics?.startProxy({
       identity: [videoId || '', v.artist, v.title, quality || '', req.headers.range || ''].join('\0'),
       isRange: Boolean(req.headers.range),
@@ -210,8 +257,9 @@ export function createStreamProxyHandler({
     }
 
     // The route already checked the HMAC and expiry. Skip the asynchronous
-    // URL resolver and its queue on an exact hit for this preparation.
-    const prepared = req.headers.range === 'bytes=0-' && req.query.sig &&
+    // URL resolver and its queue on an exact hit for this preparation. A
+    // continuous client needs the whole file, so it never takes this slice.
+    const prepared = !head && !chain && req.headers.range === 'bytes=0-' && req.query.sig &&
       firstBlock?.getPrepared?.(req.query.sig);
     if (prepared) {
       res.writeHead(206, prepared.headers);
@@ -219,16 +267,18 @@ export function createStreamProxyHandler({
       res.end();
       return;
     }
-    const plan = planUpstreamRange(req.headers.range);
     // The first range spends only what remains after preparation, including
     // retries. A user-supplied budget cannot raise the server's maximum.
-    const secondBlock = firstBlock?.complete && plan.range?.startsWith('bytes=' + RANGE_CHUNK_BYTES + '-');
-    let rangeBudget = timeoutMs;
-    if (timeoutMs === PROXY_TIMEOUT_MS) {
-      if (plan.range?.startsWith('bytes=0-')) rangeBudget = startupBudget(req.query.startupMs);
-      else if (secondBlock) rangeBudget = CONTINUATION_TIMEOUT_MS;
+    // Interactive playback (with or without Range) never inherits the 25 s
+    // download budget or its background priority.
+    const secondBlock = !chain && firstBlock?.complete && plan.range?.startsWith('bytes=' + RANGE_CHUNK_BYTES + '-');
+    let startupMs = timeoutMs;
+    if (download) startupMs = downloadStartupMs;
+    else if (timeoutMs === PROXY_TIMEOUT_MS) {
+      if (chain || head || startOffset === 0) startupMs = startupBudget(req.query.startupMs);
+      else if (secondBlock) startupMs = CONTINUATION_TIMEOUT_MS;
     }
-    const startupDeadline = Date.now() + (plan.kind === 'full' ? downloadStartupMs : rangeBudget);
+    const startupDeadline = Date.now() + startupMs;
     // A timer may fire before Date.now() advances to the next millisecond.
     // Once it fires, no retry can reclaim the apparent remainder.
     let startupExpired = false;
@@ -291,7 +341,7 @@ export function createStreamProxyHandler({
               // pidió un rango acotado. No esperar el resto de ese cuerpo.
               if (abortAtLimit) controller.abort();
               else {
-                // streamFull comparte el controller con los siguientes chunks.
+                // streamChain comparte el controller con los siguientes chunks.
                 // Cancelar solo el body actual, no toda la descarga.
                 try { await primed.reader.cancel(); } catch { /* ignore */ }
               }
@@ -336,31 +386,36 @@ export function createStreamProxyHandler({
         } catch { /* la telemetría no debe bloquear el proxy */ }
         // Las cabeceras ya salieron: cerrar el cuerpo incompleto permite que
         // el elemento <audio> emita error y active la recuperación acotada.
-        if (!res.destroyed) res.destroy();
+        truncate(res);
       }
     };
 
-    // Modo 'full' (cliente sin Range — descargas/prebuffer): encadena chunks
-    // acotados desde 0 hasta el final y los sirve como UN cuerpo 200 con
-    // Content-Length = tamaño total (streaming progresivo). El timeout del
-    // intento cubre la resolución + el PRIMER chunk; después la transferencia
-    // fluye libre, igual que el relay simple (4.7 no debe matar descargas lentas).
-    const streamFull = async (url, controller, resetDeadline, clearDeadline) => {
-      let start = 0;
+    const logRangeMismatch = (requestedStart) => {
+      try {
+        logger?.warn?.('[stream-proxy] rango de descarga inválido', JSON.stringify({
+          code: 'STREAM_UPSTREAM_RANGE_MISMATCH', requestedStart,
+        }));
+      } catch { /* la telemetría no debe bloquear el proxy */ }
+    };
+
+    // Entrega encadenada: sin Range (200 con Content-Length total) o rango
+    // abierto de un cliente continuo (206 N-(total-1)/total). Bloques de
+    // RANGE_CHUNK_BYTES, como mucho uno adelantado. googlevideo rechaza
+    // bloques de más de ~1 MiB, así que no se sondea con uno mayor. El
+    // presupuesto de arranque cubre resolución + primer bloque; después cada
+    // lectura tiene su propio límite. Un fallo tras las cabeceras destruye la
+    // respuesta: el cliente detecta el cuerpo corto y reanuda por Range.
+    const streamChain = async (url, controller, resetDeadline, clearDeadline) => {
+      let start = chain.start;
       let first = true;
-      let contentLength = null;
-      let blockSize = downloadChunkBytes;
-      let nextBlock;
-      // Reintentos de chunk con backoff: googlevideo aplica límites de ráfaga
-      // por IP; un 403 puntual de un chunk se cura solo en ~1-2 s. Sin esto,
-      // una descarga completa (muchos chunks seguidos) quedaba truncada en el
-      // primer 403 de mitad de stream.
+      let total = null;
+      let nextBlock = null;
+      // A prepared first block (already in memory) starts audio at once.
+      const seed = !download ? firstBlock?.get?.(url) : null;
       // Reintentos de chunk SOLO para 403 y SOLO a mitad de stream: los 403
       // por ráfaga de googlevideo se curan en ~1-2 s. El PRIMER chunk falla
       // rápido (sin reintentos) para que el reintento con forceRefresh del
-      // handler re-resuelva una URL fresca; reintentar una URL caducada 3 veces
-      // solo añadiría latencia. Fallos no transitorios (redirect bloqueado,
-      // red, otros estados) no se reintentan aquí.
+      // handler re-resuelva una URL fresca.
       const fetchChunk = async (range, allowRetries) => {
         const attempts = allowRetries ? 3 : 1;
         let last;
@@ -373,7 +428,7 @@ export function createStreamProxyHandler({
           }
           try {
             resetDeadline();
-            last = await priority('block', true, controller.signal, () => fetchUpstream(url, range, controller.signal));
+            last = await priority('block', download, controller.signal, () => fetchUpstream(url, range, controller.signal));
           } catch {
             last = { kind: 'networkError' };
           } finally {
@@ -391,22 +446,23 @@ export function createStreamProxyHandler({
         }
         return last;
       };
-      async function loadBlock(offset) {
-        const range = () => 'bytes=' + offset + '-' + (offset + blockSize - 1);
-        let r = await fetchChunk(range(), offset > 0 && blockSize === RANGE_CHUNK_BYTES);
-        if (blockSize > RANGE_CHUNK_BYTES && r.kind === 'ok' && r.upstream.status === 403) {
-          r.upstream.body?.cancel().catch(() => {});
-          metric?.recordRetry();
-          blockSize = RANGE_CHUNK_BYTES;
-          r = await fetchChunk(range(), offset > 0);
-        }
-        return { rangeHeader: range(), r };
-      }
+      const loadBlock = async (offset) => {
+        const seeded = seededBlock(seed, offset);
+        if (seeded) return seeded;
+        const rangeHeader = 'bytes=' + offset + '-' + (offset + RANGE_CHUNK_BYTES - 1);
+        return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start) };
+      };
+      const abandon = () => {
+        controller.abort();
+        truncate(res);
+        return { kind: 'ok', upstream: null };
+      };
       while (true) {
-        const {rangeHeader, r} = await (nextBlock || loadBlock(start));
+        const { rangeHeader, r } = await (nextBlock || loadBlock(start));
+        nextBlock = null;
         if (r.kind !== 'ok') {
-          if (res.headersSent) { res.end(); return { kind: 'ok', upstream: null }; }
-          if (typeof clearDeadline === 'function') clearDeadline();
+          if (res.headersSent) return abandon();
+          clearDeadline();
           return r;
         }
         const up = r.upstream;
@@ -416,89 +472,74 @@ export function createStreamProxyHandler({
           if (!first) {
             // Ya se entregó un prefijo: concatenar ahora el archivo completo
             // duplicaría bytes y corrompería el audio/descarga.
-            controller.abort();
+            try { up.body?.cancel().catch(() => {}); } catch { /* ignore */ }
             try {
               logger?.warn?.('[stream-proxy] CDN dejó de respetar Range', JSON.stringify({
                 code: 'STREAM_UPSTREAM_RANGE_MISMATCH', requestedStart: start,
               }));
             } catch { /* la telemetría no debe bloquear el proxy */ }
-            if (!res.destroyed) res.destroy();
-            return { kind: 'ok', upstream: null };
+            return abandon();
           }
           const primed = await primeBody(up, controller);
-          if (!primed) {
-            if (res.headersSent) { res.end(); return { kind: 'ok', upstream: null }; }
-            return { kind: 'networkError' };
-          }
-          if (first) {
-            if (!res.headersSent) {
-              const headers = buildResponseHeaders((name) => up.headers.get(name));
-              res.writeHead(200, headers);
-            }
-            first = false;
-          }
+          if (!primed) return { kind: 'networkError' };
+          res.writeHead(200, buildResponseHeaders((name) => up.headers.get(name)));
+          first = false;
           const stream = bodyStream(primed, controller);
-          if (stream) {
-            try { await pipeline(stream, res); }
-            catch { if (!res.destroyed) res.destroy(); }
-          } else res.end();
+          if (!stream) { res.end(); return { kind: 'ok', upstream: null }; }
+          try { await pipeline(stream, res); } catch { truncate(res); }
           return { kind: 'ok', upstream: null };
         }
 
-        // Fin del archivo alcanzado antes de lo esperado (416).
         if (up.status === 416) {
-          if (first) {
-            if (typeof clearDeadline === 'function') clearDeadline();
-            return { kind: 'upstreamBad', status: 416 };
+          try { up.body?.cancel().catch(() => {}); } catch { /* ignore */ }
+          if (!first) return abandon();
+          clearDeadline();
+          // A continuous client asked beyond the end: report the real size.
+          if (chain.start > 0) {
+            return { kind: 'rangeNotSatisfiable', total: parseContentRange(up.headers.get('content-range'))?.total ?? null };
           }
-          res.end();
-          return { kind: 'ok', upstream: null };
+          return { kind: 'upstreamBad', status: 416 };
         }
 
         if (up.status !== 206) {
-          if (first) {
-            if (typeof clearDeadline === 'function') clearDeadline();
-            return { kind: 'upstreamBad', status: up.status };
-          }
-          // Error a mitad de stream: terminar sin estado adicional (4.8).
-          res.end();
-          return { kind: 'ok', upstream: null };
+          if (!first) return abandon();
+          clearDeadline();
+          return { kind: 'upstreamBad', status: up.status };
         }
 
         const boundedRange = boundedContentRange(rangeHeader, up.headers.get('content-range'));
-        if (!boundedRange || (contentLength != null && boundedRange.total !== contentLength)) {
-          try {
-            logger?.warn?.('[stream-proxy] rango de descarga inválido', JSON.stringify({
-              code: 'STREAM_UPSTREAM_RANGE_MISMATCH', requestedStart: start,
-            }));
-          } catch { /* la telemetría no debe bloquear el proxy */ }
+        if (!boundedRange || (total != null && boundedRange.total !== total)) {
+          logRangeMismatch(start);
           controller.abort();
           if (!res.headersSent) return { kind: 'upstreamRangeInvalid' };
-          if (!res.destroyed) res.destroy();
-          return { kind: 'ok', upstream: null };
+          return abandon();
         }
 
         // Si no hay body, la respuesta no está realmente lista para audio.
         // Detectarlo antes de escribir headers habilita el refresh interno.
         const primed = await primeBody(up, controller);
         if (!primed || !primed.reader) {
-          if (res.headersSent) { res.end(); return { kind: 'ok', upstream: null }; }
+          if (res.headersSent) return abandon();
           return { kind: 'networkError' };
         }
 
         if (first) {
-          if (!res.headersSent) {
-            contentLength = boundedRange.total;
-            const fullHeaders = {
-              'Content-Type': up.headers.get('content-type') || 'audio/mp4',
-              'Accept-Ranges': 'bytes',
-              ...AUDIO_CACHE_HEADERS,
-            };
-            // Content-Length honesto (total del archivo): si el stream muere a
-            // mitad, el cliente detecta el cuerpo corto y reintenta la descarga
-            // en lugar de aceptar un blob truncado silenciosamente.
-            if (contentLength != null) fullHeaders['Content-Length'] = String(contentLength);
-            res.writeHead(200, fullHeaders);
+          total = boundedRange.total;
+          const headers = {
+            'Content-Type': up.headers.get('content-type') || 'audio/mp4',
+            'Accept-Ranges': 'bytes',
+            ...AUDIO_CACHE_HEADERS,
+          };
+          // Content-Length honesto: si el stream muere a mitad, el cliente
+          // detecta el cuerpo corto y reanuda con Range en lugar de aceptar
+          // un archivo truncado.
+          if (chain.partial) {
+            headers['Content-Range'] = `bytes ${chain.start}-${total - 1}/${total}`;
+            headers['Content-Length'] = String(total - chain.start);
+            res.writeHead(206, headers);
+          } else {
+            headers['Content-Length'] = String(total);
+            res.writeHead(200, headers);
           }
           first = false;
         }
@@ -541,16 +582,16 @@ export function createStreamProxyHandler({
               receivedBytes: primed.bytesRead, requestedStart: start,
             }));
           } catch { /* la telemetría no debe bloquear el proxy */ }
-          controller.abort();
-          // Error de red a mitad del cuerpo: terminar sin estado adicional (4.8).
-          if (!res.headersSent) return { kind: 'networkError' };
-          if (!res.destroyed) res.destroy();
-          return { kind: 'ok', upstream: null };
+          if (!res.headersSent) {
+            controller.abort();
+            return { kind: 'networkError' };
+          }
+          return abandon();
         }
 
         if (boundedRange.end >= boundedRange.total - 1) break;
         start = boundedRange.end + 1;
-        if (controller.signal.aborted || res.destroyed) break;
+        if (controller.signal.aborted || res.destroyed) return abandon();
       }
       res.end();
       return { kind: 'ok', upstream: null };
@@ -572,9 +613,14 @@ export function createStreamProxyHandler({
       });
     }
 
+    // A WEB_REMIX source whose tail failed verification. A replacement for a
+    // continuation must be the same representation, or two encodings would be
+    // spliced into one body.
+    let continuationFailedUrl = null;
+
     // Un intento = resolver (con o sin caché) + fetch upstream. Devuelve un
-    // resultado tipado sin escribir en `res` (salvo en el modo 'full', que
-    // empieza a transmitir en cuanto tiene el primer chunk), para poder
+    // resultado tipado sin escribir en `res` (salvo la entrega encadenada,
+    // que empieza a transmitir en cuanto tiene el primer bloque), para poder
     // reintentar limpiamente con forceRefresh.
     const attempt = async (forceRefresh) => {
       let targetUrl;
@@ -588,16 +634,15 @@ export function createStreamProxyHandler({
       req.once?.('aborted', abortResolve);
       res.once?.('close', abortOnResponseClose);
       try {
+        const continuationRetry = forceRefresh && continuationFailedUrl != null;
         const resolved = await raceWithTimeout(
-          resolveUrl(
-            { artist: v.artist, title: v.title, stream, videoId, quality,
-              ...(req.query.durationSeconds > 0 && {durationSeconds:Number(req.query.durationSeconds)}) },
-            // A download needs the entire file. On a cache miss go straight
-            // to the complete-source resolver instead of extracting a prefix
-            // and queuing a second extraction under the same startup deadline.
-            { forceRefresh, preferComplete:plan.kind === 'full' || (forceRefresh && /^bytes=0-/i.test(plan.range || '')),
-              background: plan.kind === 'full', download: plan.kind === 'full', timeoutMs: resolveTimeout, signal: resolveController.signal },
-          ),
+          resolveUrl(resolveParams, {
+            forceRefresh,
+            // A download, or a fresh source after a failed one, needs the
+            // entire file: go straight to the complete-source resolver.
+            preferComplete: download || (forceRefresh && (startOffset === 0 || continuationRetry)),
+            background: download, download, timeoutMs: resolveTimeout, signal: resolveController.signal,
+          }),
           resolveTimeout,
           abortResolve,
         );
@@ -608,7 +653,11 @@ export function createStreamProxyHandler({
           return { kind: 'resolveError', status:503, code:resolved.errorCode, retryable:resolved.retryable };
         }
         targetUrl = resolved && resolved.url;
-        const prefix = /^bytes=(\d+)-(\d+)$/i.exec(plan.range || '');
+        if (targetUrl && continuationRetry && startOffset > 0 &&
+            !sameRepresentation(continuationFailedUrl, targetUrl)) {
+          return { kind: 'resolveError', status: 503, retryable: true };
+        }
+        const prefix = !chain && /^bytes=(\d+)-(\d+)$/i.exec(plan.range || '');
         if (targetUrl && !forceRefresh && prefix && Number(prefix[1]) < RANGE_CHUNK_BYTES) {
           const hit = firstBlock?.get(targetUrl);
           const start = Number(prefix[1]);
@@ -625,16 +674,21 @@ export function createStreamProxyHandler({
             return {kind:'ok', upstream:null};
           }
         }
-        // Keep the fast first block. For continuations require the same
-        // representation with verified access to the last range.
-        if (targetUrl && firstBlock?.complete && !/^bytes=0-/i.test(plan.range || '')) {
-          targetUrl = await raceWithTimeout(
+        // Keep the fast first block. Everything else (continuations, whole
+        // bodies) requires the same representation with verified access to
+        // the last range. A failed check drops that exact cached URL at any
+        // offset, so the next request cannot inherit a poisoned source.
+        if (targetUrl && firstBlock?.complete && (chain || startOffset !== 0)) {
+          const verified = await raceWithTimeout(
             firstBlock.complete(targetUrl, {videoId, quality}, {
-              priority, background:plan.kind === 'full', signal:resolveController.signal,
-              invalidateOnFailure: Boolean(secondBlock && resolved.fromCache),
+              priority, background: download, signal: resolveController.signal, invalidateOnFailure: true,
             }), remainingStartupMs(), abortResolve,
           );
-          if (!targetUrl) return {kind:'resolveError',status:503,retryable:plan.kind === 'full'};
+          if (!verified) {
+            continuationFailedUrl = targetUrl;
+            return { kind: 'resolveError', status: 503, retryable: true, continuation: true };
+          }
+          targetUrl = verified;
         }
       } catch (err) {
         return { kind: 'resolveError', status: err && err.status ? err.status : 502 };
@@ -665,8 +719,8 @@ export function createStreamProxyHandler({
         timer = null;
       };
 
-      if (plan.kind === 'full') {
-        return streamFull(targetUrl, controller, resetDeadline, clearDeadline);
+      if (chain) {
+        return streamChain(targetUrl, controller, resetDeadline, clearDeadline);
       }
 
       try {
@@ -708,14 +762,80 @@ export function createStreamProxyHandler({
       }
     };
 
+    // HEAD answers type and size with a one-byte upstream probe. It never
+    // pulls the audio body, so download managers cannot trigger a transfer.
+    const respondHead = async () => {
+      for (const forceRefresh of [false, true]) {
+        const budget = remainingStartupMs();
+        if (budget <= 0 || res.destroyed) break;
+        const controller = new AbortController();
+        watchResponseClose(res, controller);
+        const timer = setTimeout(() => controller.abort(), budget);
+        try {
+          const resolved = await raceWithTimeout(resolveUrl(resolveParams, {
+            forceRefresh, preferComplete: false, background: download, download, timeoutMs: budget, signal: controller.signal,
+          }), budget, () => controller.abort());
+          if (resolved?.status === 'degraded' || resolved?.mode === 'degraded') {
+            return res.status(503).json({ error: 'No se pudo resolver la pista.' });
+          }
+          if (!resolved?.url) return res.status(404).json({ error: 'No se encontró una fuente de audio.' });
+          const r = await fetchUpstream(resolved.url, 'bytes=0-0', controller.signal);
+          if (r.kind !== 'ok') {
+            return res.status(502).json({ error: 'La fuente de audio redirigió a un destino no permitido.' });
+          }
+          const up = r.upstream;
+          try { await up.body?.cancel(); } catch { /* ignore */ }
+          let total = null;
+          if (up.status === 206) total = parseContentRange(up.headers.get('content-range'))?.total ?? null;
+          else if (up.status === 200) {
+            const size = Number(up.headers.get('content-length'));
+            total = Number.isSafeInteger(size) && size > 0 ? size : null;
+          } else {
+            if (!forceRefresh) continue;
+            return res.status(502).json({ error: 'La fuente de audio respondió ' + up.status + '.' });
+          }
+          const headers = {
+            'Content-Type': up.headers.get('content-type') || 'audio/mp4',
+            'Accept-Ranges': 'bytes',
+            ...AUDIO_CACHE_HEADERS,
+          };
+          const asked = /^bytes=(\d+)-(\d*)$/i.exec(String(req.headers.range || '').trim());
+          if (total != null && asked) {
+            const first = Number(asked[1]);
+            const last = asked[2] === '' ? total - 1 : Math.min(Number(asked[2]), total - 1);
+            if (first >= total || last < first) {
+              res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + total });
+              return res.end();
+            }
+            res.writeHead(206, {
+              ...headers,
+              'Content-Range': `bytes ${first}-${last}/${total}`,
+              'Content-Length': String(last - first + 1),
+            });
+            return res.end();
+          }
+          if (total != null) headers['Content-Length'] = String(total);
+          res.writeHead(200, headers);
+          return res.end();
+        } catch {
+          if (forceRefresh || res.destroyed) break;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (!res.headersSent && !res.destroyed) res.status(504).json({ error: 'La fuente de audio no está disponible.' });
+    };
+    if (head) return respondHead();
+
     // 1er intento con caché. Si el upstream falla (URL de audio expirada/403) o
     // hay error de red, se reintenta UNA vez re-resolviendo con URL fresca.
-    let r = await attempt(false);
+    // A recovery request from byte zero starts from a fresh source.
+    let r = await attempt(purpose === 'recovery' && startOffset === 0);
     // A valid first block does not guarantee the complete source is usable.
-    // Only restart from byte zero and share the original request deadline.
-    // Never join bytes from two encodings or retry an explicit denial.
+    // Retry a fresh resolution from byte zero, or after a failed tail check at
+    // any offset, sharing the original deadline. Never retry an explicit denial.
     const retryResolution = r.kind === 'resolveError' && r.status === 503 && r.retryable === true
-      && (plan.kind === 'full' || /^bytes=0-/i.test(plan.range || '')) && remainingStartupMs() >= 1500;
+      && (r.continuation || startOffset === 0) && remainingStartupMs() >= 1500;
     if (!res.destroyed && !res.headersSent && !req.aborted && remainingStartupMs() > 0 &&
         (retryResolution || r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
       r = await attempt(true);
@@ -723,8 +843,11 @@ export function createStreamProxyHandler({
 
     if (res.destroyed) return;
 
-    // Si ya se enviaron cabeceras (p.ej. fallo durante el pipe), solo terminar. (4.8)
-    if (res.headersSent) return res.end();
+    // Si ya se enviaron cabeceras, el cuerpo terminó o se trunca. (4.8)
+    if (res.headersSent) {
+      if (!res.writableEnded) truncate(res);
+      return;
+    }
 
     if (r.kind === 'ok' && r.upstream) {
       try {
@@ -732,8 +855,16 @@ export function createStreamProxyHandler({
         return;
       } catch {
         if (!res.headersSent) return res.status(504).json({ error: 'La fuente de audio no está disponible.' });
-        return res.end();
+        truncate(res);
+        return;
       }
+    }
+    if (r.kind === 'rangeNotSatisfiable') {
+      res.writeHead(416, {
+        'Accept-Ranges': 'bytes', ...AUDIO_CACHE_HEADERS,
+        ...(r.total != null && { 'Content-Range': 'bytes */' + r.total }),
+      });
+      return res.end();
     }
     if (r.kind === 'redirectBlocked') {
       // No se reintenta: re-resolver daría el mismo salto. Se responde 502 sin
@@ -752,6 +883,30 @@ export function createStreamProxyHandler({
   };
 }
 
+// After the headers are out, only an aborted connection tells the client the
+// body is incomplete. end() would present a truncated file as complete.
+function truncate(res) {
+  if (res.destroyed || res.writableEnded) return;
+  if (typeof res.destroy === 'function') res.destroy();
+  else res.end?.();
+}
+
+// The first block already in memory, served from `offset` as a 206 block.
+function seededBlock(hit, offset) {
+  if (!hit?.data?.length || offset >= hit.data.length) return null;
+  const total = parseContentRange(hit.headers?.['content-range'])?.total;
+  if (!Number.isSafeInteger(total) || total < hit.data.length) return null;
+  const end = hit.data.length - 1;
+  const body = hit.data.subarray(offset);
+  return {
+    rangeHeader: 'bytes=' + offset + '-' + end,
+    r: { kind: 'ok', upstream: new Response(body, { status: 206, headers: {
+      'content-type': hit.headers['Content-Type'] || hit.headers['content-type'] || 'audio/mp4',
+      'content-range': 'bytes ' + offset + '-' + end + '/' + total,
+      'content-length': String(body.length),
+    } }) },
+  };
+}
 function watchResponseClose(res, controller) {
   if (typeof res?.once !== 'function') return;
   const cleanup = () => {

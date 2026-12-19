@@ -217,7 +217,7 @@ test('GET /api/stream-sign requiere JWT y devuelve exp+sig', async () => {
   assert.ok(res.body.sig.length > 10);
 });
 
-test('Android queue signing requires a session, limits batch size and never resolves unrelated tracks', async () => {
+test('Android queue signing requires a session, validates each track on its own and never resolves audio', async () => {
   let resolved = false;
   const app = buildTestApp({extractorImpl:async () => {resolved=true;}});
   const endpoint = '/api/stream-sign/queue';
@@ -225,12 +225,26 @@ test('Android queue signing requires a session, limits batch size and never reso
   await request(app).post(endpoint).send({tracks:[song]}).expect(401);
   const token = await loginToken(app,'queue-sign@example.com');
   const sign = tracks => request(app).post(endpoint).set('Authorization','Bearer '+token).send({tracks});
-  for (const batch of [[],Array(33).fill(song),[null],[{...song,title:'A\nB'}]]) await sign(batch).expect(400);
-  const res = await sign([song,{...song,id:'lmnopqrstuv'}]).expect(200);
+  for (const batch of [[],Array(101).fill(song),'tracks']) await sign(batch).expect(400);
+  // Queues longer than the old 32-entry window are accepted in one page.
+  const long = await sign(Array.from({length:100},(_,i) => ({...song,id:'track-'+String(i).padStart(5,'0')}))).expect(200);
+  assert.equal(long.body.signatures.length,100);
+  assert.ok(long.body.signatures.every(Boolean));
+  const mixed = [song,null,{...song,title:'A\nB'},{...song,stream:7},{...song,id:'lmnopqrstuv'}];
+  const res = await sign(mixed).expect(200);
   assert.equal(res.headers['cache-control'],'no-store');
-  assert.equal(res.body.signatures.length,2);
-  assert.notEqual(res.body.signatures[0].sig,res.body.signatures[1].sig);
-  assert.equal(resolved,false);
+  assert.equal(res.body.signatures.length,5);
+  assert.deepEqual(res.body.invalid,[1,2,3]);
+  assert.deepEqual(res.body.signatures.slice(1,4),[null,null,null]);
+  assert.notEqual(res.body.signatures[0].sig,res.body.signatures[4].sig);
+  // A signature from the batch opens the proxy; transport hints stay outside
+  // the HMAC, while changing a signed field is still rejected.
+  const {exp,sig} = res.body.signatures[0];
+  const base = {transport:'2',artist:'B',title:'A',id:'abcdefghijk',quality:'high',durationSeconds:'184',exp:String(exp),sig};
+  await request(app).get('/api/stream-proxy').query({...base,title:'Other'}).expect(401);
+  await request(app).get('/api/stream-proxy').query({...base,delivery:'continuous',purpose:'recovery',_r:'1'})
+    .expect(res => assert.notEqual(res.status,401));
+  assert.equal(resolved,true,'only the proxy request resolves audio');
 });
 
 test('GET /api/playback/prepare autentica, resuelve y firma antes de devolver la fuente', async () => {
