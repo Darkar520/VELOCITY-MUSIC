@@ -78,11 +78,10 @@ public final class PlaybackService extends MediaSessionService {
     private static volatile PlaybackService instance;
     private volatile boolean audioLive;
     private volatile String activeTrackId;
+    private volatile List<String> upcoming = Collections.emptyList();
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Object urlLock = new Object();
-    private final HashMap<String, String> urls = new HashMap<>();
-    private final UrlRequests urlRequests = new UrlRequests();
+    private final Sources sources = new Sources();
     private final LinkedHashMap<String, byte[]> artwork = new LinkedHashMap<String, byte[]>(12, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) { return size() > 12; }
     };
@@ -92,48 +91,53 @@ public final class PlaybackService extends MediaSessionService {
             publish(false);
         }
     };
-    private final ResolvingDataSource.Resolver resolver = new ResolvingDataSource.Resolver() {
-        @Override public DataSpec resolveDataSpec(DataSpec spec) throws IOException {
-            String id = spec.uri.getSchemeSpecificPart();
-            if (id == null || id.isEmpty()) throw new NoUrlException("velocity-no-id");
-            if (store.has(id)) {
-                store.touch(id);
-                return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
-            }
+    // The main thread only calls get/put. The loader can block on disk
+    // without holding this monitor, even when awakened by an offline write.
+    static final class Sources {
+        private final HashMap<String, String> urls = new HashMap<>();
+        private final UrlRequests urlRequests = new UrlRequests();
+        private volatile long offlineRevision;
+
+        synchronized String get(String id) { return urls.get(id); }
+
+        synchronized void put(String id, String url) {
+            if (url == null) offlineRevision++;
+            else urls.put(id, url);
+            urlRequests.finish(id);
+            notifyAll();
+        }
+
+        // A null result means the recording is available locally.
+        String resolve(String id, OfflineStore store, Runnable request, PlaybackCoordinator.Clock clock)
+                throws NoUrlException {
             String url = null;
-            long deadline = SystemClock.elapsedRealtime() + URL_WAIT_MS;
+            long deadline = clock.elapsedRealtime() + URL_WAIT_MS;
             while (true) {
-                boolean needRequest = false;
-                synchronized (urlLock) {
-                    if (store.has(id)) {
-                        store.touch(id);
-                        return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
-                    }
-                    url = urls.get(id);
-                    if (url != null && StreamUrl.expired(url, System.currentTimeMillis())) {
-                        urls.remove(id);
-                        url = null;
-                    }
-                    if (url != null) break;
-                    if (SystemClock.elapsedRealtime() >= deadline) break;
-                    needRequest = true;
+                // Never acquire the disk monitor under the main thread's URL
+                // lock. Recheck the revision to avoid losing a concurrent put.
+                long revision = offlineRevision;
+                if (store.has(id)) {
+                    store.touch(id);
+                    urlRequests.finish(id);
+                    return null;
                 }
-                if (needRequest) requestUrl(id);
-                synchronized (urlLock) {
-                    if (store.has(id)) {
-                        store.touch(id);
-                        return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
-                    }
+                synchronized (this) {
+                    if (revision != offlineRevision) continue;
                     url = urls.get(id);
                     if (url != null && StreamUrl.expired(url, System.currentTimeMillis())) {
                         urls.remove(id);
                         url = null;
                     }
                     if (url != null) break;
-                    long waitMs = Math.min(400, deadline - SystemClock.elapsedRealtime());
+                    if (clock.elapsedRealtime() >= deadline) break;
+                }
+                if (urlRequests.begin(id)) request.run();
+                synchronized (this) {
+                    if (revision != offlineRevision || urls.containsKey(id)) continue;
+                    long waitMs = Math.min(400, deadline - clock.elapsedRealtime());
                     if (waitMs <= 0) break;
                     try {
-                        urlLock.wait(waitMs);
+                        wait(waitMs);
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                         break;
@@ -144,6 +148,16 @@ public final class PlaybackService extends MediaSessionService {
                 urlRequests.finish(id);
                 throw new NoUrlException("velocity-no-url");
             }
+            return url;
+        }
+    }
+
+    private final ResolvingDataSource.Resolver resolver = new ResolvingDataSource.Resolver() {
+        @Override public DataSpec resolveDataSpec(DataSpec spec) throws IOException {
+            String id = spec.uri.getSchemeSpecificPart();
+            if (id == null || id.isEmpty()) throw new NoUrlException("velocity-no-id");
+            String url = sources.resolve(id, store, () -> requestUrl(id), SystemClock::elapsedRealtime);
+            if (url == null) return spec.buildUpon().setUri(Uri.fromFile(store.fileOf(id))).build();
             String framed = StreamUrl.continuous(url);
             if (id.equals(coordinator.recoveringId())) framed = StreamUrl.recovery(framed, 1);
             return spec.buildUpon().setUri(Uri.parse(framed)).build();
@@ -452,6 +466,7 @@ public final class PlaybackService extends MediaSessionService {
             try {
                 packet.put("event", "offline-index");
                 packet.put("ids", new JSONArray(store.index()));
+                packet.put("bytes", store.totalBytes()).put("cap", OFFLINE_CAP_BYTES);
             } catch (JSONException impossible) {
                 return;
             }
@@ -486,23 +501,19 @@ public final class PlaybackService extends MediaSessionService {
         List<String> evicted = Collections.emptyList();
         try {
             evicted = store.put(id, part, msg.optInt("total", 0), msg.optLong("size", 0),
-                    msg.optString("sha256"), msg.optString("mime"), bytes, activeTrackId);
-            if (store.has(id)) {
-                synchronized (urlLock) {
-                    urlRequests.finish(id);
-                    urlLock.notifyAll();
-                }
-            }
+                    msg.optString("sha256"), msg.optString("mime"), bytes, activeTrackId,
+                    upcoming, msg.optBoolean("background"));
+            if (store.has(id)) sources.put(id, null);
         } catch (IOException rejected) {
             failure = rejected.getMessage();
         }
+        ack(id, part, failure == null, failure);
         if (!evicted.isEmpty()) {
             try {
                 MainActivity.post(new JSONObject().put("event", "offline-evicted")
                         .put("ids", new JSONArray(evicted)).toString());
             } catch (JSONException ignored) { }
         }
-        ack(id, part, failure == null, failure);
     }
 
     private void ack(String id, int part, boolean ok, String error) {
@@ -527,20 +538,15 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private void putUrl(String id, String url) {
-        synchronized (urlLock) {
-            urls.put(id, url);
-            urlRequests.finish(id);
-            urlLock.notifyAll();
-        }
+        sources.put(id, url);
     }
 
     private String urlFor(String id) {
-        synchronized (urlLock) { return urls.get(id); }
+        return sources.get(id);
     }
 
     /** One need-urls request per id while a loader waits for a signature. */
     private void requestUrl(String id) {
-        if (!urlRequests.begin(id)) return;
         try {
             MainActivity.post(new JSONObject().put("event", "need-urls")
                     .put("ids", new JSONArray(Collections.singletonList(id))).toString());
@@ -576,6 +582,13 @@ public final class PlaybackService extends MediaSessionService {
         if (player == null || coordinator == null) return;
         String id = coordinator.activeTrackId();
         activeTrackId = id;
+        int current = player.getCurrentMediaItemIndex();
+        List<String> next = new ArrayList<>(3);
+        int count = player.getMediaItemCount();
+        for (int offset = 1; current >= 0 && offset < count && offset <= 3; offset++) {
+            next.add(player.getMediaItemAt((current + offset) % count).mediaId);
+        }
+        upcoming = next;
         PlaybackCoordinator.StatePacket state;
         try {
             state = coordinator.buildState(id == null ? null : urlFor(id));

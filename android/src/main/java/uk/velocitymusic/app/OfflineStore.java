@@ -100,6 +100,11 @@ final class OfflineStore {
      */
     synchronized List<String> put(String id, int part, int total, long size, String sha256, String mime,
             byte[] data, String protectId) throws IOException {
+        return put(id, part, total, size, sha256, mime, data, protectId, List.of(), false);
+    }
+
+    synchronized List<String> put(String id, int part, int total, long size, String sha256, String mime,
+            byte[] data, String protectId, List<String> upcoming, boolean background) throws IOException {
         if (!validId(id) || part < 0 || total <= 0 || part >= total
                 || size <= 0 || size > MAX_FILE_BYTES || data == null || data.length > MAX_PART_BYTES
                 || sha256 == null || !sha256.matches("[a-f0-9]{64}")) {
@@ -112,6 +117,10 @@ final class OfflineStore {
         if (fresh) {
             //noinspection ResultOfMethodCallIgnored
             partial.delete();
+            uploads.remove(key);
+            if (background && totalBytes() - fileOf(id).length() + size > capBytes) {
+                throw new IOException("offline-capacity");
+            }
             state = new UploadState(total, size, sha256);
             uploads.put(key, state);
         } else {
@@ -143,6 +152,12 @@ final class OfflineStore {
             throw new IOException("offline-digest");
         }
         File done = fileOf(id);
+        // A foreground write may have completed between chunks. Background
+        // migration must never make room by evicting an earlier recording.
+        if (background && totalBytes() - done.length() + size > capBytes) {
+            partial.delete();
+            throw new IOException("offline-capacity");
+        }
         if (!partial.renameTo(done)) {
             //noinspection ResultOfMethodCallIgnored
             partial.delete();
@@ -152,7 +167,7 @@ final class OfflineStore {
         done.setLastModified(System.currentTimeMillis());
         String cleanMime = mime == null ? "" : mime.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
         writeMeta(new File(dir, key + ".meta"), id + "\t" + size + "\t" + cleanMime + "\t" + sha256);
-        return evict(protectId != null && !protectId.isEmpty() ? protectId : id);
+        return evict(protectId, id, upcoming);
     }
 
     private static String digestOf(File file) throws IOException {
@@ -243,18 +258,25 @@ final class OfflineStore {
      * protected active item. Returns the recording ids removed from disk.
      */
     synchronized List<String> evict(String protectId) {
+        return evict(protectId, null, List.of());
+    }
+
+    synchronized List<String> evict(String protectId, String written, List<String> upcoming) {
         List<String> evicted = new ArrayList<>();
         File[] files = dir.listFiles((d, name) -> name.endsWith(".audio"));
         if (files == null) return evicted;
         long total = 0;
         for (File file : files) total += file.length();
         if (total <= capBytes) return evicted;
-        String protectKey = validId(protectId) ? keyOf(protectId) : null;
+        java.util.Set<String> protectedKeys = new java.util.HashSet<>();
+        if (validId(protectId)) protectedKeys.add(keyOf(protectId));
+        if (validId(written)) protectedKeys.add(keyOf(written));
+        for (String next : upcoming) if (validId(next)) protectedKeys.add(keyOf(next));
         Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
         for (File file : files) {
             if (total <= capBytes) break;
             String key = file.getName().substring(0, file.getName().length() - ".audio".length());
-            if (key.equals(protectKey)) continue;
+            if (protectedKeys.contains(key)) continue;
             File meta = new File(dir, key + ".meta");
             String id = readId(meta);
             total -= file.length();

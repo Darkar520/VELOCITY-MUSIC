@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.*;
 import static org.junit.Assert.*;
 
 public class OfflineStoreTest {
@@ -40,6 +41,31 @@ public class OfflineStoreTest {
 
     private static byte[] part(byte[] data, int from, int to) {
         return Arrays.copyOfRange(data, from, to);
+    }
+
+    @Test public void urlPublicationDoesNotWaitForDiskAfterLoaderWakeup() throws Exception {
+        PlaybackService.Sources sources = new PlaybackService.Sources();
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        CountDownLatch requested = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Thread> worker = new java.util.concurrent.atomic.AtomicReference<>();
+        byte[] data = bytes("a");
+        try {
+            Future<String> load = threads.submit(() -> {
+                worker.set(Thread.currentThread());
+                return sources.resolve("a",store,requested::countDown,System::currentTimeMillis);
+            });
+            assertTrue(requested.await(3,TimeUnit.SECONDS));
+            synchronized (store) {
+                store.put("a",0,1,1,sha(data),"",data);
+                sources.put("a",null);
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                while (worker.get().getState() != Thread.State.BLOCKED && System.nanoTime() < end) Thread.sleep(5);
+                assertEquals(Thread.State.BLOCKED, worker.get().getState());
+                Future<String> main = threads.submit(() -> { sources.put("b","fresh"); return sources.get("b"); });
+                assertEquals("fresh", main.get(2, TimeUnit.SECONDS));
+            }
+            assertNull(load.get(3,TimeUnit.SECONDS));
+        } finally { threads.shutdownNow(); }
     }
 
     @Test public void storesPartsAndIndexesTheRecording() throws Exception {
@@ -76,6 +102,41 @@ public class OfflineStoreTest {
         assertFalse(store.has("r2"));
         assertFalse(store.has("r3"));
         assertTrue(store.index().isEmpty());
+    }
+
+    @Test public void protectsNewWriteAndActiveEvenWithTiedOrFutureTimes() throws Exception {
+        OfflineStore tiny = new OfflineStore(dir, 2);
+        byte[] data = bytes("a");
+        for (String id : List.of("active", "other")) {
+            tiny.put(id, 0, 1, 1, sha(data), "", data);
+            assertTrue(tiny.fileOf(id).setLastModified(System.currentTimeMillis() + 100000));
+        }
+        assertEquals(List.of("other"), tiny.put("new", 0, 1, 1, sha(data), "", data, "active"));
+        assertTrue(tiny.has("active") && tiny.has("new"));
+        store.put("other",0,1,1,sha(data),"",data);
+        // FAT/exFAT timestamps cannot represent the Unix epoch.
+        long tied = 1_700_000_000_000L;
+        for (String id : List.of("active","new","other")) {
+            assertTrue(tiny.fileOf(id).setLastModified(tied));
+            assertEquals(tied, tiny.fileOf(id).lastModified());
+        }
+        assertEquals(List.of("other"), tiny.evict("active","new",List.of()));
+    }
+
+    @Test public void backgroundStopsAtCapacityAndForegroundProtectsNextThree() throws Exception {
+        OfflineStore tiny = new OfflineStore(dir, 5);
+        byte[] data = bytes("a");
+        List<String> next = List.of("s2","s3","s4");
+        for (String id : List.of("s1","s2","s3","s4","far")) {
+            tiny.put(id, 0, 1, 1, sha(data), "", data);
+        }
+        try {
+            tiny.put("last",0,1,1,sha(data),"",data,"s1", next, true);
+            fail("background migration should stop");
+        } catch (IOException full) { assertEquals("offline-capacity",full.getMessage()); }
+        assertTrue(tiny.has("far"));
+        assertEquals(List.of("far"),tiny.put("last",0,1,1,sha(data),"",data,"s1", next, false));
+        assertTrue(tiny.index().containsAll(List.of("s1","s2","s3","s4","last")));
     }
 
     @Test public void deleteRemovesEveryTrace() throws Exception {
