@@ -1485,12 +1485,45 @@ test('purpose=recovery skips prepared/seed caches, avoids double forceRefresh an
   assert.equal(preparedHits, 0);
   assert.equal(seedHits, 0);
 
-  // Rapid second recovery call with same signature is throttled: serves from cache, never forces yt-dlp refresh.
+  // A second request still bypasses prepared data. A real upstream
+  // rejection permits a reactive retry even inside the proactive cooldown.
   const res2 = makeStreamingRes();
   await handler({ query: { artist: 'a', title: 't', id: 'vid1', sig: 'sig1', purpose: 'recovery' }, headers: { range: 'bytes=0-' } }, res2);
-  assert.equal(res2.statusCode, 206);
-  assert.equal(preparedHits, 1);
-  assert.deepEqual(calls, [true]);
+  assert.equal(res2.statusCode, 502);
+  assert.equal(preparedHits, 0);
+  assert.equal(seedHits, 0);
+  assert.deepEqual(calls, [true, false, true]);
+});
+
+test('recovery cooldown limits only proactive refresh, never a failed seek or fresh prefix', async () => {
+  const calls = [];
+  const url = 'https://media.googlevideo.com/videoplayback?itag=251&expire=2200000000';
+  let rejected = false, cacheReads = 0;
+  const read = () => { cacheReads++; return null; };
+  const handler = createStreamProxyHandler({
+    recoveryCooldownMs: 5000, firstBlock: { get: read, getPrepared: read },
+    resolveUrl: async (_p, opts) => { calls.push(opts.forceRefresh); return { url }; },
+    fetchImpl: async (_url, { headers }) => {
+      const range = new Headers(headers).get('range');
+      const start = Number(/bytes=(\d+)/.exec(range)[1]);
+      if (start === 700000 && !rejected) {
+        rejected = true;
+        return new Response(null,{status:403});
+      }
+      return new Response('abcd',{status:206,headers:{'content-range':'bytes '+start+'-'+(start+3)+'/700004',
+        'content-length':'4','content-type':'audio/mp4'}});
+    },
+  });
+  const query = { artist: 'a', title:'t', id:'vid1', sig:'one', purpose:'recovery' };
+  for (const range of ['bytes=0-', 'bytes=700000-', 'bytes=0-', 'bytes=0-3']) {
+    const res = makeStreamingRes();
+    await handler({ query, headers: { range } },res);
+    assert.equal(res.statusCode,206,range);
+    assert.equal(Buffer.concat(res.chunks).toString(),'abcd');
+  }
+  assert.equal(rejected,true);
+  assert.equal(cacheReads,0);
+  assert.deepEqual(calls,[true,false,true,false,false]);
 });
 
 test('discarded upstream bodies are cancelled on redirect hops, non-206 and invalid bounded ranges', async () => {
@@ -1540,13 +1573,31 @@ test('lookahead timeout on block N+1 does not abort block N while streaming', as
   const chunk = Buffer.alloc(RANGE_CHUNK_BYTES, 0x41);
   const total = RANGE_CHUNK_BYTES * 2;
   let blockCalls = 0;
+  let lookaheadExpired = false, lastAfterTimeout = false;
   const handler = createStreamProxyHandler({
     timeoutMs: 120,
     resolveUrl: async () => ({ url: 'https://media.googlevideo.com/two-blocks' }),
     fetchImpl: async (_url, { signal }) => {
       blockCalls++;
       if (blockCalls === 1) {
-        return new Response(chunk, {
+        return new Response(new ReadableStream({
+          start(stream) {
+            stream.enqueue(chunk.subarray(0, 1));
+            const pulse = setInterval(() => {
+              if (!lookaheadExpired) {
+                stream.enqueue(chunk.subarray(1 + sent, 2 + sent));
+                sent++;
+                return;
+              }
+              clearInterval(pulse);
+              lastAfterTimeout = !signal.aborted;
+              stream.enqueue(chunk.subarray(1 + sent));
+              stream.close();
+            }, 30);
+            let sent = 0;
+            signal.addEventListener('abort', () => clearInterval(pulse), { once:true });
+          },
+        }), {
           status: 206,
           headers: {
             'content-type': 'audio/mp4',
@@ -1557,7 +1608,10 @@ test('lookahead timeout on block N+1 does not abort block N while streaming', as
       }
       // Block 2 hangs until its own lookahead abort fires.
       return new Promise((_, reject) => {
-        signal.addEventListener('abort', () => reject(new Error('lookahead aborted')), { once: true });
+        signal.addEventListener('abort', () => {
+          lookaheadExpired = true;
+          reject(new Error('lookahead aborted'));
+        }, { once: true });
       });
     },
   });
@@ -1566,4 +1620,37 @@ test('lookahead timeout on block N+1 does not abort block N while streaming', as
   await handler({ query: { artist: 'a', title: 't', delivery: 'continuous' }, headers: { range: 'bytes=0-' } }, res);
   const delivered = Buffer.concat(res.chunks);
   assert.equal(delivered.length, RANGE_CHUNK_BYTES, 'block 0 finishes completely despite lookahead timeout');
+  assert.ok(lastAfterTimeout);
+  assert.deepEqual(delivered,chunk);
+});
+
+test('disconnect during block 1 aborts its upstream signal and cancels its reader', async () => {
+  const res = makeStreamingRes();
+  const write = res.write.bind(res);
+  let block = 0, block1Aborted = false, cancelled = false;
+  res.write = bytes => {
+    const ok = write(bytes);
+    if (res.chunks.length === 2) setImmediate(() => res.destroy());
+    return ok;
+  };
+  const handler = createStreamProxyHandler({
+    timeoutMs: 5000,
+    resolveUrl: async () => ({ url: 'https://media.googlevideo.com/abort' }),
+    fetchImpl: async (_url, { signal }) => {
+      const offset = block++ * RANGE_CHUNK_BYTES;
+      if (offset) signal.addEventListener('abort', () => { block1Aborted = true; }, { once:true });
+      const body = !offset ? Buffer.alloc(RANGE_CHUNK_BYTES) : new ReadableStream({
+        start(stream) { stream.enqueue(new Uint8Array([7])); },
+        cancel() { cancelled = true; },
+      });
+      return new Response(body,{status:206, headers:{
+        'content-type':'audio/mp4','content-length':String(RANGE_CHUNK_BYTES),
+        'content-range':'bytes '+offset+'-'+(offset+RANGE_CHUNK_BYTES-1)+'/'+(2*RANGE_CHUNK_BYTES),
+      }});
+    },
+  });
+  await handler({query:{artist:'a',title:'t',delivery:'continuous'}, headers:{range:'bytes=0-'}},res);
+  assert.equal(res.chunks.length,2);
+  assert.equal(block1Aborted,true);
+  assert.equal(cancelled,true);
 });

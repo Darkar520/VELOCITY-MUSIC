@@ -244,7 +244,7 @@ export function createStreamProxyHandler({
     const recoveryNow = Date.now();
     const recoveryThrottled = isRecovery && recoveryCooldownMs > 0
       && recoveryNow - (recoveryCooldowns.get(recoveryKey) || 0) < recoveryCooldownMs;
-    const bypassCaches = isRecovery && !recoveryThrottled;
+    const bypassCaches = isRecovery;
     const head = req.method === 'HEAD';
     const { plan, download, chain, start: startOffset } = planDelivery({
       range: req.headers.range, purpose, continuous: wantsContinuousDelivery(req),
@@ -375,6 +375,9 @@ export function createStreamProxyHandler({
             });
           }
         } finally {
+          if (!result?.done && (expectedBytes == null || primed.bytesRead < expectedBytes)) {
+            try { primed.reader.cancel().catch(() => {}); } catch { /* already closed */ }
+          }
           try { primed.reader.releaseLock(); } catch { /* ignore */ }
         }
       }
@@ -443,24 +446,29 @@ export function createStreamProxyHandler({
       // por ráfaga de googlevideo se curan en ~1-2 s. El PRIMER chunk falla
       // rápido (sin reintentos) para que el reintento con forceRefresh del
       // handler re-resuelva una URL fresca.
-      const fetchChunk = async (range, allowRetries, blockController, manageMainDeadline) => {
+      const fetchChunk = async (range, allowRetries, lookahead) => {
         const attempts = allowRetries ? 3 : 1;
         let last;
         for (let i = 0; i < attempts; i++) {
-          if (blockController.signal.aborted) return { kind: 'networkError' };
+          if (controller.signal.aborted) return { kind: 'networkError' };
           if (i > 0) {
             metric?.recordRetry();
-            await sleep(i === 1 ? 800 : i === 2 ? 1800 : 3200, blockController.signal);
-            if (blockController.signal.aborted) return { kind: 'networkError' };
+            await sleep(i === 1 ? 800 : 1800, controller.signal);
+            if (controller.signal.aborted) return { kind: 'networkError' };
           }
+          // Each header attempt has a separate deadline. The parent signal
+          // remains attached to the body after the header timer is cleared.
+          const deadline = lookahead ? new AbortController() : null;
+          const signal = deadline ? AbortSignal.any([controller.signal, deadline.signal]) : controller.signal;
+          const timer = deadline && setTimeout(() => deadline.abort(), timeoutMs);
           try {
-            if (manageMainDeadline) resetDeadline();
-            last = await priority('block', download, blockController.signal,
-              () => fetchUpstream(url, range, blockController.signal));
+            if (!lookahead) resetDeadline();
+            last = await priority('block', download, signal, () => fetchUpstream(url, range, signal));
           } catch {
             last = { kind: 'networkError' };
           } finally {
-            if (manageMainDeadline) clearDeadline();
+            if (lookahead) clearTimeout(timer);
+            else clearDeadline();
           }
           if (
             last.kind === 'ok' &&
@@ -478,22 +486,7 @@ export function createStreamProxyHandler({
         const seeded = seededBlock(seed, offset);
         if (seeded) return seeded;
         const rangeHeader = 'bytes=' + offset + '-' + (offset + RANGE_CHUNK_BYTES - 1);
-        if (!isLookahead) {
-          return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start, controller, true) };
-        }
-        // Lookahead gets its own controller/timer so a slow block N+1 header
-        // never cancels block N while it is still streaming to the client.
-        const lookaheadController = new AbortController();
-        const abortLookahead = () => lookaheadController.abort();
-        controller.signal.addEventListener('abort', abortLookahead, { once: true });
-        const timer = setTimeout(abortLookahead, timeoutMs);
-        try {
-          if (controller.signal.aborted) return { rangeHeader, r: { kind: 'networkError' } };
-          return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start, lookaheadController, false) };
-        } finally {
-          clearTimeout(timer);
-          controller.signal.removeEventListener('abort', abortLookahead);
-        }
+        return { rangeHeader, r: await fetchChunk(rangeHeader, offset > chain.start, isLookahead) };
       };
       const abandon = () => {
         cancelPendingBlock();
@@ -705,7 +698,7 @@ export function createStreamProxyHandler({
           return { kind: 'resolveError', status: 503, retryable: true };
         }
         const prefix = !chain && /^bytes=(\d+)-(\d+)$/i.exec(plan.range || '');
-        if (targetUrl && !forceRefresh && prefix && Number(prefix[1]) < RANGE_CHUNK_BYTES) {
+        if (targetUrl && !bypassCaches && !forceRefresh && prefix && Number(prefix[1]) < RANGE_CHUNK_BYTES) {
           const hit = firstBlock?.get(targetUrl);
           const start = Number(prefix[1]);
           const end = Math.min(Number(prefix[2]), (hit?.data.length || 0) - 1);
@@ -882,7 +875,7 @@ export function createStreamProxyHandler({
     // hay error de red, se reintenta UNA vez re-resolviendo con URL fresca.
     // A recovery request from byte zero starts from a fresh source, bounded by
     // recoveryCooldownMs so a signed URL cannot force-refresh yt-dlp in a loop.
-    const initialForce = bypassCaches && startOffset === 0;
+    const initialForce = isRecovery && !recoveryThrottled && startOffset === 0;
     if (initialForce) recordRecovery(recoveryKey, recoveryNow);
     let r = await attempt(initialForce);
     // A valid first block does not guarantee the complete source is usable.
@@ -891,9 +884,8 @@ export function createStreamProxyHandler({
     // and never issue two consecutive forceRefresh attempts.
     const retryResolution = r.kind === 'resolveError' && r.status === 503 && r.retryable === true
       && (r.continuation || startOffset === 0) && remainingStartupMs() >= 1500;
-    if (!initialForce && !recoveryThrottled && !res.destroyed && !res.headersSent && !req.aborted && remainingStartupMs() > 0 &&
+    if (!initialForce && !res.destroyed && !res.headersSent && !req.aborted && remainingStartupMs() > 0 &&
         (retryResolution || r.kind === 'upstreamBad' || r.kind === 'networkError' || r.kind === 'upstreamRangeInvalid')) {
-      if (isRecovery) recordRecovery(recoveryKey, Date.now());
       r = await attempt(true);
     }
 
@@ -984,6 +976,9 @@ function watchResponseClose(res, controller) {
 
 function readWithTimeout(reader, timeoutMs, controller, onTimeout) {
   let timer;
+  const abort = () => { try { reader.cancel().catch(() => {}); } catch { /* already closed */ } };
+  if (controller?.signal.aborted) abort();
+  else controller?.signal.addEventListener('abort', abort, { once: true });
   return Promise.race([
     reader.read(),
     new Promise((_, reject) => {
@@ -993,7 +988,10 @@ function readWithTimeout(reader, timeoutMs, controller, onTimeout) {
         reject(Object.assign(new Error('upstream idle timeout'), { code: 'STREAM_UPSTREAM_IDLE_TIMEOUT' }));
       }, timeoutMs);
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => {
+    clearTimeout(timer);
+    controller?.signal.removeEventListener('abort', abort);
+  });
 }
 
 function raceWithTimeout(promise, timeoutMs, onTimeout) {
