@@ -15,6 +15,8 @@ function RadioIcon({ c, sz }) {
 }
 
 export function TrackMenu({ trackId, onClose, T, play, backendDown, addToTarget, onToggleFav, goArtist, goAlbum, shareTrack, addToQueue, download, removeDownload, playingFrom, goToPlayingPlaylist }) {
+  const [tuner,setTuner] = React.useState(null);
+  const mode = tuner?.id === trackId ? tuner.mode : 'all';
   // Library store
   const favs = useLibraryStore((s) => s.favs);
   // La mutación duradera llega desde App/useLibraryActions; el store solo expone el estado.
@@ -37,7 +39,7 @@ export function TrackMenu({ trackId, onClose, T, play, backendDown, addToTarget,
   ];
   if (play && !offline && !backendDown) {
     items.unshift({ icon: RadioIcon, label:'Iniciar radio', action: () => {
-      play(tk, [trackId], { radio:true, lightRadio:true, newRadio:true });
+      play(tk, [trackId], { radio:true, lightRadio:true, newRadio:true, ...(mode !== 'all' && {radioMode:mode}) });
       onClose();
     } });
   }
@@ -72,6 +74,16 @@ export function TrackMenu({ trackId, onClose, T, play, backendDown, addToTarget,
             <div style={{ fontSize:11.5, color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{tk.artist}{tk.album ? ` · ${tk.album}` : ''}</div>
           </div>
         </div>
+        {play && !offline && !backendDown && (
+          <div role="group" aria-label="Selección de radio" style={{display:'flex',gap:6,flexWrap:'wrap',padding:'4px 10px'}}>
+            {Object.entries({all:'Todo',popular:'Popular',discover:'Descubrir','deep-cuts':'Joyas ocultas'}).map(([key,label])=>
+              <button key={key} type="button" className="press" aria-pressed={mode===key}
+                onClick={()=>setTuner({id:trackId,mode:key})}
+                style={{fontSize:12,fontWeight:650,padding:'9px 11px',borderRadius:18,cursor:'pointer',
+                  border:'1px solid var(--line)',background:mode===key?T.accent:'var(--surf-1)',
+                  color:mode===key?'var(--surf-0)':'var(--txt-1)'}}>{label}</button>)}
+          </div>
+        )}
         {items.map((it, i) => (
           <button key={i} onClick={it.action} className="press" style={{ display:'flex', alignItems:'center', gap:15, width:'100%', padding:'13px 12px', borderRadius:13, background:'none', border:'none', cursor:'pointer', textAlign:'left' }}>
             <it.icon c={(it.filled || it.hl) ? T.accent : 'var(--txt-1)'} sz={19} filled={it.filled} />

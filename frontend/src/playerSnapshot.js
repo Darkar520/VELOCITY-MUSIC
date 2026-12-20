@@ -31,7 +31,11 @@ export function readSnapshot(storage = localStorage, other = restored) {
   let local;
   try {
     local = JSON.parse(storage.getItem(KEY));
-    if (local?.queueSlot != null) local.queue = JSON.parse(storage.getItem(queueKey(local.queueSlot)));
+    if (local?.queueSlot != null) {
+      const saved = JSON.parse(storage.getItem(queueKey(local.queueSlot)));
+      local.queue = Array.isArray(saved) ? saved : saved?.queue;
+      if (saved?.station) local.station = saved.station;
+    }
   } catch { /* prefer a complete mirror if available */ }
   const useMirror = other?.track?.id && (!local?.track?.id || other.ts > (local.ts || 0)
     || (other.ts === local.ts && !local.queue));
@@ -62,24 +66,29 @@ function compactTrack(t) {
 }
 
 let previousQueue;
+let previousStation;
 let slot;
-export function writeSnapshot({ track, queue, t, duration }, storage = localStorage) {
+export function writeSnapshot({ track, queue, t, duration, station, shuffle, repeat }, storage = localStorage) {
   const ts = serial = Math.max(Date.now(), serial + 1);
-  const payload = { track: compactTrack(track), t, duration, ts };
+  const payload = { track: compactTrack(track), t, duration, ts, shuffle, repeat };
+  if (station) payload.station = station;
   const full = { ...payload, queue };
   const fits = obj => new TextEncoder().encode(encodeLocal(obj)).length < 2048;
   const small = { ...payload, track: { ...payload.track } };
+  const separate = station && !fits({ ...small, queueSlot:1 });
+  if (separate) delete small.station;
   for (const key of ['cover','album','albumId','artistId','source','artist','title']) {
     if (fits({ ...small, queueSlot: 1 })) break;
     delete small.track[key];
   }
-  if (queue.length < 120 && fits({ ...small, queue })) small.queue = queue;
+  if (!separate && queue.length < 120 && fits({ ...small, queue })) small.queue = queue;
   else {
     // Two slots keep the previous pointer valid across an interrupted write.
-    if (previousQueue !== queue) {
+    if (previousQueue !== queue || previousStation !== station) {
       const next = readSnapshot(storage)?.queueSlot === 0 ? 1 : 0;
-      if (!saveLocal(queueKey(next), queue, storage)) return backup(full).catch(() => {});
+      if (!saveLocal(queueKey(next), separate ? {queue, station} : queue, storage)) return backup(full).catch(() => {});
       previousQueue = queue;
+      previousStation = station;
       slot = next;
     }
     small.queueSlot = slot;
@@ -93,7 +102,7 @@ let last = -Infinity;
 export function flushPlayer(store, audio, event = {}) {
   clearTimeout(trailing);
   trailing = null;
-  const { track, queue, duration, time, getMachineState } = store.getState();
+  const { track, queue, station, shuffle, repeat, duration, time, getMachineState } = store.getState();
   const m = getMachineState();
   if (!track?.id || m.trackId !== track.id) return;
   const loaded = audio?.getAttribute && ownsLoadedAudioResource(audio, m);
@@ -102,7 +111,7 @@ export function flushPlayer(store, audio, event = {}) {
     : event.type === 'USER_SEEK' ? event.position
     : m.yieldPosition ?? (loaded && !audio.paused ? clock : m.sessionPosition ?? clock);
   last = performance.now();
-  writeSnapshot({ track, queue, t: Math.max(0, t || 0),
+  writeSnapshot({ track, queue, station, shuffle, repeat, t: Math.max(0, t || 0),
     duration: (loaded && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration) || track.durationSeconds || 0 });
 }
 
@@ -121,7 +130,8 @@ export function watchPlayer(store, audioRef) {
   const targets = [[window, 'pagehide'], [window, 'beforeunload'], [document, 'freeze'], [document, 'visibilitychange']];
   targets.forEach(([target, name]) => target.addEventListener(name, flush));
   const unsubscribe = store.subscribe((next, prev) => {
-    if (next.queue !== prev.queue) queueMicrotask(flush);
+    if (next.queue !== prev.queue || next.station !== prev.station ||
+        next.repeat !== prev.repeat || next.shuffle !== prev.shuffle) queueMicrotask(flush);
   });
   return () => {
     unsubscribe();

@@ -3,6 +3,7 @@
  * repositorios en memoria. Reciben una función `query(text, params)`.
  */
 import { normalizeDurationSeconds } from '../lib/durationSeconds.js';
+import { writableMetadata } from '../lib/officialMusic.js';
 
 const USER_COLS = 'id, email, password_hash, display_name, avatar, is_guest';
 const mapUser = (r) => r ? {
@@ -112,7 +113,7 @@ export function createPgTrackMetaRepo(query) {
     async upsertMany(tracks) {
       if (!Array.isArray(tracks)) return;
       for (const t of tracks.slice(0, 500)) {
-        if (!t || !t.id) continue;
+        if (!writableMetadata(t)) continue;
         await query(
           `INSERT INTO track_meta (id, title, artist, artist_id, album, album_id, genre, cover, duration_seconds, updated_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())

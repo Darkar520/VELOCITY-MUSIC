@@ -30,6 +30,12 @@ export function registerMusicSearch(app, load = nativeSearch, {now=Date.now, lim
         return res.status(400).json({error:'Parámetros de catálogo inválidos.'});
       }
       const input = {q,params,continuation,hl,gl,id};
+      if (kind === 'next' && req.query.mode !== undefined) {
+        if (!['all','popular','discover','deep-cuts'].includes(req.query.mode)) {
+          return res.status(400).json({error:'Filtro de radio inválido.'});
+        }
+        input.mode = req.query.mode;
+      }
       const key = JSON.stringify(input);
       const hit = cache.get(key);
       if (hit) {

@@ -4,6 +4,7 @@ import { writeFile, mkdir as mkdirAsync, copyFile as copyFileAsync, rename as re
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeTrackMetadata } from './trackMetaMerge.js';
+import { writableMetadata } from '../lib/officialMusic.js';
 
 /**
  * Repositorios persistentes en un único archivo JSON.
@@ -375,7 +376,7 @@ export function createJsonTrackMetaRepo() {
       if (!Array.isArray(tracks)) return;
       let changed = false;
       for (const t of tracks.slice(0, 500)) {
-        if (t && t.id) {
+        if (writableMetadata(t)) {
           const prev = store.tracks[t.id];
           store.tracks[t.id] = mergeTrackMetadata(prev, t);
           changed = true;

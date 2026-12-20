@@ -21,7 +21,9 @@ import { normalizeText } from '../lib/normalize.js';
 import { artistNameMatches } from '../lib/lyricsMatch.js';
 import { createLimiter } from '../lib/concurrency.js';
 import { RADIO_CONFIG, requestedRadioLength } from '../lib/radioCohesion.js';
-import { radioRows, radioAnchors, orderRecordingRadio } from '../lib/recordingRadio.js';
+import { parseRadioNext, parseRelated } from '../lib/ytmRadioParser.js';
+import { officialSong, squareCover } from '../lib/officialMusic.js';
+import { radioNeighborhood, radioAnchors, orderRecordingRadio } from '../lib/recordingRadio.js';
 import { SEARCH_FILTERS, parseSearchRows } from '../lib/searchPagination.js';
 
 let _client = null;
@@ -527,43 +529,6 @@ function parseDuration(d) {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Mapea una entrada de "Up Nexts" (radio de YouTube Music) a TrackMetadata. */
-function mapUpNext(s) {
-  let artist = null, artistId = null;
-  if (typeof s.artists === 'string') {
-    artist = s.artists;
-  } else if (Array.isArray(s.artists) && s.artists.length) {
-    artist = s.artists.map((a) => (typeof a === 'string' ? a : a?.name ?? '')).filter(Boolean).join(', ');
-    artistId = s.artists[0]?.artistId ?? null;
-  } else if (s.artists && typeof s.artists === 'object') {
-    artist = s.artists.name ?? null;
-    artistId = s.artists.artistId ?? null;
-  } else if (typeof s.artist === 'string') {
-    artist = s.artist;
-  }
-  // Preferir portada de álbum (si existe) sobre miniatura de video de YouTube.
-  // Las miniaturas de i.ytimg.com son capturas del video, no artwork oficial.
-  const albumThumb = pickBestThumb(s.album?.thumbnails);
-  const rawThumb = s.thumbnail ? hiRes(s.thumbnail) : pickBestThumb(s.thumbnails);
-  // El guard anti-video NO debe reintroducir el thumb de video: si no hay portada
-  // de álbum y la única miniatura es de video, se deja null para que actúe el
-  // fallback (antes un `|| rawThumb` final anulaba el guard).
-  const artworkUrl = albumThumb || (isVideoThumb(rawThumb) ? null : rawThumb);
-  return {
-    id: s.videoId ?? null,
-    title: cleanTitle(s.title ?? s.name ?? null),
-    artist,
-    artistId,
-    album: s.album?.name ?? null,
-    albumId: s.album?.albumId ?? null,
-    durationSeconds: parseDuration(s.duration),
-    artworkUrl,
-    releaseDate: null,
-    genre: extractGenre(s),
-    mainstream: extractPopularity(s),
-  };
-}
-
 // Direct recording radios use at most three supporting first-hop stations.
 /** Timeout por llamada de red que resuelve a `fallback` si expira. (Req 9.4) */
 function withTimeoutPerCall(promise, ms, fallback) {
@@ -576,77 +541,107 @@ function withTimeoutPerCall(promise, ms, fallback) {
   });
 }
 
-// Share the same bounded station between search previews, playback and feed.
+// constructRequest supplies the initialized WEB_REMIX context and visitor headers.
+// Retain raw watch endpoints: the library's flattened song rows lose provenance.
 const stations = new WeakMap();
-export async function recordingStation(client, videoId) {
+const catalog = new Map();
+const lookup = createLimiter(5);
+function remember(tracks) {
+  for (const t of tracks) {
+    if (!officialSong(t)) continue;
+    catalog.delete(t.id);
+    catalog.set(t.id,{track:t,until:Date.now()+30*60_000});
+    if (catalog.size > 5000) catalog.delete(catalog.keys().next().value);
+  }
+  return tracks;
+}
+
+async function loadNext(client,id,endpoint={playlistId:'RDAMVM'+id}) {
+  const data = await client.constructRequest('next',{videoId:id,isAudioOnly:true,...endpoint});
+  const result = parseRadioNext(data);
+  remember(result.tracks);
+  return result;
+}
+
+export async function fillOfficialArtwork(client, tracks) {
+  const albums = new Map();
+  // Bound fan-out even for large playlists with missing or broken artwork.
+  const missing = tracks.filter(t=>officialSong(t) && !t.artworkUrl).slice(0,12);
+  await Promise.all(missing.map(async t=>{
+    if (t.albumId && !albums.has(t.albumId)) {
+      albums.set(t.albumId,withTimeoutPerCall(lookup(async()=>{
+        const album = await client.getAlbum(t.albumId);
+        return squareCover(album?.thumbnails);
+      }),1000,''));
+    }
+    let art = await albums.get(t.albumId);
+    if (!art) art = await withTimeoutPerCall(lookup(async()=>{
+      const song = await client.getSong(t.id);
+      return song?.videoId === t.id && squareCover(song.thumbnails);
+    }),900,'');
+    if (art) t.cover = t.artworkUrl = art;
+  }));
+  return remember(tracks);
+}
+
+async function buildStation(client, videoId, mode) {
+  const base = await loadNext(client,videoId);
+  const seed = base.tracks.find(t=>t.id===videoId);
+  if (!seed) return [];
+  const chip = base.chips.get(mode);
+  if (mode !== 'all' && !chip) return [];
+  // The seed response is the source of both IDs and the opaque tuner params.
+  // Launch all dependent lookups together as soon as those values are known.
+  const [tuned,related,profile] = await Promise.all([
+    mode === 'all' ? null : loadNext(client,videoId,chip),
+    base.relatedId ? withTimeoutPerCall(client.constructRequest('browse',{browseId:base.relatedId}).then(parseRelated),1800,null) : null,
+    withTimeoutPerCall(verifiedArtistProfile(client,seed.artistId),1800,null),
+  ]);
+  const graph = radioNeighborhood(seed,profile?.similarArtists || [],related || {tracks:[],artists:[]});
+  const anchors = radioAnchors(graph,[...base.tracks,...(tuned?.tracks || [])]);
+  const batches = await Promise.all(anchors.map(t=>
+    withTimeoutPerCall(loadNext(client,t.id).then(r=>r.tracks.filter(s=>s.id!==t.id)),1400,[])));
+  return fillOfficialArtwork(client,orderRecordingRadio(graph,base.tracks,batches,100,tuned?.tracks));
+}
+
+export async function recordingStation(client, videoId, mode='all') {
   let cache = stations.get(client);
   if (!cache) { cache = new Map(); stations.set(client, cache); }
-  const hit = cache.get(videoId);
+  const key = mode+':'+videoId;
+  const hit = cache.get(key);
   if (hit && hit.until > Date.now()) return hit.work;
-  const load = async id => {
-    const rows = await client.getUpNexts(id);
-    return (rows || []).filter(t => t && (!t.type || t.type === 'SONG')).map(mapUpNext);
-  };
-  const work = (async () => {
-    const direct = radioRows(await load(videoId), videoId);
-    if (!direct.length) return [];
-    // Never block on all secondary radios. Late or failed neighbors cannot
-    // discard the direct list, or introduce a third hop.
-    const batches = await Promise.all(radioAnchors(direct).map(t =>
-      withTimeoutPerCall(load(t.id), 1400, [])));
-    return orderRecordingRadio(videoId, direct, batches, 100);
-  })();
-  cache.set(videoId, {work, until: Date.now() + 300000});
+  const work = buildStation(client,videoId,mode);
+  cache.set(key, {work, until: Date.now() + 300000});
   if (cache.size > 128) cache.delete(cache.keys().next().value);
   try {
     const tracks = await work;
-    if (!tracks.length && cache.get(videoId)?.work === work) cache.delete(videoId);
+    if (!tracks.length && cache.get(key)?.work === work) cache.delete(key);
     return tracks;
   } catch (err) {
-    if (cache.get(videoId)?.work === work) cache.delete(videoId);
+    if (cache.get(key)?.work === work) cache.delete(key);
     throw err;
   }
 }
 
-export async function getRadio(videoId, limit = RADIO_CONFIG.TARGET_QUEUE_LENGTH) {
-  return withClient(async client => {
-    const count = requestedRadioLength(limit);
-    const station = await recordingStation(client, videoId).catch(() => []);
-    if (station.length) return station.slice(0, count);
-    // No title search: use only the confirmed artist when a station is unavailable.
-    const seed = await getSongByIdWithClient(client, videoId);
-    if (!seed?.artistId) return [];
-    const artist = await client.getArtist(seed.artistId);
-    return radioRows((artist?.topSongs || []).map(mapYTMusicSong)
-      .filter(t => belongsToArtist(t, {artistId:seed.artistId, name:seed.artist})), videoId).slice(0, count);
+export async function getRadio(videoId, limit = RADIO_CONFIG.TARGET_QUEUE_LENGTH, mode='all') {
+  return withClient(async client => (await recordingStation(client,videoId,mode)).slice(0,requestedRadioLength(limit)));
+}
+export function createYTMusicRadio() { return getRadio; }
+
+export async function getSongById(videoId,{cachedOnly=false}={}) {
+  if (!videoId) return null;
+  const hit = catalog.get(videoId);
+  if (cachedOnly) return hit?.until > Date.now() ? hit.track : null;
+  if (hit?.until > Date.now() && hit.track.cover) return hit.track;
+  return withClient(async client=>{
+    const song = hit?.until > Date.now() ? hit.track :
+      (await lookup(()=>loadNext(client,videoId,{}))).tracks.find(t=>t.id===videoId);
+    if (!song) return null;
+    return (await fillOfficialArtwork(client,[song]))[0];
   });
 }
-export function createYTMusicRadio() { return (videoId, limit) => getRadio(videoId, limit); }
 
-async function getSongByIdWithClient(client, videoId) {
-  if (!videoId) return null;
-  const s = await client.getSong(videoId);
-  if (!s) return null;
-  return {
-    id: s.videoId ?? videoId,
-    title: cleanTitle(s.name ?? null),
-    artist: s.artist?.name ?? null,
-    artistId: s.artist?.artistId ?? null,
-    album: s.album?.name ?? null,
-    albumId: s.album?.albumId ?? null,
-    cover: pickBestThumb(s.thumbnails) || null,
-    durationSeconds: s.duration ?? null,
-    genre: extractGenre(s),
-    mainstream: extractPopularity(s),
-  };
-}
-
-export async function getSongById(videoId) {
-  if (!videoId) return null;
-  return withClient((client) => getSongByIdWithClient(client, videoId));
-}
-
-export function createYTMusicSong() { return (videoId) => getSongById(videoId); }
+export function createYTMusicSong() { return getSongById; }
 
 function mapAlbumDetailed(al) {
   return {
@@ -892,11 +887,11 @@ export async function enrichArtistHits(client, page, query) {
 
 // The shared client owns initialization. Locale is request-local, even when
 // two searches in different languages use the same connection pool.
-export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal) {
+export async function musicSearch(kind, {q,params,continuation,hl,gl,id,mode}, signal) {
   const client = await getClientSafe();
   signal.throwIfAborted();
   if (kind === 'next') {
-    const tracks = await recordingStation(client, id);
+    const tracks = await recordingStation(client, id, mode);
     return {tracks:tracks.slice(0, 40)};
   }
   const clientVersion = client.config.INNERTUBE_CLIENT_VERSION;
@@ -934,10 +929,11 @@ export async function musicSearch(kind, {q,params,continuation,hl,gl,id}, signal
       token = page.continuation;
     }
     if (!first.tracks.length && !first.name) throw new Error('Lista no disponible.');
-    return {playlistId,name:first.name,cover:first.cover,tracks:first.tracks};
+    return {playlistId,name:first.name,cover:first.cover,tracks:await fillOfficialArtwork(client,first.tracks)};
   }
   const body = kind === 'more' ? {} : {query:q, ...(params ? {params} : {})};
   const page = filterMusicSearchResult(parseYtmSearch(await request('search',body,continuation)));
+  remember(page.blocks.flatMap(b=>[b.entity || b,...(b.items || [])]));
   return kind === 'search' && !params ? enrichArtistHits(client, page, q) : page;
 }
 

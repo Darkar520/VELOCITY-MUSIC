@@ -47,6 +47,16 @@ test('PostgreSQL metadata upsert uses conservative field-wise updates', async ()
   assert.match(sql, /duration_seconds=CASE WHEN EXCLUDED\.duration_seconds > 0/);
 });
 
+test('shared track metadata requires verified audio and a real artist for YouTube recordings',async()=>{
+  const ids=[];
+  const repo=createPgTrackMetaRepo(async (sql,params)=>ids.push(params[0]));
+  const track={id:'HVTPxnzLvUk',artist:'Fred again..',title:'Victory Lap',type:'song',artistId:'UCfred',musicVideoType:'MUSIC_VIDEO_TYPE_ATV'};
+  await repo.upsertMany([track,{...track,artistId:'VLbad'},{...track,type:'video'},
+    {...track,musicVideoType:'MUSIC_VIDEO_TYPE_UGC'},{...track,cover:'/img?u=https%3A%2F%2Fi.ytimg.com%2Fvi'},
+    {id:'Jwr_JwnupUs',artist:'BJ MusicHD'}]);
+  assert.deepEqual(ids,['HVTPxnzLvUk']);
+});
+
 test('PostgreSQL metadata upsert stores catalog duration labels as integer seconds', async () => {
   const durations = [];
   const repo = createPgTrackMetaRepo(async (_sql, params) => {

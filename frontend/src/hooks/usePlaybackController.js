@@ -20,10 +20,12 @@ import { isDocumentVisible, shouldFadeIn, isStreamUrlFresh } from '../audioConti
 import { bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { useAndroidQueue, useMedia3Queue } from './useAndroidQueue.js';
+import { useStation, newStation, editStation, localStep } from './useStation.js';
 import { isLocalSource } from '../audio/Media3Audio.js';
 
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
 import { usePlayerStore } from '../store/playerStore.js';
+import { useLibraryStore } from '../store/libraryStore.js';
 import { enrichCoverIfNeeded } from '../coverEnrich.js';
 import { beginPlaybackStartMeasurement, cancelPlaybackStartMeasurement, finishPlaybackStartMeasurement } from '../audio/playbackStartMetrics.js';
 
@@ -154,6 +156,7 @@ export function usePlaybackController(deps) {
   const playSnapRef = useRef(null);
   /** Evita fan-out duplicado al iniciar/reponer una misma radio. */
   const radioRequestRef = useRef(null);
+  const radioModeRef = useRef('all');
   const radioOpeningsRef = useRef(new Map());
   useEffect(() => {
     const openings = radioOpeningsRef.current;
@@ -161,6 +164,7 @@ export function usePlaybackController(deps) {
       radioRequestRef.current?.controller.abort();
       radioRequestRef.current = null;
       openings.clear();
+      radioModeRef.current = 'all';
     };
   }, [account]);
 
@@ -570,7 +574,9 @@ export function usePlaybackController(deps) {
   useAndroidQueue({audioRef, trackId:track?.id, queue, playing, autoplay, repeat, shuffle,
     quality:QUALITY_MAP[quality] || 'high', downloaded, backendDown, account, selectNext,
     streamParamsFor, dispatchAudio, getMachine, effectCtxRef});
-  useMedia3Queue({audioRef, trackId:track?.id, queue, playing, autoplay, repeat, shuffle,
+  const nativeRadio = useStation({account,audioRef,trackId:track?.id,queue,playing,autoplay,repeat,
+    backendDown,quality:QUALITY_MAP[quality] || 'high',radioRef,radioSeedRef});
+  useMedia3Queue({audioRef, trackId:track?.id, queue, playing, autoplay, repeat, shuffle, nativeRadio,
     quality:QUALITY_MAP[quality] || 'high', downloaded, backendDown, account, streamParamsFor});
 
   const prefetchNext = useCallback((currentId, ids, qParam) => {
@@ -641,21 +647,23 @@ export function usePlaybackController(deps) {
   }, [downloaded, playbackMode, prebufferMode, backendDown, streamParamsFor, selectNext]);
 
   const ensureRadioFull = useCallback(async (seed, existingIds = [], {
-    quick = false, start = false, explicit = false, replaceQueue = null,
+    quick = false, start = false, explicit = false, replaceQueue = null, radioMode,
   } = {}) => {
     if (isEffectivelyOffline() || backendDown || navigator.onLine === false || !seed?.id) return;
     const pending = radioRequestRef.current;
-    if (pending?.id === seed.id && !pending.controller.signal.aborted &&
+    const mode = start ? radioMode || 'all' : radioModeRef.current;
+    const tuner = mode === 'all' ? [] : [mode];
+    if (pending?.id === seed.id && pending.mode === mode && !pending.controller.signal.aborted &&
         (!start || (replaceQueue && pending.replaceQueue === replaceQueue))) return;
     pending?.controller.abort();
     const controller = new AbortController();
-    const request = { id: seed.id, controller, replaceQueue };
+    const request = { id: seed.id, controller, replaceQueue, mode };
     radioRequestRef.current = request;
     // Al pedir otra radio de la pista activa, conservar la sesión anterior
     // hasta obtener una cola válida. Cualquier edición manual tiene prioridad.
     if (!replaceQueue) radioSeedRef.current = seed.id;
     const active = () => {
-      if (radioRequestRef.current !== request || controller.signal.aborted ||
+      if ((!replaceQueue && audioRef.current?.stationActive) || radioRequestRef.current !== request || controller.signal.aborted ||
           !mountedRef.current || isEffectivelyOffline() || navigator.onLine === false) return false;
       const player = usePlayerStore.getState();
       return replaceQueue ? player.track?.id === seed.id && player.queue === replaceQueue
@@ -666,23 +674,24 @@ export function usePlaybackController(deps) {
     const merge = raw => {
       const rawTracks = raw.filter(t => t?.id && !existing.has(t.id) && t.id !== seed.id).map(normalizeTrack);
       const existingTracks = [...existing].map(id => id === seed.id ? seed : trackById(id)).filter(Boolean);
-      return mergeRadioTail(existingTracks, rawTracks, { maxPerArtist: 5, recentIds });
+      const favorites = new Set(useLibraryStore.getState().favs.map(id=>trackById(id)?.artistId).filter(Boolean));
+      return mergeRadioTail(existingTracks, rawTracks, { maxPerArtist: 5, recentIds, favorites });
     };
     try {
       let more = [];
       if (quick) {
-        const raw = await api.upNext(seed.id, controller.signal).catch(() => []);
+        const raw = await api.upNext(seed.id, controller.signal,...tuner).catch(() => []);
         if (!active()) return;
         more = merge(raw);
       }
       if (!more.length) {
-        const raw = await api.radio(seed.id, start ? 40 : 100, controller.signal);
+        const raw = await api.radio(seed.id, start ? 40 : 100, controller.signal,...tuner);
         if (!active()) return;
         more = merge(raw);
         if (!start && !more.length) {
           const currentId = usePlayerStore.getState().track?.id;
           if (currentId && currentId !== seed.id) {
-            const neighbors = await api.upNext(currentId, controller.signal);
+            const neighbors = await api.upNext(currentId, controller.signal,...tuner);
             if (!active()) return;
             more = merge(withinStation(neighbors,[seed,...raw.slice(0,40)]));
           }
@@ -697,6 +706,7 @@ export function usePlaybackController(deps) {
       // Objetivo de cola coherente (TARGET_QUEUE_LENGTH). Req 6.1, 6.5.
       const addIds = more.slice(0, 40).map((t) => t.id);
       if (start) {
+        radioModeRef.current = mode;
         // Recordar solo los tres primeros puestos de las dos últimas aperturas,
         // por semilla y cuenta, sin persistir historial ni modificar la API.
         const openings = radioOpeningsRef.current;
@@ -705,6 +715,7 @@ export function usePlaybackController(deps) {
         if (openings.size > 32) openings.delete(openings.keys().next().value);
       }
       if (replaceQueue) {
+        usePlayerStore.setState({station:newStation(account,seed.id,[seed.id],{radio:true,radioMode:mode})});
         radioRef.current = true;
         radioSeedRef.current = seed.id;
         temporaryDownloadRef.current = null;
@@ -716,7 +727,8 @@ export function usePlaybackController(deps) {
       setQueue((q) => {
         const base = q && q.length ? q : [seed.id];
         const merged = [...base];
-        addIds.forEach((id) => { if (!merged.includes(id)) merged.push(id); });
+        const removed = usePlayerStore.getState().station?.removed || [];
+        addIds.forEach((id) => { if (!merged.includes(id) && !removed.includes(id)) merged.push(id); });
         return merged;
       });
     } catch {
@@ -725,7 +737,7 @@ export function usePlaybackController(deps) {
     finally {
       if (radioRequestRef.current === request) radioRequestRef.current = null;
     }
-  }, [backendDown, radioSeedRef, radioRef, mixSessionRef, setPlayingFrom, setQueue, showToast]);
+  }, [account, audioRef, backendDown, radioSeedRef, radioRef, mixSessionRef, setPlayingFrom, setQueue, showToast]);
 
   const afterPlaySideEffects = useCallback((t, initialQueue, qParam, opts) => {
     setRecent((r) => [t.id, ...r.filter((x) => x !== t.id)].slice(0, 30));
@@ -738,14 +750,14 @@ export function usePlaybackController(deps) {
     prefetchNext(t.id, initialQueue, qParam);
     // A temporary track is never the seed for extending the user's radio.
     if (opts.temporaryDownload) return;
-    if (opts.radio) {
+    if (opts.radio && (opts.newRadio || (autoplay && !repeat))) {
       radioRef.current = true;
-      ensureRadioFull(t, initialQueue, { quick: opts.lightRadio, start: true, explicit: opts.newRadio });
+      ensureRadioFull(t, initialQueue, { quick: opts.lightRadio, start: true, explicit: opts.newRadio, radioMode:opts.radioMode });
     } else if (!opts.keepMix) {
       radioRequestRef.current?.controller.abort();
       radioRef.current = false;
       radioSeedRef.current = null;
-    } else if (radioRef.current && radioSeedRef.current) {
+    } else if (autoplay && !repeat && radioRef.current && radioSeedRef.current && !audioRef.current?.stationActive) {
       // Sesión de radio en curso (avance por next/keepMix): reponer la cola
       // coherente cuando quedan < 5 pistas pendientes. Req 6.4, 6.5.
       const q = (queueRef.current && queueRef.current.length) ? queueRef.current : initialQueue;
@@ -758,7 +770,7 @@ export function usePlaybackController(deps) {
     }
     if (opts.mixLabel) mixSessionRef.current = { label: opts.mixLabel, seedId: initialQueue[0] };
     else if (!opts.keepMix) mixSessionRef.current = { label: null, used: new Set() };
-  }, [account, setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull]);
+  }, [account, setRecent, recordPlayStat, prefetchNext, radioRef, radioSeedRef, mixSessionRef, ensureRadioFull, autoplay, repeat, audioRef]);
 
   const play = useCallback((t, list, opts = {}) => {
     if (!t) return;
@@ -777,7 +789,7 @@ export function usePlaybackController(deps) {
     ) {
       current.setExpanded(true);
       if (opts.newRadio) {
-        ensureRadioFull(t, [t.id], { quick: opts.lightRadio, start: true, explicit: true, replaceQueue: current.queue });
+        ensureRadioFull(t, [t.id], { quick: opts.lightRadio, start: true, explicit: true, replaceQueue: current.queue, radioMode:opts.radioMode });
       }
       if (machine.intent !== 'play') {
         beginPlaybackStartMeasurement();
@@ -789,14 +801,14 @@ export function usePlaybackController(deps) {
     resolveAbortRef.current = null;
     if (opts.newRadio) setPlayingFrom?.(null);
     else if (opts.from !== undefined) setPlayingFrom?.(opts.from);
-    const best = bestCoverFor(t.id, t.cover || t.artworkUrl || '');
+    // Resolve against the incoming credits before considering any fallback.
+    t = cacheTrack(t.cover || !t.artworkUrl ? t : {...t,cover:t.artworkUrl});
+    const best = bestCoverFor(t.id, t.cover || '');
     if (best && best !== t.cover) t = { ...t, cover: best };
-    else if (!t.cover && t.artworkUrl) t = { ...t, cover: t.artworkUrl };
-    cacheTrack(t); runWhenIdle(saveMeta);
+    runWhenIdle(saveMeta);
     playSnapRef.current = t;
 
-    // Enriquecimiento de carátula: si es un thumbnail de YouTube, buscar en
-    // iTunes en background (no bloquea la reproducción).
+    // Buscar también si falta la imagen, sin interrumpir el audio.
     enrichCoverIfNeeded(t, (id, coverUrl) => {
       // Actualizar catálogo preservando todos los campos existentes de la pista.
       const existing = trackById(id);
@@ -841,6 +853,9 @@ export function usePlaybackController(deps) {
     if (a && shouldFadeIn(visible)) { a.volume = 0; pendingFadeRef.current = true; }
     else { if (a) a.volume = vol; pendingFadeRef.current = false; }
     const initialQueue = list && list.length ? list : [t.id];
+    if (!opts.keepMix && !opts.temporaryDownload) {
+      usePlayerStore.setState({station:newStation(account,t.id,initialQueue,opts)});
+    }
     temporaryDownloadRef.current = opts.temporaryDownload ? { id: t.id, queue: initialQueue } : null;
     setQueue(initialQueue);
     const qParam = QUALITY_MAP[quality] || 'high';
@@ -867,7 +882,7 @@ export function usePlaybackController(deps) {
   }, [
     setPlayingFrom, audioRef, fadeRafRef, fadeSafetyRef, selfPauseRef, pendingFadeRef,
     vol, setQueue, quality, streamParamsFor, objUrlRef, dispatchAudio, setTime,
-    setTrack, getMachine, afterPlaySideEffects, ensureRadioFull, backendDown,
+    setTrack, getMachine, afterPlaySideEffects, ensureRadioFull, backendDown, account,
     playErrorRefDep, consecutiveFailsRefDep,
   ]);
 
@@ -944,6 +959,7 @@ export function usePlaybackController(deps) {
     // Media Session actions can precede React's passive ref mirrors in background.
     const current = usePlayerStore.getState();
     const cur = current.track || trackRef.current || track;
+    if (cur && !options?.automatic && !options?.skip && !options?.offlineOnly) editStation(cur.id,'skip');
     const ids = current.queue.length ? current.queue : (queueRef.current && queueRef.current.length)
       ? queueRef.current
       : (orderIds.length ? orderIds : (cur ? [cur.id] : []));
@@ -962,7 +978,10 @@ export function usePlaybackController(deps) {
     const skip = options?.skip;
     if (skip && local) return false;
     const candidates = skip ? ids.filter(id => id === cur.id || !skip.includes(id)) : ids;
-    const step = selectNext(candidates, cur.id, local ? current.downloaded : null, options?.automatic === true);
+    const step = local && current.station && options?.automatic && !skip
+      ? localStep(current.station,candidates,cur.id,current.downloaded)
+      : selectNext(candidates, cur.id, local ? current.downloaded : null, options?.automatic === true);
+    if (!step) return false;
     const { id } = step;
     if (skip && (!id || skip.includes(id))) return false;
     if (!id) return;
@@ -1019,6 +1038,7 @@ export function usePlaybackController(deps) {
 
   const addToQueue = useCallback((id) => {
     const t = trackById(id); if (!t) return;
+    editStation(id,'add');
     setQueue((q) => {
       const base = q.length ? [...q] : (track ? [track.id] : []);
       const without = base.filter((x) => x !== id);
@@ -1032,10 +1052,12 @@ export function usePlaybackController(deps) {
   }, [setQueue, track, play, showToast]);
 
   const reorderQueue = useCallback((from, to) => {
+    editStation(null,'move');
     setQueue((q) => { const a = [...q]; const [m] = a.splice(from, 1); a.splice(to, 0, m); return a; });
   }, [setQueue]);
 
   const removeFromQueue = useCallback((id) => {
+    if (track?.id !== id) editStation(id,'remove');
     setQueue((q) => q.filter((x) => x !== id || x === track?.id));
   }, [setQueue, track?.id]);
 

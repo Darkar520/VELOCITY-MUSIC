@@ -206,6 +206,15 @@ async function withPlaybackPrepareDeadline(work, externalSignal, timeoutMs) {
 }
 
 export const api = {
+  async stationRequest(body, signal, grant) {
+    const res = await networkRequest('/api/radio/' + (grant ? 'continue' : 'session'), {
+      method:'POST', signal, body:JSON.stringify(body),
+      headers:{...(grant ? {Authorization:'Bearer '+grant} : authHeaders()),'Content-Type':'application/json'},
+    });
+    // A station ticket can expire while the account session remains valid.
+    if (grant) requestSessions.delete(res);
+    return jsonOrThrow(res,signal);
+  },
   // ── Estado / catálogo ──
   async status() {
     return jsonOrThrow(await networkRequest('/api/status'));
@@ -267,8 +276,8 @@ export const api = {
   async ytmPlaylist(id,signal) {
     return jsonOrThrow(await networkRequest('/api/playlist?' + new URLSearchParams({id}), {signal}));
   },
-  async upNext(id, signal) {
-    const data = await jsonOrThrow(await networkRequest('/api/search/up-next?' + new URLSearchParams({id}), {signal}));
+  async upNext(id, signal, mode) {
+    const data = await jsonOrThrow(await networkRequest('/api/search/up-next?' + new URLSearchParams({id,...(mode && {mode})}), {signal}));
     return data.tracks || [];
   },
   // Búsqueda combinada: { songs, albums, artists }
@@ -595,8 +604,9 @@ export const api = {
     return jsonOrThrow(await networkRequest(`/api/album?id=${encodeURIComponent(id)}`, { signal }));
   },
   // Radio / relacionadas a una canción (reproducción tipo Spotify).
-  async radio(id, limit, signal) {
+  async radio(id, limit, signal, mode) {
     const params = new URLSearchParams({ id: String(id) });
+    if (mode) params.set('mode', mode);
     if (limit && typeof limit === 'number') params.set('limit', String(Math.min(100, limit)));
     const d = await jsonOrThrow(await networkRequest(`/api/radio?${params.toString()}`, { signal }));
     return d.tracks || [];
