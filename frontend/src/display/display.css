@@ -5,6 +5,8 @@
 .vm-get{display:flex;align-items:center;flex-wrap:wrap;justify-content:center;color:#c7d4de;font:600 17px system-ui;gap:15px;padding:10px}
 .vm-get button,.vm-get a{display:flex;align-items:center;background:#163a34;color:#abfbde;text-decoration:none;border:0;font:inherit;border-radius:14px;min-height:50px;padding:0 18px}
 .vm-login .vm-get+div{min-height:calc(100% - 70px)!important}
+[data-tab="profile"] .vc-trigger{color:var(--txt-0,#fff);margin-bottom:12px}
+[data-tab="profile"] :focus-visible{outline:3px solid var(--vm-accent,#a0ffdc)!important;outline-offset:3px;scroll-margin-block:24px}
 [data-screen] :focus,.vm-picker button:focus-visible,.vm-updates :focus{outline:4px solid #a0ffdc!important;outline-offset:2px;scroll-margin:12px}
 .vm-display{--mint:#9bf4d0;--muted:#aebdcb;--unit:clamp(16px,1.46vw,30px);--gap:clamp(10px,2.3vh,34px);background:radial-gradient(ellipse 65% 100% at 12% 10%,#193934 0%,transparent 80%),#080e16;color:#f6fcff;isolation:isolate;flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--gap);padding:3vh 4vw;font:500 var(--unit)/1.25 Inter,system-ui,sans-serif}
 .vm-display *{box-sizing:border-box}

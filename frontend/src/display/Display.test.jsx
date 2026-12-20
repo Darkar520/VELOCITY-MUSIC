@@ -67,6 +67,53 @@ it('escapes standard player sliders vertically and via Android Back without seek
   expect(document.activeElement).toBe(up);
   expect(slider.value).toBe('37');
 });
+it('keeps vertical D-pad navigation in Profile past brightness even when the player is closer',()=>{
+  function Profile(){
+    useScreen();
+    return <div className="velocity-shell">
+      <section data-tab="profile">
+        <button>Proxy</button><input aria-label="Brillo" type="range" defaultValue="70"/>
+        <button disabled>Unavailable</button>
+        <button>Este dispositivo</button><button>Televisor</button><button>Normal</button>
+        <button>Autoplay</button><button>Cuenta</button>
+      </section>
+      <button>Repetir</button>
+    </div>;
+  }
+  render(<Profile/>);
+  const slider=screen.getByRole('slider');
+  const [proxy,,device,tv,standard,autoplay,account,repeat]=screen.getAllByRole('button');
+  const place=(el,left,top,width=80)=>{
+    el.getClientRects=()=>[{}];
+    el.getBoundingClientRect=()=>({left,top,width,height:30});
+    el.scrollIntoView=vi.fn();
+  };
+  place(proxy,340,0);
+  place(slider,0,80,760);
+  place(repeat,340,125);
+  place(device,0,180);
+  place(tv,0,240);place(standard,340,240);
+  place(autoplay,670,320);place(account,340,400);
+  slider.focus();
+  const move=(key,to)=>{
+    expect(fireEvent.keyDown(document.activeElement,{key})).toBe(false);
+    expect(document.activeElement).toBe(to);
+    expect(to.scrollIntoView).toHaveBeenCalledWith({block:'nearest',inline:'nearest'});
+  };
+  move('ArrowDown',device);
+  move('ArrowDown',tv);
+  move('ArrowRight',standard);
+  move('ArrowDown',autoplay);
+  move('ArrowDown',account);
+  move('ArrowUp',autoplay);
+  move('ArrowUp',standard);
+  move('ArrowUp',device);
+  move('ArrowUp',slider);
+  expect(fireEvent.keyDown(slider,{key:'ArrowRight'})).toBe(true);
+  move('ArrowUp',proxy);
+  expect(slider.value).toBe('70');
+  expect(repeat.scrollIntoView).not.toHaveBeenCalled();
+});
 it('selects the aligned neighbor without wrapping or jumping columns',()=>{
   const rect=(left,top)=>({left,top,width:80,height:55});
   const list=[rect(100,0),rect(210,95),rect(100,195),rect(0,95)];
