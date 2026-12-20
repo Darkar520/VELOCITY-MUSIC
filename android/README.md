@@ -2,6 +2,16 @@
 
 La aplicación `uk.velocitymusic.app` abre la versión web de Velocity por HTTPS. El APK contiene una copia del documento de entrada y de sus archivos JS y CSS para el arranque sin conexión. El sitio sigue recibiendo actualizaciones web. El almacenamiento de WebView pertenece al APK. Se necesita iniciar sesión y descargar de nuevo la música que se quiera guardar en el teléfono.
 
+## Televisión y pantallas de automóvil
+
+Desde la versión 3.50.0, el APK incluye la categoría de inicio de Android TV y el banner de 320 × 180. Instala la actualización sobre la misma aplicación para conservar su biblioteca. El menú de aplicaciones y la fila de favoritos del televisor son independientes. El usuario puede fijar Velocity en favoritos si su lanzador lo permite.
+
+La aplicación detecta televisores y sistemas Android de automóvil compatibles. Las pantallas Android genéricas se configuran en **Perfil → Modo de pantalla**. En el navegador, abre [Televisor](https://velocitymusic.uk/tv) o [Automóvil](https://velocitymusic.uk/auto). La elección se guarda localmente. En **Pantalla**, elige **Normal** para volver a la interfaz habitual o **Automática** para usar la detección del dispositivo.
+
+Las flechas desplazan el foco y Aceptar activa el elemento resaltado. Atrás vuelve de una colección a su lista y después a Inicio. El mando giratorio permite recorrer las opciones cuando Android entrega eventos de rotación. En el modo automóvil, selecciona música desde Inicio, Biblioteca o Cola. Configura e instala la aplicación con el vehículo estacionado.
+
+El APK requiere Android 8 o posterior con WebView y permiso para instalar aplicaciones. La versión web requiere un navegador compatible con reproducción multimedia. Las unidades que solo proyectan Android Auto o CarPlay requieren una integración específica. El modo automóvil es una vista de la web y del APK.
+
 ## Reproducción
 
 En 3.49.0 la radio continua conserva hasta tres pistas de referencia por estación. Con reproducción

@@ -1,3 +1,9 @@
+import java.awt.Color
+import java.awt.Font
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+
 plugins {
     id("com.android.application") version "8.13.2"
 }
@@ -13,6 +19,29 @@ val generatedRes = layout.buildDirectory.dir("generated/velocity/res")
 val velocityIcon = tasks.register<Copy>("velocityIcon") {
     from(rootDir.resolve("../frontend/public/icon-512.png")) { rename { "velocity.png" } }
     into(generatedRes.map { it.dir("drawable-nodpi") })
+}
+val tvBanner = tasks.register("tvBanner") {
+    val icon = rootDir.resolve("../frontend/public/icon-512.png")
+    val banner = generatedRes.map { it.file("drawable-xhdpi/tv_banner.png") }
+    inputs.file(icon)
+    outputs.file(banner)
+    doLast {
+        val image = BufferedImage(320, 180, BufferedImage.TYPE_INT_RGB)
+        val g = image.createGraphics()
+        g.color = Color(6, 13, 19)
+        g.fillRect(0, 0, 320, 180)
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        g.drawImage(ImageIO.read(icon), 116, 23, 88, 88, null)
+        g.font = Font("SansSerif", Font.BOLD, 24)
+        g.color = Color.WHITE
+        val label = "Velocity Music"
+        g.drawString(label, (320 - g.fontMetrics.stringWidth(label)) / 2, 144)
+        g.dispose()
+        val out = banner.get().asFile
+        out.parentFile.mkdirs()
+        ImageIO.write(image, "png", out)
+    }
 }
 
 android {
@@ -64,7 +93,7 @@ android {
     }
 }
 
-tasks.named("preBuild") { dependsOn(velocityIcon) }
+tasks.named("preBuild") { dependsOn(velocityIcon, tvBanner) }
 
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.10.1")

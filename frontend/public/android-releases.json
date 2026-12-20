@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.50.0",
+      "size": 1272918,
+      "sha256": "8e0974af42c21c87f823fa7b7a01ad0ff55e88a3bc61dae90d2f71440baab29e",
+      "native": "8893187168bc9378a1ec2947e6cec93e9ed1f68fa917b4cb67b6f224d390c634",
+      "notes": [
+        "Acceso desde el menú de Android TV y Google TV.",
+        "Navegación con mando, controles grandes y modos de pantalla para TV y automóvil.",
+        "Selección de pantalla desde el perfil, también en la web."
+      ]
+    },
+    {
       "version": "3.49.1",
       "size": 1260574,
       "sha256": "b160d1cb240864ce84466bf1e5bc35db4a8736cd25fc32b80b9a75807a433a66",

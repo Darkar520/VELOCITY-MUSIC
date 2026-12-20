@@ -29,6 +29,22 @@ test('PlaybackService declares the Media3 session intent required by SessionToke
   assert.match(service, /androidx\.media3\.session\.MediaSessionService/);
 });
 
+test('the signed app retains a phone launcher and advertises the TV launcher with artwork', () => {
+  const manifest = readFileSync(new URL('../android/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  const activity = manifest.match(/<activity\b[^>]*MainActivity[^>]*>[\s\S]*?<\/activity>/)?.[0];
+  const filters = activity.match(/<intent-filter>[\s\S]*?<\/intent-filter>/g);
+  for(const category of ['LAUNCHER','LEANBACK_LAUNCHER']) {
+    assert.ok(filters.some(f=>f.includes('android.intent.action.MAIN') && f.includes('android.intent.category.'+category+'"')));
+  }
+  for(const feature of ['android.hardware.touchscreen','android.software.leanback']) {
+    assert.ok(manifest.includes('android:name="'+feature+'" android:required="false"'));
+  }
+  assert.match(manifest,/android:banner="@drawable\/tv_banner"/);
+  const web = JSON.parse(readFileSync(new URL('../frontend/public/manifest.webmanifest',import.meta.url)));
+  assert.equal(web.orientation,'any');
+  assert.deepEqual(web.shortcuts.map(item=>item.url),['/auto','/tv']);
+});
+
 test('the native build output directory can live outside the repository', () => {
   const external = resolve('external-release');
   assert.equal(nativeOutputDirectory({ VELOCITY_ANDROID_OUTPUT: external }), external);

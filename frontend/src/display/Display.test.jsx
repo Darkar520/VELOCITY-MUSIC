@@ -1,0 +1,93 @@
+import React from 'react';
+import {render,fireEvent,screen,cleanup,act} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import { Display, ScreenPicker } from './Display.jsx';
+import { screenFor, neighbor, useScreen, screenLink } from './screen.js';
+import { useLibraryStore } from '../store/libraryStore.js';
+import { usePlayerStore } from '../store/playerStore.js';
+import { cacheTrack } from '../catalog.js';
+import { api } from '../api.js';
+
+const a=cacheTrack({id:'tv1',title:'First',artist:'Band'});
+const b=cacheTrack({id:'tv2',title:'Second',artist:'Band'});
+function setup(mode='tv'){
+  useLibraryStore.setState({homeRows:[{mixes:[{label:'Rock',tracks:[a,b]}]}],favs:[a.id]});
+  usePlayerStore.setState({queue:[b.id,a.id],downloaded:new Set([b.id])});
+  const props={mode,play:vi.fn(),addSearch:vi.fn(),hydrateTracks:vi.fn(),player:{track:a,togglePlay:vi.fn(),next:vi.fn(),prev:vi.fn(),toggleFav:vi.fn()}};
+  render(<Display {...props}/>);
+  return props;
+}
+const click=name=>fireEvent.click(screen.getByRole('button',{name}));
+afterEach(()=>{
+  cleanup(); vi.restoreAllMocks(); localStorage.clear();
+  useLibraryStore.setState({homeRows:[],favs:[],savedAlbums:[]});
+  usePlayerStore.setState({queue:[],downloaded:new Set()});
+});
+it('selects only TV or vehicle environments by default and accepts explicit overrides',()=>{
+  for(const ua of ['VelocityTV VelocityAndroid/3.50.0','Android TV','SMART-TV','FireTV AFTMM','HbbTV/1.3']) expect(screenFor(ua)).toBe('tv');
+  for(const ua of ['VelocityCar','Tesla/2025.2','Android Automotive']) expect(screenFor(ua)).toBe('car');
+  for(const ua of ['Android 15 Mobile','iPad','Windows','VelocityAndroid/3.50.0']) expect(screenFor(ua)).toBe('');
+  expect(screenFor('VelocityTV','standard')).toBe('');
+  expect(screenFor('Windows','car')).toBe('car');
+  expect(screenLink('/auto/')).toBe('car');
+  expect(screenLink('/tv')).toBe('tv');
+  expect(screenLink('/auth/finish')).toBe('');
+});
+it('switches within the page and persists the preference',()=>{
+  function Subject(){const mode=useScreen();return <><span>{mode||'standard'}</span><ScreenPicker/></>;}
+  render(<Subject/>);click('Televisor');
+  expect(screen.getByText('tv')).toBeTruthy();
+  expect(localStorage.getItem('velocity.screen')).toBe('tv');
+  click('Normal');
+  expect(screen.getByText('standard')).toBeTruthy();
+});
+it('selects the aligned neighbor without wrapping or jumping columns',()=>{
+  const rect=(left,top)=>({left,top,width:80,height:55});
+  const list=[rect(100,0),rect(210,95),rect(100,195),rect(0,95)];
+  expect(['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].map(key=>neighbor(rect(100,95),list,key))).toEqual([0,1,2,3]);
+  expect(neighbor(rect(0,0),list,'ArrowUp')).toBe(-1);
+});
+it('opens an album, plays in order and handles Back up to the launcher',()=>{
+  const {play}=setup();
+  click(/Rock/);click(/Second/);
+  expect(play).toHaveBeenCalledWith(b,[a.id,b.id],expect.objectContaining({from:expect.objectContaining({label:'Rock'})}));
+  act(()=>expect(window.velocityDisplayBack()).toBe(true));
+  expect(screen.getByText('Rock')).toBeTruthy();
+  expect(window.velocityDisplayBack()).toBe(false);
+});
+it('keeps transport commands and the active station when selecting from queue',()=>{
+  const {play,player}=setup('car');
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.queryByLabelText('Buscar')).toBeNull();
+  fireEvent.keyDown(document,{key:'MediaTrackNext'});
+  fireEvent.keyDown(document,{key:'MediaTrackNext',repeat:true});
+  expect(player.next).toHaveBeenCalledTimes(1);
+  click('Cola');click(/Second/);
+  expect(play).toHaveBeenCalledWith(b,[b.id,a.id],{keepMix:true});
+  click('Me gusta');expect(player.toggleFav).toHaveBeenCalledWith(a.id);
+  fireEvent.keyDown(document,{key:'Escape'});
+  expect(screen.getByText('Para ti')).toBeTruthy();
+});
+it('provides downloads and local favorites with no search request',()=>{
+  const search=vi.spyOn(api,'search');
+  setup('car'); click('Biblioteca');click(/Descargas/);
+  expect(screen.getByText('Second')).toBeTruthy();
+  expect(search).not.toHaveBeenCalled();
+});
+it('hydrates missing album metadata only when that album is opened',()=>{
+  useLibraryStore.setState({savedAlbums:[{albumId:'album',name:'Road',trackIds:['unknown-album-song']}]});
+  const {hydrateTracks}=setup('car');
+  click('Biblioteca');
+  expect(hydrateTracks).not.toHaveBeenCalled();
+  click(/Road/);
+  expect(hydrateTracks).toHaveBeenCalledWith(['unknown-album-song']);
+});
+it('searches with Enter and starts a station from the selected recording',async()=>{
+  vi.spyOn(api,'search').mockResolvedValue([b]);
+  const {play}=setup();click('Buscar');
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Band'}});
+  fireEvent.submit(screen.getByRole('searchbox').form);
+  const row=(await screen.findByText('Second')).closest('button');
+  row.focus();fireEvent.keyDown(row,{key:'Enter'});fireEvent.keyDown(row,{key:'Enter',repeat:true});
+  expect(play).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:b.id}),[b.id]);
+});

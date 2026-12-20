@@ -13,6 +13,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -115,7 +117,7 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            settings.setUserAgentString(settings.getUserAgentString() + " VelocityAndroid/" + version);
+            settings.setUserAgentString(settings.getUserAgentString() + displayHint() + " VelocityAndroid/" + version);
         } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
             throw new IllegalStateException(impossible);
         }
@@ -370,7 +372,40 @@ public final class MainActivity extends Activity {
         PlaybackService.setHostVisible(false);
         super.onStop();
     }
+    private String displayHint() {
+        int type = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK;
+        if (type == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+                getPackageManager().hasSystemFeature("android.software.leanback") ||
+                getIntent().hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) return " VelocityTV";
+        if (type == android.content.res.Configuration.UI_MODE_TYPE_CAR ||
+                getPackageManager().hasSystemFeature("android.hardware.type.automotive")) return " VelocityCar";
+        return "";
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (web != null && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER) &&
+                event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+            float delta = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (delta != 0) {
+                int direction = delta > 0 ? -1 : 1;
+                web.evaluateJavascript("if(window.velocityRotate)window.velocityRotate(" + direction +
+                        ");else window.scrollBy(0," + (direction * 64) + ")", null);
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
     @Override public void onBackPressed() {
+        if (web == null) { moveTaskToBack(true); return; }
+        web.evaluateJavascript("window.velocityDisplayBack ? window.velocityDisplayBack() : null", result -> {
+            if (destroyed || "true".equals(result)) return;
+            if ("false".equals(result)) moveTaskToBack(true);
+            else browserBack();
+        });
+    }
+
+    private void browserBack() {
         if (web != null && web.canGoBack()) web.goBack();
         else moveTaskToBack(true);
     }

@@ -1,4 +1,6 @@
 import {useEventHandlers} from './hooks/useEventHandlers.js';
+import {useScreen} from './display/screen.js';
+import {Display, ScreenLogin} from './display/Display.jsx';
 import {TabHost} from './tabs/TabHost.jsx';
 import {useTabPress} from './tabs/useTabPress.js';
 import { useConnection } from './hooks/useConnection.js';
@@ -145,6 +147,7 @@ export default function App() {
 
   // reproducción — fuente de verdad: playerStore (sin useState mirror)
   const [tab, setTab] = useState('home');
+  const screen = useScreen();
   const {
     track, setTrack,
     playing, setPlaying,
@@ -458,7 +461,7 @@ export default function App() {
   // (antes había un useEffect acá que llamaba persistLibCache — eliminado por duplicación)
 
   // ── Feed personalizado: extraído a useHomeFeed (reduce ~190 líneas) ──
-  useHomeFeed({ authed, downloaded, recentSearches, onboardPrefs, offline: backendDown });
+  useHomeFeed({ authed, downloaded, recentSearches, onboardPrefs: screen && onboardPrefs == null ? [] : onboardPrefs, offline: backendDown });
 
   // Hydrate machine una vez (A12/A13) — App reabre en pause sin auto-play.
   useEffect(() => {
@@ -740,6 +743,10 @@ export default function App() {
   useEffect(() => {
     window.history.pushState({ vg: 1 }, '');
     const onPop = () => {
+      if (window.velocityDisplayBack) {
+        if (window.velocityDisplayBack()) window.history.pushState({ vg: 1 }, '');
+        return;
+      }
       const s = uiStateRef.current;
       let handled = true;
       if (s.menuTarget != null) setMenuTarget(null);
@@ -791,7 +798,10 @@ export default function App() {
     if (id==='library' && tab==='library') setOpenPlaylist(null);
   });
 
-  if (!authed) return <AuthScreen onAuthed={handleAuthed} T={T} />;
+  if (!authed) {
+    const login = <AuthScreen onAuthed={handleAuthed} T={T} />;
+    return screen ? <ScreenLogin mode={screen} install={installEvt && events.installApp}>{login}</ScreenLogin> : login;
+  }
 
   // NAV es constante: vive en el módulo (ver NAV_ITEMS) para no crear un array
   // nuevo en cada render, que rompería el memo de Sidebar.
@@ -822,7 +832,7 @@ export default function App() {
   };
   const audioEl = (
     <>
-    <InstallOffer account={cacheIdentity(email || '', getToken())} standalone={isStandalone} offline={backendDown} />
+    {!screen && <InstallOffer account={cacheIdentity(email || '', getToken())} standalone={isStandalone} offline={backendDown} />}
     <AndroidUpdates playing={playing} />
     <AudioEndpoint audioRef={audioRef}
       onNativeState={reconcileNative}
@@ -874,6 +884,15 @@ export default function App() {
   const importModal = showImport ? <ImportPlaylistModal onClose={() => setShowImport(false)} onImport={startImport} onImportText={startImportText} T={T} /> : null;
   const importBanner = <ImportBanner job={importJob} T={T} />;
   const importResultModal = importJob && !importJob.busy ? <ImportResultModal job={importJob} onClose={() => setImportJob(null)} onGoToPlaylist={openImportedPlaylist} T={T} /> : null;
+
+  if (screen) return (
+    <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
+      {audioEl}{updateBanner}
+      <Display key={screen} mode={screen} player={playerProps} play={events.play} addSearch={events.addSearch} hydrateTracks={events.hydrateTracks}
+        logout={events.onLogout} backendDown={backendDown} autoplay={settings.autoplay} install={installEvt && events.installApp}/>
+      <Toast msg={toast} T={T} />
+    </div>
+  );
 
   // ───────────── DESKTOP ─────────────
   if (wide) {
