@@ -42,7 +42,11 @@ export function useScreen() {
     window.addEventListener('velocity-screen',update);
     return ()=>window.removeEventListener('velocity-screen',update);
   },[]);
-  return screenFor(navigator.userAgent, choice);
+  const screen=screenFor(navigator.userAgent, choice);
+  useEffect(()=>{
+    if(!screen) return enableSliderExit();
+  },[screen]);
+  return screen;
 }
 
 const directions = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'];
@@ -52,6 +56,53 @@ const focus = el=>{
   el?.focus({preventScroll:true});
   el?.scrollIntoView?.({block:'nearest',inline:'nearest'});
 };
+
+// In the standard layout a native range consumes all four arrows, trapping
+// a D-pad. Keep horizontal seeking and release vertical navigation to buttons.
+function enableSliderExit(){
+  const slider=()=>document.activeElement?.matches('input[type="range"]') && document.activeElement;
+  function exit(key='ArrowUp'){
+    const el=slider();
+    if(!el) return false;
+    const root=el.closest('dialog,[role="dialog"],.vc-bar,[aria-label="Reproductor"],.velocity-shell') || document;
+    const targets=[...root.querySelectorAll(focusable)].filter(t=>t.type!=='range'&&visible(t));
+    const rect=el.getBoundingClientRect();
+    const boxes=targets.map(t=>t.getBoundingClientRect());
+    const next=neighbor(rect,boxes,key);
+    const other=key==='ArrowUp'?'ArrowDown':'ArrowUp';
+    const dest=targets[next] || targets[neighbor(rect,boxes,other)] || targets[0];
+    if(dest) focus(dest);
+    else el.blur();
+    return true;
+  }
+  function keydown(e){
+    if(!slider() || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+    const vertical=e.key==='ArrowUp'||e.key==='ArrowDown';
+    if(!vertical && !isBack(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    exit(vertical?e.key:'ArrowUp');
+  }
+  function release(){
+    if(window.velocityDisplayBack===exit) delete window.velocityDisplayBack;
+  }
+  function capture(){
+    if(slider() && !window.velocityDisplayBack) window.velocityDisplayBack=exit;
+  }
+  document.addEventListener('keydown',keydown,true);
+  document.addEventListener('focusin',capture);
+  document.addEventListener('focusout',release);
+  return ()=>{
+    release();
+    document.removeEventListener('keydown',keydown,true);
+    document.removeEventListener('focusin',capture);
+    document.removeEventListener('focusout',release);
+  };
+}
+
+function isBack(e){
+  return ['Escape','BrowserBack','GoBack','Backspace'].includes(e.key)||e.keyCode===10009||e.keyCode===461;
+}
 
 // Prefer controls aligned with the focused item, then the nearest diagonal.
 export function neighbor(rect, others, key) {
@@ -96,7 +147,7 @@ export function useRemote(enabled, back, media, pageKey) {
       const key=e.key;
       const el=document.activeElement;
       const typing=el?.tagName==='INPUT' && el.type!=='range';
-      if (key==='Escape'||key==='BrowserBack'||key==='GoBack'||e.keyCode===10009||e.keyCode===461||(key==='Backspace'&&!typing)) {
+      if (isBack(e) && !(key==='Backspace'&&typing)) {
         if(!e.repeat && handleBack()) e.preventDefault();
         return;
       }

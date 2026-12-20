@@ -22,6 +22,7 @@ import { createAndroidLogin, verifiedGoogleNonce } from './services/androidLogin
 import { sendWelcomeEmail } from './services/mailer.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
 import { installStationRoutes } from './services/stationRoutes.js';
+import { installConnect } from './services/connectRoutes.js';
 import { isGoogleArtHost } from '../shared/artworkHost.js';
 import { checkAdminKey } from './middleware/adminAuth.js';
 import { signStreamParams, verifyStreamParams } from './lib/streamSign.js';
@@ -318,6 +319,7 @@ export function createApp(deps = {}) {
   }
   const authService = userRepo ? createAuthService({ userRepo, jwtSecret: streamSecret }) : null;
   const requireAuth = authService ? createRequireAuth(authService, userRepo, revocationService, observeAccess) : null;
+  const disconnectScreens = requireAuth && installConnect(app, requireAuth, createRateLimiter({windowMs:60000,max:600}));
   // Auth opcional: devuelve el userId si hay un token válido, si no null (sin bloquear).
   const optionalUserId = (req) => {
     if (!authService) return null;
@@ -1249,6 +1251,7 @@ export function createApp(deps = {}) {
       app.post('/api/auth/logout', logoutLimiter, requireAuth, async (req, res) => {
         try {
           await revocationService.revokeToken(req.jti, req.tokenExp);
+          disconnectScreens(req.userId, req.jti);
           return res.json({ ok: true });
         } catch (err) {
           return res.status(500).json({ error: 'No se pudo cerrar la sesión.' });
@@ -1265,6 +1268,7 @@ export function createApp(deps = {}) {
       app.post('/api/auth/logout-all', logoutAllLimiter, requireAuth, async (req, res) => {
         try {
           await revocationService.revokeAllTokens(req.userId);
+          disconnectScreens(req.userId);
           // Revocar también el token actual para feedback inmediato.
           await revocationService.revokeToken(req.jti, req.tokenExp);
           return res.json({ ok: true });
@@ -1286,7 +1290,11 @@ export function createApp(deps = {}) {
       catch (err) { if (err instanceof AuthError) return res.status(err.status).json({ error: err.message }); return res.status(500).json({ error: 'Error.' }); }
     });
     app.delete('/api/me', requireAuth, async (req, res) => {
-      try { return res.json(await authService.deleteAccount(req.userId)); }
+      try {
+        const result = await authService.deleteAccount(req.userId);
+        disconnectScreens(req.userId);
+        return res.json(result);
+      }
       catch (err) { if (err instanceof AuthError) return res.status(err.status).json({ error: err.message }); return res.status(500).json({ error: 'Error.' }); }
     });
   }

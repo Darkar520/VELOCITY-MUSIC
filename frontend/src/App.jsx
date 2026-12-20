@@ -1,5 +1,7 @@
+import {useConnect} from './connect/useConnect.js';
+import {ConnectContext, DevicePanel, RemoteBar} from './connect/ConnectPanel.jsx';
 import {useEventHandlers} from './hooks/useEventHandlers.js';
-import {useScreen} from './display/screen.js';
+import {screenFor, useScreen} from './display/screen.js';
 import {Display, ScreenLogin} from './display/Display.jsx';
 import {TabHost} from './tabs/TabHost.jsx';
 import {useTabPress} from './tabs/useTabPress.js';
@@ -334,6 +336,7 @@ export default function App() {
   });
   // Publicar el controlador para las acciones de Media Session (ver arriba).
   mediaCtlRef.current = { getMachine, dispatchAudio, seek };
+  const remote = useConnect({screen:screen || screenFor(navigator.userAgent,'auto'), authed, backendDown, play, togglePlay, next, prev, seek, setVol, addToQueue, showToast});
   // Web Audio para normalizar volumen (compresor de rango dinámico). Opt-in.
   // ── AudioContext eliminado: era incompatible con background playback en móvil ──
   // createMediaElementSource secuestra el <audio> permanentemente y el AudioContext
@@ -685,7 +688,7 @@ export default function App() {
   } = useCatalogNavigation({
     setExpanded, setView, setOpenPlaylist, setTab,
     setDetailData, setDetailLoading, setCatVer,
-    showToast, play,
+    showToast, play:remote.play,
     recent, favs, onboardPrefs,
     playingFrom, playlists, savedPlaylists,
   });
@@ -782,8 +785,8 @@ export default function App() {
   }, [authed, track?.id, trackInLibrary, track]);
 
   const events = useEventHandlers({
-    play, goMix, startAiDj, setOnboardPrefs, addSearch, removeSearch, goArtist, goAlbum,
-    goPlaylist, addToQueue, removeFromQueueToast, downloadMany, hydrateTracks, createPlaylist,
+    play:remote.play, goMix, startAiDj, setOnboardPrefs, addSearch, removeSearch, goArtist, goAlbum,
+    goPlaylist, addToQueue:remote.add, removeFromQueueToast, downloadMany, hydrateTracks, createPlaylist,
     removeFromPlaylist, deletePlaylist, savePlaylist, unsavePlaylist, onLogout, installApp, goWrapped,
     addPalette, updatePalette, deletePalette, saveProfileName, deleteAccount, saveAvatar,
     removeDownload, clearDownloads, getDownloads, download, dismissDownload, togglePlay, next, prev,
@@ -809,15 +812,15 @@ export default function App() {
 
   const playerProps = { track, playing, togglePlay:events.togglePlay, next:events.next, prev:events.prev, dur, seek:events.seek, vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved: track ? favs.includes(track.id) : false, toggleFav, T, loadingAudio, onArtworkReady, nextCover, prevCover };
 
-  const Content = <>
+  const Content = <ConnectContext.Provider value={remote}>
     <TabHost tab={navigation.shown} hidden={!!view} libraryView={openPlaylist}>{{
       home: <HomeTab T={T} play={events.play} track={track} playing={playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={events.goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={events.startAiDj} onboardPrefs={onboardPrefs} setOnboardPrefs={events.setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
       search: <SearchTab T={T} play={events.play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={events.addSearch} removeSearch={events.removeSearch} goArtist={events.goArtist} goAlbum={events.goAlbum} goPlaylist={events.goPlaylist} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} backendDown={backendDown} setTab={setTab} />,
       library: <LibraryTab T={T} play={events.play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={events.downloadMany} goAlbum={events.goAlbum} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={events.hydrateTracks} createPlaylist={events.createPlaylist} removeFromPlaylist={events.removeFromPlaylist} deletePlaylist={events.deletePlaylist} savePlaylist={events.savePlaylist} unsavePlaylist={events.unsavePlaylist} />,
       profile: <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={events.onLogout} installApp={events.installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={events.goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={events.addPalette} updatePalette={events.updatePalette} deletePalette={events.deletePalette} displayName={displayName} saveProfileName={events.saveProfileName} deleteAccount={events.deleteAccount} avatar={avatar} saveAvatar={events.saveAvatar} removeDownload={events.removeDownload} clearDownloads={events.clearDownloads} getDownloads={events.getDownloads} retryDownload={events.download} dismissDownload={events.dismissDownload} />,
     }}</TabHost>
-    {view && (view.type === 'wrapped' ? <WrappedView T={T} setView={setView} play={play} playStats={playStatsRef.current} /> : <DetailView view={view} T={T} play={play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} setView={setView} detailLoading={detailLoading} detailData={detailData} downloadMany={downloadMany} saveAlbum={saveAlbum} unsaveAlbum={unsaveAlbum} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={addToQueue} removeFromQueue={removeFromQueueToast} />)}
-  </>;
+    {view && (view.type === 'wrapped' ? <WrappedView T={T} setView={setView} play={events.play} playStats={playStatsRef.current} /> : <DetailView view={view} T={T} play={events.play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} setView={setView} detailLoading={detailLoading} detailData={detailData} downloadMany={downloadMany} saveAlbum={saveAlbum} unsaveAlbum={unsaveAlbum} savePlaylist={savePlaylist} unsavePlaylist={unsavePlaylist} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={removeFromQueueToast} />)}
+  </ConnectContext.Provider>;
 
   const intensity = Math.max(0, Math.min(1, Number(glow) / 100 || 0));
   const shellStyle = {
@@ -852,14 +855,16 @@ export default function App() {
   );
 
   const expandedPlayer = (
+    <ConnectContext.Provider value={remote}>
     <ExpandedPlayer open={expanded} onClose={events.close} {...playerProps} T={playerTheme} audioRef={audioRef}
       glow={glow} quality={quality} compact={!wide} desktop={wide} onAdd={setAddTarget} onMenu={setMenuTarget}
       onQueue={events.queue} outputs={outputs} sinkId={sinkId} setOutput={setSinkId}
       lyricOffset={lyricOffset} setLyricOffset={setLyricOffset} inLibrary={trackInLibrary} />
+    </ConnectContext.Provider>
   );
   const addModal = <AddToPlaylistModal trackId={addTarget} onClose={() => { setAddTarget(null); if (selecting) clearSelection(); }} playlists={playlists} createPlaylist={createPlaylist} addToPlaylist={addToPlaylist} removeFromPlaylist={removeFromPlaylist} T={T} />;
-  const trackMenu = <TrackMenu backendDown={backendDown} play={play} trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
-  const queuePanel = <QueuePanel open={showQueue} onClose={() => setShowQueue(false)} autoplay={settings.autoplay} play={play} T={T} reorder={reorderQueue} remove={removeFromQueue} />;
+  const trackMenu = <TrackMenu backendDown={backendDown} play={events.play} trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={events.addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
+  const queuePanel = <QueuePanel open={showQueue} onClose={() => setShowQueue(false)} autoplay={settings.autoplay} play={events.play} T={T} reorder={reorderQueue} remove={removeFromQueue} />;
   const selectionBar = selecting ? (
     <div className="fade-up glass" style={{ position:'fixed', left:'50%', transform:'translateX(-50%)', bottom:'calc(env(safe-area-inset-bottom, 16px) + 92px)', zIndex:100, display:'flex', alignItems:'center', gap:12, background:'var(--surf-1)', border:`1px solid ${hex2rgba(T.accent,.4)}`, borderRadius:99, padding:'8px 10px 8px 16px', boxShadow:'0 12px 34px #000a' }}>
       <span style={{ fontSize:12.5, fontWeight:700, color:'var(--txt-0)' }}>{selection.size} seleccionada(s)</span>
@@ -888,7 +893,7 @@ export default function App() {
   if (screen) return (
     <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
       {audioEl}{updateBanner}
-      <Display key={screen} mode={screen} player={playerProps} play={events.play} addSearch={events.addSearch} hydrateTracks={events.hydrateTracks}
+      <Display key={screen} receiver={remote} mode={screen} player={playerProps} play={events.play} addSearch={events.addSearch} hydrateTracks={events.hydrateTracks}
         logout={events.onLogout} backendDown={backendDown} autoplay={settings.autoplay} install={installEvt && events.installApp}/>
       <Toast msg={toast} T={T} />
     </div>
@@ -905,7 +910,8 @@ export default function App() {
             <div style={{ maxWidth:1080, height:'100%', width:'100%', minWidth:0, margin:'0 auto', paddingInline:'var(--pad-page)', '--panel-spacing':'clamp(16px, 2vw + 8px, 30px) clamp(24px, 3vw + 8px, 40px)', paddingBlock:view?'var(--panel-spacing)':0 }}>{Content}</div>
           </main>
         </div>
-        <PlayerBar {...playerProps} onExpand={events.expand} onMenu={setMenuTarget} onQueue={events.queue} />
+        <DevicePanel remote={remote} guest={isGuest}/>
+        {remote.selected ? <RemoteBar remote={remote}/> : <PlayerBar {...playerProps} onExpand={events.expand} onMenu={setMenuTarget} onQueue={events.queue} />}
         {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{offlineBanner}{importModal}{importBanner}{importResultModal}
         <Toast msg={toast} T={T} />
       </div>
@@ -919,7 +925,8 @@ export default function App() {
       <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0, minHeight:0, paddingTop:'calc(env(safe-area-inset-top, 12px) + 8px)', position:'relative', zIndex:1 }}>
         <main role="main" aria-label="Aplicación" style={{ flex:1, minHeight:0, overflowY:'auto', overflowX:'hidden', padding:'4px var(--pad-page) 0', width:'100%', minWidth:0, boxSizing:'border-box' }}>{Content}</main>
 
-        {track && (
+        <DevicePanel remote={remote} guest={isGuest}/>
+        {remote.selected ? <RemoteBar remote={remote}/> : track && (
           <div style={{ flexShrink:0, padding:'8px var(--pad-page) 6px' }}>
             <MiniPlayerBar onArtworkReady={onArtworkReady} track={track} playing={playing} togglePlay={events.togglePlay} loadingAudio={loadingAudio} T={T} setExpanded={setExpanded} setMenuTarget={setMenuTarget} next={next} prev={prev} />
           </div>

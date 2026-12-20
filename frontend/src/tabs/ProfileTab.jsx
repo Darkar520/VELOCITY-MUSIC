@@ -1,5 +1,6 @@
 import {FeedSlot} from '../components/FeedSlot.jsx';
 import {ScreenPicker} from '../display/Display.jsx';
+import {ConnectButton} from '../connect/ConnectPanel.jsx';
 import { InstallOptions } from '../components/InstallOffer.jsx';
 import { installPlatform } from '../installPlatform.js';
 import { installedVersion, openUpdates } from '../androidUpdates.js';
@@ -276,6 +277,7 @@ export const ProfileTab = React.memo(function ProfileTab({
         </SettingCard>
 
         <SettingCard title="Modo de pantalla">
+          <ConnectButton/>
           <ScreenPicker/>
         </SettingCard>
         <SettingCard title="Reproducción">
