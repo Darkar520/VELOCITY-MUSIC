@@ -44,6 +44,10 @@ export function hydratePlayerStoreOnce() {
     track,
     playing: false,
     time: s.t || 0,
+    station: s.station?.version === 1 && Array.isArray(s.station.seeds) && s.station.seeds.length &&
+      Array.isArray(s.station.removed) && Array.isArray(s.station.skipped) ? s.station : null,
+    shuffle: s.shuffle === true,
+    repeat: s.repeat === true,
     duration: s.duration || track.durationSeconds || 0,
     queue,
     playSrc: null,

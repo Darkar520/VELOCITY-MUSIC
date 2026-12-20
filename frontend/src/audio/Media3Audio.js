@@ -230,6 +230,7 @@ export class Media3Audio extends EventTarget {
   receive(packet) {
     if (!packet || typeof packet !== 'object') return;
     if (packet.event === 'state') this.applyState(packet);
+    else if (packet.event === 'station-saved') this.dispatchEvent(new CustomEvent('stationsaved',{detail:packet}));
     else if (packet.event === 'offline-index') {
       this.offlineIds = new Set((packet.ids || []).map(String));
       this.offlineFree = packet.cap > 0 ? Math.max(0, packet.cap - packet.bytes) : Infinity;
@@ -255,6 +256,7 @@ export class Media3Audio extends EventTarget {
       return;
     }
     const previousState = this.nativeState;
+    if (p.radio && p.trackId) this.dispatchEvent(new CustomEvent('stationqueue',{detail:p.radio}));
     this.nativeState = p;
     this.nativeId = p.trackId ? String(p.trackId) : null;
     if (!this.nativeId) {

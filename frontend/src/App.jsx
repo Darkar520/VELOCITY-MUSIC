@@ -526,7 +526,7 @@ export default function App() {
     // The radio controller owns its queue. A second continuation here raced
     // the original seed and could append a different station after one track.
     if (!track || !settings.autoplay || backendDown || isEffectivelyOffline() || repeat ||
-        radioRef.current || temporaryDownloadRef.current?.queue === queue) {
+        radioRef.current || audioRef.current?.stationActive || temporaryDownloadRef.current?.queue === queue) {
       autoExtendRef.current = null;
       continuationRef.current = {key:null,ids:[]};
       return;
@@ -542,7 +542,7 @@ export default function App() {
     (async () => {
       try {
         const addIds = await buildContinuation(track, ids);
-        if (!addIds.length || isEffectivelyOffline() || radioRef.current || autoExtendRef.current !== key ||
+        if (!addIds.length || isEffectivelyOffline() || radioRef.current || audioRef.current?.stationActive || autoExtendRef.current !== key ||
             usePlayerStore.getState().track?.id !== track.id || usePlayerStore.getState().queue !== queue) return;
         continuationRef.current = { key, ids: addIds };
         setQueue(q => {
@@ -594,6 +594,7 @@ export default function App() {
     const currentTrack = current.track || trackRef.current;
     const currentQueue = current.queue;
     const currentSettings = settingsRef.current;
+    if (audioRef.current?.stationActive && audioRef.current?.native && !repeat && currentSettings.autoplay) return;
 
     if (repeat && audioRef.current) {
       audioRef.current.volume = vol;
@@ -608,6 +609,17 @@ export default function App() {
 
     const ids = currentQueue.length ? currentQueue : (currentTrack ? [currentTrack.id] : []);
     const i = ids.indexOf(currentTrack?.id);
+    const audio = audioRef.current;
+    if (audio?.waitForStation && (audio.stationActive || isEffectivelyOffline())) {
+      if (isEffectivelyOffline() || backendDown || navigator.onLine === false) {
+        if (!next({automatic:true})) audio.waitForStation(()=>next({automatic:true}));
+        return;
+      }
+      if (i===ids.length-1) {
+        audio.waitForStation(()=>next({automatic:true}));
+        return;
+      }
+    }
 
     // Hay siguiente en la cola → reproducir.
     if (i !== -1 && (i < ids.length - 1 || backendDown || navigator.onLine === false)) {
@@ -680,6 +692,7 @@ export default function App() {
   useSharedRoute({ authed, goAlbum, setExpanded, setView, setDetailData, setDetailLoading });
 
   const onLogout = () => {
+    audioRef.current?.command?.('station-signout');
     api.sessionEnd(); // fire-and-forget: cerrar sesión en PG antes de limpiar token
     api.logout();
     useLibraryStore.getState().reset();
@@ -836,7 +849,7 @@ export default function App() {
   );
   const addModal = <AddToPlaylistModal trackId={addTarget} onClose={() => { setAddTarget(null); if (selecting) clearSelection(); }} playlists={playlists} createPlaylist={createPlaylist} addToPlaylist={addToPlaylist} removeFromPlaylist={removeFromPlaylist} T={T} />;
   const trackMenu = <TrackMenu backendDown={backendDown} play={play} trackId={menuTarget} onClose={() => setMenuTarget(null)} T={T} addToTarget={setAddTarget} onToggleFav={toggleFav} goArtist={goArtist} goAlbum={goAlbum} shareTrack={shareTrack} addToQueue={addToQueue} download={download} removeDownload={removeDownload} playingFrom={playingFrom} goToPlayingPlaylist={goToPlayingPlaylist} />;
-  const queuePanel = <QueuePanel open={showQueue} onClose={() => setShowQueue(false)} queue={queue} current={track} play={play} T={T} reorder={reorderQueue} remove={removeFromQueue} />;
+  const queuePanel = <QueuePanel open={showQueue} onClose={() => setShowQueue(false)} autoplay={settings.autoplay} play={play} T={T} reorder={reorderQueue} remove={removeFromQueue} />;
   const selectionBar = selecting ? (
     <div className="fade-up glass" style={{ position:'fixed', left:'50%', transform:'translateX(-50%)', bottom:'calc(env(safe-area-inset-bottom, 16px) + 92px)', zIndex:100, display:'flex', alignItems:'center', gap:12, background:'var(--surf-1)', border:`1px solid ${hex2rgba(T.accent,.4)}`, borderRadius:99, padding:'8px 10px 8px 16px', boxShadow:'0 12px 34px #000a' }}>
       <span style={{ fontSize:12.5, fontWeight:700, color:'var(--txt-0)' }}>{selection.size} seleccionada(s)</span>

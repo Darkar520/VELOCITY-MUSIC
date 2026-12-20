@@ -12,6 +12,19 @@ import { cacheIdentity } from '../favoriteOutbox.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); localStorage.clear(); });
 
+it('restores a long radio exclusion list and playback modes with a compact paused snapshot',()=>{
+  const station={version:1,account:'profile',station:'example',revision:500,seeds:['seed'],
+    skipped:['previous'],removed:Array.from({length:500},(_,i)=>'removed-'+i)};
+  const queue=['seed','current','manual'];
+  writeSnapshot({track:{id:'current',title:'Current'},queue,t:87.25,duration:230,
+    station,shuffle:true,repeat:false});
+  expect(new TextEncoder().encode(localStorage.getItem('velocity.player')).length).toBeLessThan(2048);
+  window.__velocityPlayerHydrated=false;
+  hydratePlayerStoreOnce();
+  expect(usePlayerStore.getState()).toMatchObject({station,queue,time:87.25,playing:false,shuffle:true,repeat:false});
+  usePlayerStore.setState({station:null,shuffle:false});
+});
+
 it('15 large offline covers leave room for the newest track, exact time and a long queue', () => {
   const quota = vi.fn();
   window.addEventListener('velocity:storage-error', quota);

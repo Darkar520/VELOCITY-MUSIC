@@ -21,6 +21,7 @@ import { createAuthService, AuthError } from './services/authService.js';
 import { createAndroidLogin, verifiedGoogleNonce } from './services/androidLogin.js';
 import { sendWelcomeEmail } from './services/mailer.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
+import { installStationRoutes } from './services/stationRoutes.js';
 import { checkAdminKey } from './middleware/adminAuth.js';
 import { signStreamParams, verifyStreamParams } from './lib/streamSign.js';
 import { directPlaybackExpiresAt, isTrustedDirectPlaybackUrl } from './lib/directPlaybackPolicy.js';
@@ -829,6 +830,11 @@ export function createApp(deps = {}) {
   // ---- Firma de URL de stream (JWT → exp+sig para <audio src>) ----
   // El elemento media no envía Authorization; el cliente pide firma y monta la URL.
   if (requireAuth) {
+    installStationRoutes(app, {
+      secret:streamSecret, requireAuth, userRepo, revocationService, limiter:streamSignLimiter,
+      enabled:()=>process.env.VELOCITY_CONTINUOUS_RADIO !== '0',
+      radio:radioImpl && ((...args)=>withTimeout(radioImpl(...args),20000)),
+    });
     app.get('/api/stream-sign', requireAuth, streamSignLimiter, (req, res) => {
       const artist = String(req.query.artist || '').trim();
       const title = String(req.query.title || '').trim();

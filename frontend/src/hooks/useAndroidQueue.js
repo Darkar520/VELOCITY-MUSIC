@@ -147,7 +147,7 @@ export function media3Plan({ tracks, urls, trackId, repeat, autoplay, shuffle, w
 
 // Media3 queue: the full window with progressive signatures. Downloaded items
 // play from Android's offline copy first; a signed URL remains the fallback.
-export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, repeat, shuffle,
+export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, repeat, shuffle, nativeRadio,
   quality, downloaded, backendDown, account, streamParamsFor}) {
   const signedRef = useRef(new Map());
   const sentRef = useRef('');
@@ -224,9 +224,8 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
     if (!audio?.native || !trackId || !account || (!playing && !audio.opened)) return;
     const abort = new AbortController();
     const online = !backendDown && !isEffectivelyOffline() && navigator.onLine !== false;
-    const eligible = online ? queue : (queue || []).filter(id => downloaded?.has(id));
-    if (!online && !eligible.includes(trackId)) eligible.unshift(trackId);
-    const { ids, whole } = queueWindow(eligible, trackId);
+    const eligible = online || nativeRadio ? queue : (queue || []).filter(id => downloaded?.has(id));
+    const { ids, whole } = queueWindow(!online && !eligible.includes(trackId) ? [trackId,...eligible] : eligible, trackId);
     const tracks = ids.map(id => nativeTrack(id) || (downloaded?.has(id) || id === trackId ? { id } : null))
       .filter(t => t && (t.id === trackId || (t.artist && t.title) || downloaded?.has(t.id)));
     const cache = signedRef.current;
@@ -249,6 +248,29 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       if (abort.signal.aborted || audio !== audioRef.current) return;
       published = true;
       const plan = media3Plan({ tracks, urls, trackId, repeat, autoplay, shuffle, whole });
+      if (nativeRadio) {
+        // The bridge carries metadata only for entries outside Media3's signed window.
+        // Sign those on demand in the service, without waiting for the WebView.
+        if (!whole) {
+          const byId=new Map(plan.items.map(item=>[item.id,item]));
+          const logical=queue.map(id=>{
+            const t=nativeTrack(id);
+            return byId.get(id) || (t && {id,...nativeMeta(t),artistId:t.artistId});
+          });
+          if (logical.every(Boolean) && JSON.stringify(logical).length+JSON.stringify(plan).length<1500000) {
+            plan.logical=logical;
+          }
+        }
+      }
+      if (nativeRadio && (whole || plan.logical)) {
+        plan.repeat='off';
+        plan.radio=nativeRadio;
+        plan.items.forEach((item,i)=>{ item.artistId=tracks[i].artistId; });
+        const artists=new Set(nativeRadio.station.seeds.map(id=>nativeTrack(id)?.artistId).filter(Boolean));
+        plan.local=[...(downloaded || [])].map(nativeTrack).filter(t=>t && artists.has(t.artistId) &&
+          !queue.includes(t.id) && !nativeRadio.station.removed.includes(t.id)).slice(0,40)
+          .map(t=>({id:t.id,artistId:t.artistId,...nativeMeta(t)}));
+      }
       const text = JSON.stringify(plan);
       if (text !== sentRef.current && audio.sendQueue(plan)) {
         sentRef.current = text;
@@ -289,7 +311,7 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       .finally(() => { if (!published) publish(); });
     return () => abort.abort();
   }, [audioRef, trackId, queue, playing, autoplay, repeat, shuffle, quality, downloaded,
-    backendDown, account, streamParamsFor, readyCount]);
+    backendDown, account, streamParamsFor, readyCount, nativeRadio?.station, nativeRadio?.grant, nativeRadio?.manualOffline]);
 
   // At startup migrate the library even with no selected recording. Changing
   // the cursor reorders future jobs without cancelling an in-flight copy.

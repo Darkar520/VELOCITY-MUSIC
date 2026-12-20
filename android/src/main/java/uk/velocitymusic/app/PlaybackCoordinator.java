@@ -202,6 +202,13 @@ final class PlaybackCoordinator {
         manualEnded = false;
     }
 
+    void discardQueue() {
+        pause();
+        queue = new TrackQueue();
+        mirroredItems.clear();
+        resetItem();
+    }
+
     void next() {
         if (!player.hasNextMediaItem()) return;
         manualEnded = false;

@@ -206,6 +206,15 @@ async function withPlaybackPrepareDeadline(work, externalSignal, timeoutMs) {
 }
 
 export const api = {
+  async stationRequest(body, signal, grant) {
+    const res = await networkRequest('/api/radio/' + (grant ? 'continue' : 'session'), {
+      method:'POST', signal, body:JSON.stringify(body),
+      headers:{...(grant ? {Authorization:'Bearer '+grant} : authHeaders()),'Content-Type':'application/json'},
+    });
+    // A station ticket can expire while the account session remains valid.
+    if (grant) requestSessions.delete(res);
+    return jsonOrThrow(res,signal);
+  },
   // ── Estado / catálogo ──
   async status() {
     return jsonOrThrow(await networkRequest('/api/status'));

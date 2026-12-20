@@ -94,7 +94,9 @@ public final class PlaybackService extends MediaSessionService {
     // The main thread only calls get/put. The loader can block on disk
     // without holding this monitor, even when awakened by an offline write.
     static final class Sources {
-        private final HashMap<String, String> urls = new HashMap<>();
+        private final LinkedHashMap<String, String> urls = new LinkedHashMap<>(512,0.75f,true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String,String> e) { return size()>1000; }
+        };
         private final UrlRequests urlRequests = new UrlRequests();
         private volatile long offlineRevision;
 
@@ -186,6 +188,7 @@ public final class PlaybackService extends MediaSessionService {
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
             coordinator.onPlaybackStateChanged(state);
+            if (state==Player.STATE_ENDED) station.schedule();
             publish(false);
         }
 
@@ -204,14 +207,16 @@ public final class PlaybackService extends MediaSessionService {
                 mapped = PlaybackCoordinator.PAUSE_END_OF_ITEM;
             }
             coordinator.onPlayWhenReadyChanged(ready, mapped);
+            station.schedule();
             publish(false);
         }
 
-        @Override public void onPlaybackSuppressionReasonChanged(int reason) { publish(false); }
+        @Override public void onPlaybackSuppressionReasonChanged(int reason) { station.schedule(); publish(false); }
 
         @Override public void onMediaItemTransition(MediaItem item, int reason) {
             activeTrackId = item == null ? null : item.mediaId;
             coordinator.onMediaItemTransition();
+            station.schedule();
             publish(false);
         }
 
@@ -234,6 +239,7 @@ public final class PlaybackService extends MediaSessionService {
 
     private ExoPlayer player;
     private PlaybackCoordinator coordinator;
+    private StationController station;
     private MediaSession session;
     private OfflineStore store;
     private ExecutorService disk;
@@ -307,6 +313,7 @@ public final class PlaybackService extends MediaSessionService {
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         coordinator = new PlaybackCoordinator(new ExoPlayerPort(), origin, SystemClock::elapsedRealtime);
+        station = new StationController(this,player,coordinator,store,this.sources,origin,()->publish(true));
         coordinator.setHostVisible(MainActivity.isHostVisible());
         player.addListener(listener);
         session = new MediaSession.Builder(this, player)
@@ -342,6 +349,7 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override public void onDestroy() {
         instance = null;
+        if (station!=null) station.close();
         main.removeCallbacks(tick);
         if (disk != null) disk.shutdownNow();
         if (session != null) {
@@ -404,6 +412,7 @@ public final class PlaybackService extends MediaSessionService {
             }
             case "queue": {
                 TrackQueue parsed = TrackQueue.parse(msg, origin);
+                if (!station.install(msg)) break;
                 for (TrackQueue.Item item : parsed.items) {
                     if (item.url != null) putUrl(item.id, item.url);
                 }
@@ -411,6 +420,12 @@ public final class PlaybackService extends MediaSessionService {
                 activeTrackId = coordinator.activeTrackId();
                 break;
             }
+            case "station-restore": station.restore(msg.optString("account")); break;
+            case "station-signout":
+                station.signOut();
+                coordinator.discardQueue();
+                player.clearMediaItems();
+                break;
             case "urls": urls(msg); break;
             case "art": art(msg); break;
             case "offline-index": index(); break;
@@ -547,6 +562,7 @@ public final class PlaybackService extends MediaSessionService {
 
     /** One need-urls request per id while a loader waits for a signature. */
     private void requestUrl(String id) {
+        main.post(()->station.renew(id));
         try {
             MainActivity.post(new JSONObject().put("event", "need-urls")
                     .put("ids", new JSONArray(Collections.singletonList(id))).toString());
@@ -597,6 +613,7 @@ public final class PlaybackService extends MediaSessionService {
         }
         audioLive = state.audioLive();
         if (forcePost || coordinator.hostVisible()) {
+            try { station.decorate(state.json(),forcePost); } catch (JSONException ignored) { }
             boolean delivered = MainActivity.postNow(state.json().toString());
             if (delivered && state.hasError()) coordinator.acknowledgeError(state.errorId());
         }

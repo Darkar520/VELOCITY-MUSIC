@@ -4,6 +4,17 @@ La aplicación `uk.velocitymusic.app` abre la versión web de Velocity por HTTPS
 
 ## Reproducción
 
+En 3.49.0 la radio continua conserva hasta tres pistas de referencia por estación. Con reproducción
+automática y sin repetición individual, el servicio pide hasta doce canciones cuando quedan cuatro
+pendientes o menos. Los cambios manuales tienen prioridad. El servicio sigue trabajando si se suspende
+la vista web. Mientras falta red prioriza descargas de la cola y de los artistas de referencia. Conserva
+las canciones en línea pendientes y vuelve a incluirlas al recuperar conexión.
+
+El permiso temporal se obtiene en `POST /api/radio/session` y solo se usa en
+`POST /api/radio/continue`. Cada petición comprueba la cuenta y la revocación. La restauración guarda
+metadatos, estación y posición en pausa sin persistir ese permiso ni las firmas del proxy. Para volver
+al comportamiento anterior se puede configurar `VELOCITY_CONTINUOUS_RADIO=0` y reiniciar el backend.
+
 Desde 3.48.0, `PlaybackService` es un `MediaSessionService` de AndroidX Media3. Un único `ExoPlayer` decodifica streaming y descargas, gestiona foco de audio, auriculares desconectados, repetición, orden aleatorio y la cola nativa de hasta 500 pistas. La sesión multimedia y la notificación proceden del mismo reproductor; destruir o recargar la actividad no detiene el servicio.
 
 El canal `velocity-media-v2` conecta la PWA con `MainActivity` y un `MediaController`. Los comandos llevan secuencia y acuse de recibo. Al volver a primer plano, la interfaz adopta el identificador, índice, posición y estado que publica el servicio en vez de abrir otra fuente. El avance automático ocurre en la cola de Media3 aunque WebView esté suspendida.
@@ -16,7 +27,9 @@ El servicio deja de estar sujeto a los callbacks de WebView, pero sigue viviendo
 
 Google se abre en el navegador del sistema. Al terminar, pulsa «Abrir Velocity Music». El enlace de retorno contiene un código aleatorio válido durante dos minutos y un estado de la solicitud. La app conserva el verificador y lo canjea por la sesión a través de HTTPS. El servidor verifica la identidad con Google y comprueba la huella SHA-256 del verificador antes del canje. La sesión se mantiene en el almacenamiento privado de WebView hasta cerrar sesión o hasta su invalidación. Los códigos son de un solo uso y residen en memoria en el proceso que los emite. Si se activan varias instancias del backend se necesitará almacenamiento compartido con consumo atómico.
 
-La sesión de cuenta y la reproducción usan canales independientes. Cerrar sesión no transfiere credenciales al servicio: este solo recibe URLs HMAC de audio y bytes de descargas autorizadas por la interfaz.
+La sesión de cuenta y la reproducción usan canales independientes. El servicio recibe las URL firmadas,
+las descargas autorizadas y el permiso temporal de radio. Al cerrar sesión se descartan la estación,
+la cola nativa y sus copias de recuperación.
 
 ## Compilación en Windows
 

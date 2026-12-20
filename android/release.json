@@ -1,8 +1,8 @@
 {
-  "version": "3.48.0",
+  "version": "3.49.0",
   "notes": [
-    "Reproducción nativa con AndroidX Media3: la sesión multimedia, la notificación y los controles del sistema sobreviven a la interfaz.",
-    "Cola nativa de hasta 500 pistas, avance automático, repetición, orden aleatorio y reproducción sin conexión desde el almacenamiento privado.",
-    "Recuperación acotada de errores de red, renovación de enlaces firmados y sincronización de foco, pausa y posición con la interfaz."
+    "Radio continua con recomendaciones relacionadas con la canción o colección elegida.",
+    "Reposición de la cola desde Android en segundo plano y recuperación de temas pendientes al reconectar.",
+    "Restauración de la estación, posición y cola en pausa tras reiniciar."
   ]
 }

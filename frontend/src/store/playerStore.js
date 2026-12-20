@@ -115,6 +115,7 @@ export const usePlayerStore = create((set, get) => {
     shuffle: false,
     repeat: false,
     queue: [],
+    station: null,
     loadingAudio: false,
     playSrc: null,
     outputs: [],
