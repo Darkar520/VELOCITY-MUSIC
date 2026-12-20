@@ -66,6 +66,15 @@ describe('TrackMenu', () => {
     expect(p.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('envía el filtro elegido al iniciar la radio', () => {
+    const p = setup({ play:vi.fn() });
+    const discover = screen.getByRole('button',{name:'Descubrir'});
+    fireEvent.click(discover);
+    expect(discover.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button',{name:'Iniciar radio'}));
+    expect(p.play).toHaveBeenCalledWith(expect.anything(), ['t1'], expect.objectContaining({radioMode:'discover'}));
+  });
+
   it('oculta la acción de radio sin conexión', () => {
     useConnectionStore.getState().setManualOffline(true, false);
     try {

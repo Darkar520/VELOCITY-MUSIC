@@ -24,6 +24,7 @@ import { isLocalSource } from '../audio/Media3Audio.js';
 
 import { canUseOfflineAudio } from '../audio/playbackFormat.js';
 import { usePlayerStore } from '../store/playerStore.js';
+import { useLibraryStore } from '../store/libraryStore.js';
 import { enrichCoverIfNeeded } from '../coverEnrich.js';
 import { beginPlaybackStartMeasurement, cancelPlaybackStartMeasurement, finishPlaybackStartMeasurement } from '../audio/playbackStartMetrics.js';
 
@@ -154,6 +155,7 @@ export function usePlaybackController(deps) {
   const playSnapRef = useRef(null);
   /** Evita fan-out duplicado al iniciar/reponer una misma radio. */
   const radioRequestRef = useRef(null);
+  const radioModeRef = useRef('all');
   const radioOpeningsRef = useRef(new Map());
   useEffect(() => {
     const openings = radioOpeningsRef.current;
@@ -161,6 +163,7 @@ export function usePlaybackController(deps) {
       radioRequestRef.current?.controller.abort();
       radioRequestRef.current = null;
       openings.clear();
+      radioModeRef.current = 'all';
     };
   }, [account]);
 
@@ -641,15 +644,17 @@ export function usePlaybackController(deps) {
   }, [downloaded, playbackMode, prebufferMode, backendDown, streamParamsFor, selectNext]);
 
   const ensureRadioFull = useCallback(async (seed, existingIds = [], {
-    quick = false, start = false, explicit = false, replaceQueue = null,
+    quick = false, start = false, explicit = false, replaceQueue = null, radioMode,
   } = {}) => {
     if (isEffectivelyOffline() || backendDown || navigator.onLine === false || !seed?.id) return;
     const pending = radioRequestRef.current;
-    if (pending?.id === seed.id && !pending.controller.signal.aborted &&
+    const mode = start ? radioMode || 'all' : radioModeRef.current;
+    const tuner = mode === 'all' ? [] : [mode];
+    if (pending?.id === seed.id && pending.mode === mode && !pending.controller.signal.aborted &&
         (!start || (replaceQueue && pending.replaceQueue === replaceQueue))) return;
     pending?.controller.abort();
     const controller = new AbortController();
-    const request = { id: seed.id, controller, replaceQueue };
+    const request = { id: seed.id, controller, replaceQueue, mode };
     radioRequestRef.current = request;
     // Al pedir otra radio de la pista activa, conservar la sesión anterior
     // hasta obtener una cola válida. Cualquier edición manual tiene prioridad.
@@ -666,23 +671,24 @@ export function usePlaybackController(deps) {
     const merge = raw => {
       const rawTracks = raw.filter(t => t?.id && !existing.has(t.id) && t.id !== seed.id).map(normalizeTrack);
       const existingTracks = [...existing].map(id => id === seed.id ? seed : trackById(id)).filter(Boolean);
-      return mergeRadioTail(existingTracks, rawTracks, { maxPerArtist: 5, recentIds });
+      const favorites = new Set(useLibraryStore.getState().favs.map(id=>trackById(id)?.artistId).filter(Boolean));
+      return mergeRadioTail(existingTracks, rawTracks, { maxPerArtist: 5, recentIds, favorites });
     };
     try {
       let more = [];
       if (quick) {
-        const raw = await api.upNext(seed.id, controller.signal).catch(() => []);
+        const raw = await api.upNext(seed.id, controller.signal,...tuner).catch(() => []);
         if (!active()) return;
         more = merge(raw);
       }
       if (!more.length) {
-        const raw = await api.radio(seed.id, start ? 40 : 100, controller.signal);
+        const raw = await api.radio(seed.id, start ? 40 : 100, controller.signal,...tuner);
         if (!active()) return;
         more = merge(raw);
         if (!start && !more.length) {
           const currentId = usePlayerStore.getState().track?.id;
           if (currentId && currentId !== seed.id) {
-            const neighbors = await api.upNext(currentId, controller.signal);
+            const neighbors = await api.upNext(currentId, controller.signal,...tuner);
             if (!active()) return;
             more = merge(withinStation(neighbors,[seed,...raw.slice(0,40)]));
           }
@@ -697,6 +703,7 @@ export function usePlaybackController(deps) {
       // Objetivo de cola coherente (TARGET_QUEUE_LENGTH). Req 6.1, 6.5.
       const addIds = more.slice(0, 40).map((t) => t.id);
       if (start) {
+        radioModeRef.current = mode;
         // Recordar solo los tres primeros puestos de las dos últimas aperturas,
         // por semilla y cuenta, sin persistir historial ni modificar la API.
         const openings = radioOpeningsRef.current;
@@ -740,7 +747,7 @@ export function usePlaybackController(deps) {
     if (opts.temporaryDownload) return;
     if (opts.radio) {
       radioRef.current = true;
-      ensureRadioFull(t, initialQueue, { quick: opts.lightRadio, start: true, explicit: opts.newRadio });
+      ensureRadioFull(t, initialQueue, { quick: opts.lightRadio, start: true, explicit: opts.newRadio, radioMode:opts.radioMode });
     } else if (!opts.keepMix) {
       radioRequestRef.current?.controller.abort();
       radioRef.current = false;
@@ -777,7 +784,7 @@ export function usePlaybackController(deps) {
     ) {
       current.setExpanded(true);
       if (opts.newRadio) {
-        ensureRadioFull(t, [t.id], { quick: opts.lightRadio, start: true, explicit: true, replaceQueue: current.queue });
+        ensureRadioFull(t, [t.id], { quick: opts.lightRadio, start: true, explicit: true, replaceQueue: current.queue, radioMode:opts.radioMode });
       }
       if (machine.intent !== 'play') {
         beginPlaybackStartMeasurement();
@@ -789,14 +796,14 @@ export function usePlaybackController(deps) {
     resolveAbortRef.current = null;
     if (opts.newRadio) setPlayingFrom?.(null);
     else if (opts.from !== undefined) setPlayingFrom?.(opts.from);
-    const best = bestCoverFor(t.id, t.cover || t.artworkUrl || '');
+    // Resolve against the incoming credits before considering any fallback.
+    t = cacheTrack(t.cover || !t.artworkUrl ? t : {...t,cover:t.artworkUrl});
+    const best = bestCoverFor(t.id, t.cover || '');
     if (best && best !== t.cover) t = { ...t, cover: best };
-    else if (!t.cover && t.artworkUrl) t = { ...t, cover: t.artworkUrl };
-    cacheTrack(t); runWhenIdle(saveMeta);
+    runWhenIdle(saveMeta);
     playSnapRef.current = t;
 
-    // Enriquecimiento de carátula: si es un thumbnail de YouTube, buscar en
-    // iTunes en background (no bloquea la reproducción).
+    // Buscar también si falta la imagen, sin interrumpir el audio.
     enrichCoverIfNeeded(t, (id, coverUrl) => {
       // Actualizar catálogo preservando todos los campos existentes de la pista.
       const existing = trackById(id);

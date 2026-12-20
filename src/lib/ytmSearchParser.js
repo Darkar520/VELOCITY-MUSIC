@@ -1,3 +1,5 @@
+import { ATV, credits, squareCover, officialSong, validArtist } from './officialMusic.js';
+
 // WEB_REMIX sends localized labels. They are display text only. Keep the
 // traversal inside the active tab and out of menus, badges and related links.
 const text = node => (node?.runs?.map(run => run.text).join('') || node?.simpleText || '').trim();
@@ -35,7 +37,7 @@ export function parseEntity(item, parent = null) {
   const browseId = browse?.browseId;
   const videoType = watch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || '';
   const type = category(browse) || (watch?.videoId
-    ? videoType.endsWith('_ATV') ? 'song' : videoType.includes('PODCAST_EPISODE') ? 'episode' : 'video'
+    ? videoType === ATV ? 'song' : videoType.includes('PODCAST_EPISODE') ? 'episode' : 'video'
     : null);
   if (!type) return null;
   const lines = [row.subtitle, ...columns.slice(1), ...(row.fixedColumns || []).map(col => col.musicResponsiveListItemFixedColumnRenderer?.text)];
@@ -48,6 +50,17 @@ export function parseEntity(item, parent = null) {
   if (type === 'album') return { ...base, albumId:browseId, artist };
   if (type === 'playlist' || type === 'podcast') return { ...base, playlistId:browseId.replace(/^VL/, ''), artist };
   if (type === 'profile' || type === 'artist') return { ...base, artistId:browseId };
+  if (type === 'song') {
+    const official = credits(runs);
+    if (!official.artistId && parent?.type === 'artist' && validArtist(parent.artistId)) {
+      official.artist = parent.title;
+      official.artistId = parent.artistId;
+      official.artists = [{name:parent.title,artistId:parent.artistId}];
+    }
+    const art = squareCover((row.thumbnail || row.thumbnailRenderer)?.musicThumbnailRenderer?.thumbnail?.thumbnails);
+    return {...base, id:watch.videoId, ...official, musicVideoType:videoType, cover:art, artworkUrl:art,
+      durationSeconds:duration(runs)};
+  }
   return { ...base, id:watch.videoId, artist:artist || parent?.artist || base.subtitle || 'Artista desconocido',
     artistId:artists[0]?.navigationEndpoint.browseEndpoint.browseId || parent?.artistId || null,
     album:album?.text, albumId:album?.navigationEndpoint.browseEndpoint.browseId,
@@ -133,6 +146,6 @@ export function parsePlaylistPage(data) {
     (list?.contents || []).find(row => row.musicPlaylistShelfRenderer || row.musicShelfRenderer);
   const body = shelf?.musicPlaylistShelfRenderer || shelf?.musicShelfRenderer || shelf;
   const contents = body?.contents || data?.onResponseReceivedActions?.[0]?.appendContinuationItemsAction?.continuationItems || [];
-  const tracks = contents.map(item => parseEntity(item)).filter(t => t?.id);
+  const tracks = contents.map(item => parseEntity(item)).filter(officialSong);
   return {name:text(header?.title), cover:thumb(header?.thumbnail), tracks, continuation:continuation(body || {contents})};
 }

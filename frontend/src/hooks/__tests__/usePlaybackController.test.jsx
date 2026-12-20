@@ -113,7 +113,19 @@ describe('selecting the current track', () => {
     id:`song-${i}`, title:`Song ${i}`, artist:`Artist ${i}`,
   }));
 
-  it('changes the opening of repeated radio requests without restarting the current track', async () => {
+  it('keeps the verified opening and tuner when a radio is restarted without interrupting playback', async () => {
+    const {result, track, audio} = setup();
+    const rows = suggestions.map((t,i)=>({...t,type:'song',musicVideoType:'MUSIC_VIDEO_TYPE_ATV',artistId:'UC'+i,radioScore:100-i}));
+    apiMock.upNext.mockResolvedValueOnce(rows).mockResolvedValueOnce(rows);
+    for (let i=0;i<2;i++) {
+      await act(async()=>result.current.play(track,[track.id],{...radioOptions,radioMode:'discover'}));
+      expect(apiMock.upNext).toHaveBeenCalledWith(track.id, expect.any(AbortSignal), 'discover');
+      expect(usePlayerStore.getState().queue).toEqual([track.id,...rows.map(t=>t.id)]);
+    }
+    expect(audio.pause).not.toHaveBeenCalled();
+  });
+
+  it('rotates legacy unscored rows without restarting the current track', async () => {
     const { result, track, audio, recordPlayStat, deps } = setup();
     apiMock.upNext.mockResolvedValueOnce(suggestions).mockResolvedValueOnce(suggestions);
     await act(async () => result.current.play(track, [track.id], radioOptions));

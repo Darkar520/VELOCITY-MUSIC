@@ -1,4 +1,5 @@
 import { clientIpKey } from './lib/clientIp.js';
+import { writableMetadata } from './lib/officialMusic.js';
 import { PLAYBACK_START_MS } from '../shared/playbackBudget.js';
 import cors from 'cors';
 import express from 'express';
@@ -289,7 +290,7 @@ export function createApp(deps = {}) {
     // ytmusic-api ya no son servidas por Google. Con el videoId usamos la
     // miniatura estable de YouTube como respaldo, sin aceptar URLs arbitrarias.
     const videoId = String(req.query.id || '').trim();
-    const canUseYoutubeFallback = url.hostname.endsWith('googleusercontent.com')
+    const canUseYoutubeFallback = req.query.official !== '1' && url.hostname.endsWith('googleusercontent.com')
       && YOUTUBE_VIDEO_ID.test(videoId);
     if (canUseYoutubeFallback) {
       const fallback = await fetchImage(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`);
@@ -501,7 +502,13 @@ export function createApp(deps = {}) {
     }
     lyricsCache.set(key, val);
   };
-  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  const withTimeout = (p, ms) => {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), ms);
+    });
+    return Promise.race([p,deadline]).finally(()=>clearTimeout(timer));
+  };
   app.get('/api/lyrics', async (req, res) => {
     const artist = String(req.query.artist || '').trim();
     const title = String(req.query.title || '').trim();
@@ -759,11 +766,13 @@ export function createApp(deps = {}) {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 100));
     if (!id) return res.status(400).json({ error: 'Se requiere id de pista.' });
     if (typeof radioImpl !== 'function') return res.status(501).json({ error: 'No disponible.' });
-    const cacheKey = `radio:${id}:${limit}`;
+    const mode = req.query.mode ?? 'all';
+    if (!['all','popular','discover','deep-cuts'].includes(mode)) return res.status(400).json({error:'Filtro de radio inválido.'});
+    const cacheKey = `radio:${id}:${limit}:${mode}`;
     const cached = detailCacheGet(cacheKey, 5 * 60 * 1000);
     if (cached) { res.setHeader('X-Cache', 'HIT'); return res.json(cached); }
     try {
-      const tracks = await withTimeout(radioImpl(id, limit), 20000);
+      const tracks = await withTimeout(radioImpl(id, limit, mode), 20000);
       const result = { tracks: Array.isArray(tracks) ? tracks : [] };
       if (result.tracks.length) detailCacheSet(cacheKey, result);
       res.setHeader('X-Cache', 'MISS');
@@ -1326,30 +1335,9 @@ export function createApp(deps = {}) {
         return res.status(400).json({ error: 'URL de playlist inválida.' });
       }
       try {
-        const { getClientSafe } = await import('./extractors/ytmusic.js');
-        const yt = await getClientSafe();
-        const playlistInfo = await yt.getPlaylist(playlistId);
-        const videos = await yt.getPlaylistVideos(playlistId);
-        const mappedTracks = (videos || []).map(v => {
-          const artwork = v.thumbnails?.[v.thumbnails.length - 1]?.url || null;
-          return {
-            id: v.videoId || null,
-            title: v.name || null,
-            artist: v.artist?.name || 'Desconocido',
-            artistId: v.artist?.artistId || null,
-            album: null,
-            albumId: null,
-            durationSeconds: v.duration || null,
-            artworkUrl: artwork,
-            streamUrl: null,
-            releaseDate: null,
-            genre: null,
-          };
-        }).filter(t => t.id && t.title);
-        res.json({
-          name: playlistInfo.name || 'Playlist importada',
-          tracks: mappedTracks
-        });
+        const load = deps.musicSearchImpl || (await import('./extractors/ytmusic.js')).musicSearch;
+        const page = await load('playlist',{id:playlistId,hl:'es',gl:'US'},AbortSignal.timeout(15000));
+        res.json({name:page.name || 'Playlist importada',tracks:page.tracks});
       } catch (err) {
         console.error('Error importing playlist:', err?.name || 'error');
         res.status(502).json({ error: 'No se pudo obtener la información de la playlist de YouTube Music.' });
@@ -1453,8 +1441,19 @@ export function createApp(deps = {}) {
   // El frontend sube los metadatos de las pistas que el usuario reproduce,
   // guarda o añade a playlists, y los descarga (hidrata) en cualquier otro
   // dispositivo para renderizar su biblioteca sin depender de la caché local.
-  if (requireAuth && trackMetaRepo) {    app.post('/api/tracks', requireAuth, wrap(async (req, res) => {
-      await trackMetaRepo.upsertMany((req.body || {}).tracks || []);
+  if (requireAuth && trackMetaRepo) {
+    app.post('/api/tracks', requireAuth, wrap(async (req, res) => {
+      const rows = Array.isArray(req.body?.tracks) ? req.body.tracks.slice(0,500) : [];
+      // Never trust a client-supplied ATV flag or artist name for a shared record.
+      // Batch imports use observed catalog rows. Unseen IDs are resolved on read.
+      const tracks = await Promise.all(rows.map(async t=>{
+        if (typeof t?.id !== 'string') return null;
+        if (!/^[\w-]{11}$/.test(t?.id)) return t;
+        if (!songByIdImpl || (t.type && t.type !== 'song')) return null;
+        const canonical = await withTimeout(songByIdImpl(t.id,{cachedOnly:rows.length>5}),4500).catch(()=>null);
+        return canonical?.id === t.id ? canonical : null;
+      }));
+      await trackMetaRepo.upsertMany(tracks.filter(writableMetadata));
       res.status(201).json({ ok: true });
     }));
     app.get('/api/tracks', requireAuth, wrap(async (req, res) => {
@@ -1469,7 +1468,7 @@ export function createApp(deps = {}) {
         const resolved = await Promise.all(
           missing.slice(0, 40).map((id) => withTimeout(songByIdImpl(id), 8000).catch(() => null)),
         );
-        const ok = resolved.filter((t) => t && t.id && t.title);
+        const ok = resolved.filter((t,i) => t?.id === missing[i] && t.title && writableMetadata(t));
         if (ok.length) { await trackMetaRepo.upsertMany(ok); found.push(...ok); }
       }
       res.json({ tracks: found });

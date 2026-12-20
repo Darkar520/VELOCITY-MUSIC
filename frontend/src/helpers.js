@@ -178,6 +178,8 @@ export function slimTrack(t) {
     ? '' : (t.cover || '');
   return {
     id: t.id, title: t.title || '', artist: t.artist || '', artistId: t.artistId || null,
+    ...(t.musicVideoType && {musicVideoType:t.musicVideoType}),
+    ...(t.type && {type:t.type}),
     album: t.album || '', albumId: t.albumId || null, genre: t.genre || '',
     cover, durationSeconds: t.durationSeconds || t.duration || 0,
   };

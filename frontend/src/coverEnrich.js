@@ -1,25 +1,6 @@
 import { request as networkRequest, isManualOffline } from './store/connectionStore.js';
-/**
- * coverEnrich.js — Enriquecimiento de carátulas vía iTunes Search API.
- *
- * Problema: las pistas resueltas desde YouTube suelen tener miniaturas de video
- * (i.ytimg.com) en lugar de portadas de álbum. iTunes Search API es gratuita,
- * no requiere autenticación, y devuelve artwork oficial de alta resolución.
- *
- * Estrategia:
- *  1. Si el cover ya es una portada de calidad (no ytimg), no hacer nada.
- *  2. Si es un thumbnail de YouTube (i.ytimg.com), buscar en iTunes por
- *     "artist title" y usar la primera respuesta con artworkUrl100 → 600.
- *  3. Cachear resultado (éxito o "no encontrado") para no repetir la búsqueda.
- *  4. Non-blocking: nunca retrasar la reproducción. Se llama en background.
- *
- * Límites:
- *  - iTunes Search: ~20 req/min en condiciones normales. Aquí solo se llama
- *    cuando el cover es un ytimg (poco frecuente una vez que el caché está caliente).
- *  - Solo se intenta una vez por (artist+title). Si falla, se marca como
- *    "intentado" para no volver a gastar la cuota.
- */
-
+// Resolve missing or video artwork without blocking playback. A title alone
+// is not evidence that a result belongs to this artist.
 /** Detecta si una URL es un thumbnail genérico de video de YouTube. */
 export function isYouTubeVideoThumb(url) {
   if (!url || typeof url !== 'string') return false;
@@ -48,36 +29,27 @@ function upscaleItunesArtwork(url) {
 async function fetchItunesCover(artist, title) {
   const q = encodeURIComponent(`${artist} ${title}`);
   const url = `https://itunes.apple.com/search?term=${q}&entity=song&limit=5&media=music`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
     const res = await networkRequest(url, { signal: ctrl.signal });
-    clearTimeout(timer);
     if (!res.ok) return null;
     const data = await res.json();
     const results = data.results || [];
-    // Priorizar resultado cuyo artistName o trackName coincida más con el buscado
-    const aLow = (artist || '').toLowerCase();
-    const tLow = (title || '').toLowerCase();
-    const ranked = results
-      .filter((r) => r.artworkUrl100)
-      .map((r) => {
-        const ra = (r.artistName || '').toLowerCase();
-        const rt = (r.trackName || '').toLowerCase();
-        const score =
-          (ra.includes(aLow) || aLow.includes(ra) ? 2 : 0) +
-          (rt.includes(tLow) || tLow.includes(rt) ? 2 : 0);
-        return { score, url: upscaleItunesArtwork(r.artworkUrl100) };
-      })
-      .sort((a, b) => b.score - a.score);
-    return ranked.length ? ranked[0].url : null;
+    const norm = value => String(value || '').normalize('NFD').replace(/\p{M}/gu,'')
+      .toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    const hit = results.find(r=>r.artworkUrl100 && norm(r.trackName) === norm(title) &&
+      (norm(r.artistName) === norm(artist) || norm(r.artistName?.split(/, | & /)[0]) === norm(artist)));
+    return hit ? upscaleItunesArtwork(hit.artworkUrl100) : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 /**
- * Enriquece la carátula de una pista si es un thumbnail de YouTube.
+ * Recupera una portada ausente o sustituye una miniatura de vídeo.
  * Non-blocking: retorna inmediatamente, actualiza el catálogo y llama a
  * `onUpdate(trackId, newCoverUrl)` cuando termine (si encuentra algo mejor).
  *
@@ -87,9 +59,12 @@ async function fetchItunesCover(artist, title) {
 export function enrichCoverIfNeeded(track, onUpdate) {
   if (isManualOffline()) return;
   if (!track || !track.id || !track.artist || !track.title) return;
-  if (!isYouTubeVideoThumb(track.cover)) return;
+  if (track.cover && !isYouTubeVideoThumb(track.cover)) return;
+  if (track.type && track.type !== 'song') return;
+  if (track.musicVideoType && track.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV') return;
+  const lead = track.artists?.[0]?.name || track.artist;
 
-  const key = `${(track.artist || '').toLowerCase()}\0${(track.title || '').toLowerCase()}`;
+  const key = [track.albumId || track.id, lead.toLowerCase(), track.title.toLowerCase()].join('\0');
 
   // Ya tenemos resultado cacheado
   if (_enrichCache.has(key)) {
@@ -109,7 +84,7 @@ export function enrichCoverIfNeeded(track, onUpdate) {
   }
 
   // Nueva búsqueda
-  const p = fetchItunesCover(track.artist, track.title).then((url) => {
+  const p = fetchItunesCover(lead, track.title).then((url) => {
     _enrichCache.set(key, url || null);
     _enrichInFlight.delete(key);
     if (url && typeof onUpdate === 'function') onUpdate(track.id, url);
@@ -140,7 +115,7 @@ export function enrichCoverIfNeeded(track, onUpdate) {
  */
 export function enrichTracksInBackground(tracks, onUpdate, opts = {}) {
   if (!tracks || !tracks.length) return;
-  const candidates = tracks.filter((t) => t && t.id && isYouTubeVideoThumb(t.cover));
+  const candidates = tracks.filter((t) => t && t.id && (!t.cover || isYouTubeVideoThumb(t.cover)));
   if (!candidates.length) return;
   // Escalonar para no saturar la cuota de iTunes (~20 req/min)
   const maxConcurrent = opts.maxConcurrent || 3;

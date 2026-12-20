@@ -53,7 +53,15 @@ function resilientArtworkUrl(url, id) {
 // Miniaturas de video de YouTube (i.ytimg.com) son captures del video,
 // NO artwork oficial del album. Preferimos siempre la portada canonica
 // (lh3/yt3.googleusercontent) sobre estos thumbs.
-const isVideoThumb = (c) => typeof c === 'string' && c.includes('i.ytimg.com');
+const isVideoThumb = c => typeof c === 'string' && /ytimg\.com/i.test(c);
+const official = t => t?.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' || /^MPREb_/.test(t?.albumId) ||
+  /^UC[\w-]+$/.test(t?.artistId) || (t?.album && t.album !== 'Sencillo');
+function albumArt(url) {
+  if (isVideoThumb(url)) return '';
+  if (typeof url === 'string' && url.startsWith('/img?') && url.includes('googleusercontent.com') &&
+      /[?&]id=/.test(url) && !url.includes('official=1')) return url + '&official=1';
+  return url;
+}
 export function cacheTrack(t) {
   if (t && t.id) {
     const resilientCover = resilientArtworkUrl(t.cover, t.id);
@@ -83,6 +91,10 @@ export function cacheTrack(t) {
         t = { ...t, cover: prev.cover };
       }
     }
+    if (official(t)) {
+      const cover = albumArt(t.cover);
+      if (cover !== t.cover || isVideoThumb(t.artworkUrl)) t = {...t,cover,artworkUrl:albumArt(t.artworkUrl)};
+    }
     recency.set(t.id,{order:++sequence});
     _catalog.set(t.id, t);
     if (notify && !queued && (!prev || Object.keys(t).some(k => t[k] !== prev[k]))) {
@@ -97,6 +109,9 @@ export function cacheTrack(t) {
 /** Mejor carátula conocida para un id (prioriza data: de IDB/catálogo). */
 export function bestCoverFor(id, fallback) {
   const c = trackById(id);
+  if (official(c) || c?.musicVideoType) {
+    return [c.cover,fallback].filter(hasCover).map(albumArt).find(Boolean) || '';
+  }
   if (c && hasCover(c.cover)) return c.cover;
   if (fallback && hasCover(fallback)) return fallback;
   // Display-only fallback for an exact YouTube recording, never a title search.
@@ -144,11 +159,12 @@ export function saveMeta(protectedIds = priority()) {
 // Invalidación de caché: si subimos la versión, descartamos metadata/feed viejos
 // (p.ej. pistas de radio cacheadas sin carátula por un bug previo) una sola vez.
 // v12: playlists expandidas a 50 canciones via radio multi-semilla.
-const CACHE_VERSION = '13';
+const CACHE_VERSION = '14';
 try {
   if (localStorage.getItem('velocity.cacheVer') !== CACHE_VERSION) {
     // Keep the only offline metadata copy across schema upgrades.
     localStorage.removeItem('velocity.home');
+    localStorage.removeItem('velocity.feedCache');
     localStorage.setItem('velocity.cacheVer', CACHE_VERSION);
   }
 } catch {}
@@ -162,9 +178,14 @@ export function normalizeTrack(t) {
     id: t.id,
     title: t.title || known?.title || 'Sin título',
     artist: t.artist || known?.artist || 'Desconocido',
-    artistId: t.artistId || null,
+    artistId: t.artistId || known?.artistId || null,
     album: t.album || known?.album || 'Sencillo',
-    albumId: t.albumId || null,
+    albumId: t.albumId || known?.albumId || null,
+    ...(t.artists && {artists:t.artists}),
+    ...(t.musicVideoType && {musicVideoType:t.musicVideoType}),
+    ...(t.type && {type:t.type}),
+    // A score belongs to the current request, never to another station.
+    radioScore:Number.isFinite(t.radioScore) ? t.radioScore : undefined,
     genre: t.genre || '',
     // Sin artwork → cadena vacía (CoverImg muestra el fallback al renderizar).
     // No usar FALLBACK_COVER aquí: es un data: URL que saveMeta borra a '',

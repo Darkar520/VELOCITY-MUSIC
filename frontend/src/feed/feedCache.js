@@ -34,6 +34,7 @@ function slimTrack(t) {
     title: t.title,
     artist: t.artist,
     artistId: t.artistId ?? null,
+    ...(t.musicVideoType && {musicVideoType:t.musicVideoType, type:t.type, artists:t.artists}),
     album: t.album ?? null,
     albumId: t.albumId ?? null,
     cover: t.cover ?? '',

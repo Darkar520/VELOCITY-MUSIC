@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 globalThis.localStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
 const {bestCoverFor,cacheTrack,trackById}=await import('../frontend/src/catalog.js');
+test('official metadata blocks video thumbnails even when cached or supplied as a proxy URL',()=>{
+  const id='HVTPxnzLvUk';
+  const video='/img?u='+encodeURIComponent('https://i.ytimg.com/vi/'+id+'/hqdefault.jpg');
+  cacheTrack({id,cover:video});
+  cacheTrack({id,artistId:'UCFred',albumId:'MPREb_USB',cover:''});
+  assert.equal(bestCoverFor(id,video),'');
+  assert.equal(trackById(id).cover,'');
+  cacheTrack({id,cover:'https://yt3.googleusercontent.com/test=w544-h544'});
+  assert.equal(new URL(bestCoverFor(id),'https://example.org').searchParams.get('official'),'1');
+});
 test('missing artwork displays an exact-recording fallback without inventing album metadata',()=>{
   const id='PkiIPzG37vQ';
   cacheTrack({id,title:'Mirror',artist:'Porter Robinson',cover:''});

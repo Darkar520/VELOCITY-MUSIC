@@ -37,7 +37,7 @@ function normArtist(s) {
 export function withinStation(tracks, roots) {
   const names = new Set(roots.map(t=>normArtist(t?.artist)).filter(Boolean));
   const ids = new Set(roots.map(t=>t?.artistId).filter(Boolean));
-  return tracks.filter(t=>t?.id && (ids.has(t.artistId) || names.has(normArtist(t.artist))));
+  return tracks.filter(t=>t?.id && (t.artistId && ids.size ? ids.has(t.artistId) : names.has(normArtist(t.artist))));
 }
 
 /**
@@ -53,7 +53,7 @@ export function withinStation(tracks, roots) {
 // Pistas que la cola necesita como mínimo para poder avanzar sin cortes.
 const MIN_TAIL = 20;
 
-export function mergeRadioTail(existing, candidates, { maxPerArtist = 5, recentIds = [] } = {}) {
+export function mergeRadioTail(existing, candidates, { maxPerArtist = 5, recentIds = [], favorites = new Set() } = {}) {
   const exist = Array.isArray(existing) ? existing.filter(Boolean) : [];
   const cands = Array.isArray(candidates) ? candidates.filter((t) => t && t.id) : [];
 
@@ -77,6 +77,30 @@ export function mergeRadioTail(existing, candidates, { maxPerArtist = 5, recentI
     seenIds.add(t.id);
     return true;
   });
+
+  // Keep the verified order across extensions. Personal preferences only
+  // break equal scores and cannot relax identity or introduce new tracks.
+  if (pool.some(t=>Number.isFinite(t.radioScore))) {
+    const eligible = pool.filter(t=>Number.isFinite(t.radioScore) && t.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' && t.artistId);
+    const counts = new Map(), selected = [];
+    for (const t of exist.slice(1)) counts.set(t.artistId,(counts.get(t.artistId)||0)+1);
+    let last = exist.at(-1)?.artistId;
+    while (eligible.length) {
+      const allowed = t => last !== t.artistId && (counts.get(t.artistId)||0) < maxPerArtist;
+      let i = eligible.findIndex(allowed);
+      if (i < 0) break;
+      const first = eligible[i];
+      if (!favorites.has(first.artistId)) {
+        const preferred = eligible.findIndex(t=>allowed(t) && t.radioScore === first.radioScore && favorites.has(t.artistId));
+        if (preferred >= 0) i = preferred;
+      }
+      const [t] = eligible.splice(i,1);
+      selected.push(t);
+      last = t.artistId;
+      counts.set(last,(counts.get(last)||0)+1);
+    }
+    return selected;
+  }
 
   // Solo rotar las primeras recomendaciones de la misma semilla. Las nuevas
   // mantienen el orden de afinidad, las ya oídas van de más antigua a reciente.

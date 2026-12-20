@@ -52,6 +52,13 @@ test('Proxy de carátulas conserva la imagen oficial cuando el upstream responde
   assert.deepEqual([...res.body], [9, 8, 7]);
   assert.deepEqual(calls, [REMOTE_ARTWORK]);
 });
+test('official recording proxy never replaces a failed album cover with a video screenshot',async()=>{
+  const calls=[];
+  const app=buildApp(async target=>{calls.push(String(target));return imageResponse(400)});
+  await request(app).get('/img').query({u:REMOTE_ARTWORK,id:VIDEO_ID,official:'1'}).expect(502);
+  assert.ok(calls.length && calls.every(u=>u===REMOTE_ARTWORK));
+});
+
 test('Proxy de carátulas usa la miniatura del video si Google devuelve 400', async () => {
   const calls = [];
   const app = buildApp(async (target) => {
