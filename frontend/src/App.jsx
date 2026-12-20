@@ -802,8 +802,9 @@ export default function App() {
   });
 
   if (!authed) {
-    const login = <AuthScreen onAuthed={handleAuthed} T={T} />;
-    return screen ? <ScreenLogin mode={screen} install={installEvt && events.installApp}>{login}</ScreenLogin> : login;
+    const loginMode = screen || screenFor(navigator.userAgent,'auto');
+    const login = <AuthScreen onAuthed={handleAuthed} T={T} tv={loginMode==='tv'} />;
+    return loginMode ? <ScreenLogin mode={loginMode} install={installEvt && events.installApp}>{login}</ScreenLogin> : login;
   }
 
   // NAV es constante: vive en el módulo (ver NAV_ITEMS) para no crear un array

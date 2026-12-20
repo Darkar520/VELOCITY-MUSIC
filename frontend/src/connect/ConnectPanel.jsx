@@ -3,6 +3,7 @@ import { Icon } from '../Icons.jsx';
 import { CoverImg } from '../components.jsx';
 import { usePlayerStore } from '../store/playerStore.js';
 import './connect.css';
+import {ApproveTv,clearPendingTv,pendingTv} from './TvLogin.jsx';
 
 export const ConnectContext=createContext(null);
 const name=d=>d.kind==='tv'?'Televisor':'Automóvil';
@@ -49,6 +50,7 @@ function LocalOutputs({close}) {
 }
 
 export function DevicePanel({remote:r,guest}) {
+  const [pair,showPair]=useState(pendingTv);
   const ref=useRef(null);
   useEffect(()=>{
     const dialog=ref.current;
@@ -56,7 +58,8 @@ export function DevicePanel({remote:r,guest}) {
     else if(dialog.open) dialog.close();
   },[r.open]);
   const close=()=>r.setOpen(false);
-  return <dialog ref={ref} className="vc-modal" aria-label="Dispositivos disponibles" onCancel={close}
+  return <>{pair!=null&&<ApproveTv initial={pair} guest={guest} close={()=>{clearPendingTv();showPair(null);}}/>}
+  <dialog ref={ref} className="vc-modal" aria-label="Dispositivos disponibles" onCancel={close}
     onClick={e=>{if(e.target===ref.current)close();}}>
     {r.open&&<div>
       <header><h2>¿Dónde quieres escuchar?</h2><button type="button" aria-label="Cerrar" onClick={close}><Icon.X/></button></header>
@@ -75,11 +78,12 @@ export function DevicePanel({remote:r,guest}) {
       {r.error&&<p role="status">{r.error}</p>}
       {!r.devices.length&&<p>{guest?'Inicia sesión con la misma cuenta en ambas pantallas. Los perfiles de invitado son independientes.':
         'Abre Velocity con esta cuenta en el televisor o el automóvil y deja la aplicación visible.'}</p>}
-      <small>velocitymusic.uk/tv · velocitymusic.uk/auto</small></>}
+      <small>velocitymusic.uk/tv · velocitymusic.uk/auto</small>
+      <button type="button" className="vc-link" onClick={()=>{close();showPair('');}}>Vincular TV</button></>}
       {r.selected?<button className="vc-link" type="button" disabled={r.busy} onClick={r.detach}>Dejar de controlar sin detener la música</button>:
         <LocalOutputs close={close}/>}
     </div>}
-  </dialog>;
+  </dialog></>;
 }
 
 function Slider({label,value,max,commit,step=1}) {

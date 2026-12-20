@@ -133,6 +133,13 @@ export function createAuthService({ userRepo, jwtSecret = process.env.JWT_SECRET
       return { token, email: user.email, displayName: 'Invitado', guest: true };
     },
 
+    async tvSession(userId) {
+      const profile=await this.getProfile(userId);
+      if(profile.guest) throw new AuthError(403, 'Se requiere una cuenta personal.');
+      try { await userRepo.recordLogin?.(userId); } catch { /* optional stats */ }
+      return {email:profile.email,displayName:profile.displayName,token:this._sign(userId)};
+    },
+
     /** Perfil del usuario autenticado. */
     async getProfile(userId) {
       const u = await userRepo.findById(userId);
