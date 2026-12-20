@@ -1,8 +1,9 @@
 {
-  "version": "3.49.0",
+  "version": "3.49.1",
   "notes": [
     "Radio continua con recomendaciones relacionadas con la canción o colección elegida.",
     "Reposición de la cola desde Android en segundo plano y recuperación de temas pendientes al reconectar.",
-    "Restauración de la estación, posición y cola en pausa tras reiniciar."
+    "Restauración de la estación, posición y cola en pausa tras reiniciar.",
+    "Verificación del origen de las carátulas en la interfaz y en la copia sin conexión."
   ]
 }

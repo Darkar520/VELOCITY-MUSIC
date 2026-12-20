@@ -22,6 +22,7 @@ import { createAndroidLogin, verifiedGoogleNonce } from './services/androidLogin
 import { sendWelcomeEmail } from './services/mailer.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
 import { installStationRoutes } from './services/stationRoutes.js';
+import { isGoogleArtHost } from '../shared/artworkHost.js';
 import { checkAdminKey } from './middleware/adminAuth.js';
 import { signStreamParams, verifyStreamParams } from './lib/streamSign.js';
 import { directPlaybackExpiresAt, isTrustedDirectPlaybackUrl } from './lib/directPlaybackPolicy.js';
@@ -291,7 +292,7 @@ export function createApp(deps = {}) {
     // ytmusic-api ya no son servidas por Google. Con el videoId usamos la
     // miniatura estable de YouTube como respaldo, sin aceptar URLs arbitrarias.
     const videoId = String(req.query.id || '').trim();
-    const canUseYoutubeFallback = req.query.official !== '1' && url.hostname.endsWith('googleusercontent.com')
+    const canUseYoutubeFallback = req.query.official !== '1' && isGoogleArtHost(url.hostname)
       && YOUTUBE_VIDEO_ID.test(videoId);
     if (canUseYoutubeFallback) {
       const fallback = await fetchImage(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`);

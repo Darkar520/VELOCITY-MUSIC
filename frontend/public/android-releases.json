@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "3.49.1",
+      "size": 1260574,
+      "sha256": "b160d1cb240864ce84466bf1e5bc35db4a8736cd25fc32b80b9a75807a433a66",
+      "native": "d5fa05b7cf872257c22221aa407007e7cb594914a87c5f24392534df8f08b6a1",
+      "notes": [
+        "Radio continua con recomendaciones relacionadas con la canción o colección elegida.",
+        "Reposición de la cola desde Android en segundo plano y recuperación de temas pendientes al reconectar.",
+        "Restauración de la estación, posición y cola en pausa tras reiniciar.",
+        "Verificación del origen de las carátulas en la interfaz y en la copia sin conexión."
+      ]
+    },
+    {
       "version": "3.49.0",
       "size": 1260574,
       "sha256": "95088b067389b82b3ab8ffbae813c5952f468901c9225bb43f6625fde5ba9d11",

@@ -7,6 +7,7 @@ import { FALLBACK_COVER } from './constants.js';
 
 import { saveLocal } from './storage.js';
 import { readSnapshot } from './playerSnapshot.js';
+import { artworkHost, isVideoThumb, isGoogleArtHost } from '../../shared/artworkHost.js';
 
 let priority = () => new Set();
 // Keep read recency without reinserting or reordering the live catalog.
@@ -29,7 +30,6 @@ export function subscribeTrack(id, listener) {
 
 export const hasCover = (c) => !!c && c !== FALLBACK_COVER;
 const isDataUrl = (c) => typeof c === 'string' && (c.startsWith('data:') || c.startsWith('/offline-artwork/'));
-const GOOGLE_ARTWORK_HOST = /(^|\.)googleusercontent\.com$/i;
 
 // El CDN de artwork de Google puede devolver 400 para algunas URLs que
 // ytmusic-api aún entrega. Envolver solo esas URLs con el proxy same-origin
@@ -42,7 +42,7 @@ function resilientArtworkUrl(url, id) {
   if (!/=w\d+-h\d+|=s\d+/.test(url)) return url;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' || !GOOGLE_ARTWORK_HOST.test(parsed.hostname)) return url;
+    if (parsed.protocol !== 'https:' || !isGoogleArtHost(parsed.hostname)) return url;
     const query = new URLSearchParams({ u: url, id: String(id) });
     return `/img?${query.toString()}`;
   } catch {
@@ -53,13 +53,17 @@ function resilientArtworkUrl(url, id) {
 // Miniaturas de video de YouTube (i.ytimg.com) son captures del video,
 // NO artwork oficial del album. Preferimos siempre la portada canonica
 // (lh3/yt3.googleusercontent) sobre estos thumbs.
-const isVideoThumb = c => typeof c === 'string' && /ytimg\.com/i.test(c);
 const official = t => t?.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' || /^MPREb_/.test(t?.albumId) ||
   /^UC[\w-]+$/.test(t?.artistId) || (t?.album && t.album !== 'Sencillo');
 function albumArt(url) {
   if (isVideoThumb(url)) return '';
-  if (typeof url === 'string' && url.startsWith('/img?') && url.includes('googleusercontent.com') &&
-      /[?&]id=/.test(url) && !url.includes('official=1')) return url + '&official=1';
+  if (typeof url === 'string' && url.startsWith('/img?') && isGoogleArtHost(artworkHost(url))) {
+    const params = new URLSearchParams(url.slice(5));
+    if (params.has('id') && params.get('official') !== '1') {
+      params.set('official','1');
+      return '/img?' + params;
+    }
+  }
   return url;
 }
 export function cacheTrack(t) {

@@ -1,3 +1,5 @@
+import { isVideoThumb } from '../../shared/artworkHost.js';
+
 export const ATV = 'MUSIC_VIDEO_TYPE_ATV';
 export const musicType = watch => watch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
 export const validArtist = id => /^UC[\w-]+$/.test(id || '');
@@ -39,6 +41,6 @@ export const officialSong = t => t?.musicVideoType === ATV && t.type === 'song' 
 export function writableMetadata(t) {
   if (typeof t?.id !== 'string' || !t.id || t.id.trim() !== t.id || (t.type && t.type !== 'song') ||
       (t.musicVideoType && t.musicVideoType !== ATV)) return false;
-  if (/ytimg\.com/i.test(t.cover || t.artworkUrl || '')) return false;
+  if (isVideoThumb(t.cover) || isVideoThumb(t.artworkUrl)) return false;
   return (!/^[\w-]{11}$/.test(t.id) && !t.musicVideoType) || !!officialSong(t);
 }
