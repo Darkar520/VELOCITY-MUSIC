@@ -56,13 +56,14 @@ function Progress({dur,seek,car}) {
 }
 
 function Player({player:p,car,first}) {
+  const needsGesture=usePlayerStore(s=>s.getMachineState().pendingGestureResume);
   const t=p.track;
   const cover=artwork(t || first);
   return <section className="vm-deck" aria-label="Reproductor">
     <div className="vm-sleeve">{cover ? <CoverImg src={cover} size={car?320:720} eager onArtworkReady={t?p.onArtworkReady:undefined} style={{width:'100%',height:'100%'}}/> :
       <Brand/>}</div>
     <div className="vm-credit" aria-live="polite">
-      <strong>{t?.title || 'Velocity Music'}</strong><span>{p.loadingAudio?'Cargando…':t?.artist || 'Elige una canción'}</span>
+      <strong>{t?.title || 'Velocity Music'}</strong><span>{needsGesture?'Pulsa OK para activar el sonido':p.loadingAudio?'Cargando…':t?.artist || 'Elige una canción'}</span>
     </div>
     <Progress dur={p.dur} seek={p.seek} car={car}/>
     <div className="vm-transport">
@@ -108,7 +109,7 @@ function Search({onResults,addSearch}) {
 
 function pageSize() { return Math.max(2,Math.min(7,Math.floor((innerHeight-156)/68))); }
 
-export function Display({mode,player,play,addSearch,backendDown,logout,autoplay,install,hydrateTracks}) {
+export function Display({mode,player,play,addSearch,backendDown,logout,autoplay,install,hydrateTracks,receiver}) {
   const car=mode==='car';
   const [tab,setTab]=useState('home');
   const [album,setAlbum]=useState(null);
@@ -176,7 +177,7 @@ export function Display({mode,player,play,addSearch,backendDown,logout,autoplay,
     else play(item,[item.id]);
   }
   return <div data-screen={mode} className="vm-display">
-    <header><div className="vm-brand"><Brand/><b>Velocity</b></div>
+    <header><div className="vm-brand"><Brand/><b>Velocity</b>{receiver?.code && <small>{receiver.code}</small>}</div>
       <nav aria-label="Secciones">{Object.entries(tabs).filter(([id])=>id!=='search'||!car).map(([id,[label,I]])=>
         <button key={id} aria-label={label} aria-current={tab===id?'page':undefined} onClick={()=>navigate(id)}><I sz={21}/><span>{label}</span></button>)}</nav>
     </header>
@@ -191,6 +192,9 @@ export function Display({mode,player,play,addSearch,backendDown,logout,autoplay,
           </div>}
         {tab==='options'?<div className="vm-options">
           <div>Velocity Music · {APP_VERSION}</div>
+          {receiver && <button aria-pressed={receiver.enabled} onClick={receiver.toggleReceiver}>
+            Control desde mi cuenta · {receiver.enabled?receiver.code||'Activado':'Desactivado'}
+          </button>}
           {car && <span>Configura la pantalla con el vehículo estacionado.</span>}
           <ScreenPicker/>
           <Install install={install} mode={mode}/>

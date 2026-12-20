@@ -123,7 +123,7 @@ export function reduce(state, event) {
         trackId,
         intent,
         focus: 'own',
-        sessionPosition: null,
+        sessionPosition: Number.isFinite(event.resumeAt) && event.resumeAt>0 ? event.resumeAt : null,
         yieldPosition: null,
         yieldTrackId: null,
         livePosition: 0,

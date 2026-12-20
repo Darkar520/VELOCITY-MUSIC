@@ -206,6 +206,12 @@ async function withPlaybackPrepareDeadline(work, externalSignal, timeoutMs) {
 }
 
 export const api = {
+  async connect(body, signal) {
+    const response=await networkRequest('/api/connect',{method:'POST',signal,
+      headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify(body),
+      keepalive:body.action==='leave'});
+    return jsonOrThrow(response,signal);
+  },
   async stationRequest(body, signal, grant) {
     const res = await networkRequest('/api/radio/' + (grant ? 'continue' : 'session'), {
       method:'POST', signal, body:JSON.stringify(body),

@@ -261,6 +261,13 @@ export function usePlaybackController(deps) {
         gestureRef.current?.abort();
         const gesture = new AbortController();
         gestureRef.current = gesture;
+        window.addEventListener('keydown', e=>{
+          if (e.key!=='Enter' || e.repeat || !isDocumentVisible() ||
+              getMachine().trackId!==m.trackId || !getMachine().pendingGestureResume) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          dispatchAudio({type:'USER_PLAY'});
+        }, {capture:true, signal:gesture.signal});
         document.addEventListener('pointerdown', () => {
           if (isDocumentVisible() && getMachine().trackId === m.trackId && getMachine().pendingGestureResume) {
             dispatchAudio({type:'USER_PLAY'});
@@ -872,9 +879,10 @@ export function usePlaybackController(deps) {
     setTrack({ ...t, url: api.streamUrl(sp) });
     automaticTrackRef.current = opts.automatic ? t.id : null;
     automaticTrailRef.current = opts.automatic ? opts.trail || [] : [];
-    dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play' });
+    const resumeAt=Number.isFinite(opts.resumeAt) && opts.resumeAt>0 ? opts.resumeAt : 0;
+    dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play', ...(resumeAt ? {resumeAt} : {}) });
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
-    setTime(0);
+    setTime(resumeAt);
 
     afterPlaySideEffects(t, initialQueue, qParam, opts);
 

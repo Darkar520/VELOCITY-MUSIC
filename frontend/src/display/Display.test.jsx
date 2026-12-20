@@ -41,6 +41,32 @@ it('switches within the page and persists the preference',()=>{
   click('Normal');
   expect(screen.getByText('standard')).toBeTruthy();
 });
+it('escapes standard player sliders vertically and via Android Back without seeking',()=>{
+  function Subject(){
+    useScreen();
+    return <div className="velocity-shell"><button>Cover</button><input type="range" defaultValue="37"/><button>Play</button></div>;
+  }
+  render(<Subject/>);
+  const slider=screen.getByRole('slider');
+  const [up,down]=screen.getAllByRole('button');
+  [up,slider,down].forEach((el,i)=>{
+    el.getClientRects=()=>[{}];
+    el.getBoundingClientRect=()=>({left:10,top:i*72,width:50,height:36});
+  });
+  slider.focus();
+  expect(fireEvent.keyDown(slider,{key:'ArrowRight'})).toBe(true);
+  expect(document.activeElement).toBe(slider);
+  for(const [key,target] of [['ArrowUp',up],['ArrowDown',down],['BrowserBack',up],['Escape',up]]){
+    slider.focus();
+    expect(fireEvent.keyDown(slider,{key})).toBe(false);
+    expect(document.activeElement).toBe(target);
+    expect(window.velocityDisplayBack).toBeUndefined();
+  }
+  slider.focus();
+  expect(window.velocityDisplayBack()).toBe(true);
+  expect(document.activeElement).toBe(up);
+  expect(slider.value).toBe('37');
+});
 it('selects the aligned neighbor without wrapping or jumping columns',()=>{
   const rect=(left,top)=>({left,top,width:80,height:55});
   const list=[rect(100,0),rect(210,95),rect(100,195),rect(0,95)];
