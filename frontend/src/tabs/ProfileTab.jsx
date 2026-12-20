@@ -235,7 +235,7 @@ export const ProfileTab = React.memo(function ProfileTab({
 
       {dlOpen && <DownloadsModal {...{T,removeDownload,clearDownloads,getDownloads,retryDownload,dismissDownload}} onClose={() => setDlOpen(false)} />}
 
-      <FeedSlot estimate={206}>
+      <FeedSlot estimate={206} prepare>
         <SectionHeader label="Audio" accent={T.accent} />
         <SettingCard title="Calidad de Audio">
           <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>
@@ -251,7 +251,7 @@ export const ProfileTab = React.memo(function ProfileTab({
         </SettingCard>
 
       </FeedSlot>
-      <FeedSlot estimate={690}>
+      <FeedSlot estimate={690} prepare>
         <SettingCard title="Ruta de reproducción">
           <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:9 }}>
             {[

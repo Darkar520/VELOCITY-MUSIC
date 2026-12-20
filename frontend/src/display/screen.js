@@ -44,7 +44,7 @@ export function useScreen() {
   },[]);
   const screen=screenFor(navigator.userAgent, choice);
   useEffect(()=>{
-    if(!screen) return enableSliderExit();
+    if(!screen) return enableStandardNavigation();
   },[screen]);
   return screen;
 }
@@ -57,14 +57,28 @@ const focus = el=>{
   el?.scrollIntoView?.({block:'nearest',inline:'nearest'});
 };
 
-// In the standard layout a native range consumes all four arrows, trapping
-// a D-pad. Keep horizontal seeking and release vertical navigation to buttons.
-function enableSliderExit(){
+// The fixed player overlaps the coordinates of settings below the fold.
+// Walk the profile one row at a time, scrolling the selected control into view.
+function moveInProfile(el,key){
+  const panel=el?.closest('[data-tab="profile"]');
+  if(!panel || !el.matches('button,a,input[type="range"]') || el.closest('dialog,[role="dialog"]')) return false;
+  const vertical=key==='ArrowUp'||key==='ArrowDown';
+  if(!vertical && el.type==='range') return false;
+  const rect=el.getBoundingClientRect();
+  const targets=[...panel.querySelectorAll(focusable)].filter(t=>t!==el && visible(t));
+  const boxes=targets.map(t=>t.getBoundingClientRect());
+  const index=neighbor(rect,boxes,key,true);
+  if(index<0) return false;
+  focus(targets[index]);
+  return true;
+}
+
+function enableStandardNavigation(){
   const slider=()=>document.activeElement?.matches('input[type="range"]') && document.activeElement;
   function exit(key='ArrowUp'){
     const el=slider();
     if(!el) return false;
-    const root=el.closest('dialog,[role="dialog"],.vc-bar,[aria-label="Reproductor"],.velocity-shell') || document;
+    const root=el.closest('dialog,[role="dialog"],.vc-bar,[aria-label="Reproductor"],[data-tab],.velocity-shell') || document;
     const targets=[...root.querySelectorAll(focusable)].filter(t=>t.type!=='range'&&visible(t));
     const rect=el.getBoundingClientRect();
     const boxes=targets.map(t=>t.getBoundingClientRect());
@@ -76,7 +90,13 @@ function enableSliderExit(){
     return true;
   }
   function keydown(e){
-    if(!slider() || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+    if(e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing) return;
+    if(directions.includes(e.key) && moveInProfile(document.activeElement,e.key)){
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if(!slider()) return;
     const vertical=e.key==='ArrowUp'||e.key==='ArrowDown';
     if(!vertical && !isBack(e)) return;
     e.preventDefault();
@@ -105,19 +125,23 @@ function isBack(e){
 }
 
 // Prefer controls aligned with the focused item, then the nearest diagonal.
-export function neighbor(rect, others, key) {
+export function neighbor(rect, others, key, rowFirst=false) {
   const horizontal = key==='ArrowLeft'||key==='ArrowRight';
   const sign = key==='ArrowLeft'||key==='ArrowUp' ? -1 : 1;
   const x=horizontal?'left':'top', y=horizontal?'top':'left';
   const w=horizontal?'width':'height', h=horizontal?'height':'width';
-  let best=Infinity, index=-1;
+  let best=Infinity, bestSide=Infinity, index=-1;
   others.forEach((b,i)=>{
     const forward=sign*(b[x]+b[w]/2-rect[x]-rect[w]/2);
     if (forward<2 || forward<(rect[w]+b[w])/2-2) return;
     const side=Math.abs(b[y]+b[h]/2-rect[y]-rect[h]/2);
     const gap=Math.max(0,side-(rect[h]+b[h])/2);
-    const score=forward+side*.55+gap*4;
-    if (score<best) { best=score; index=i; }
+    if(rowFirst && horizontal && gap>0) return;
+    // Vertical profile moves pick the next row first, then the closest column.
+    const score=rowFirst && !horizontal ? forward : forward+side*.55+gap*4;
+    if (score<best || (score===best && side<bestSide)) {
+      best=score; bestSide=side; index=i;
+    }
   });
   return index;
 }
