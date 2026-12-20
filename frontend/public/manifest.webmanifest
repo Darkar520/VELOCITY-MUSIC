@@ -5,7 +5,11 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
+  "shortcuts": [
+    { "name": "Velocity en el automóvil", "short_name": "Automóvil", "url": "/auto", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Velocity en televisión", "short_name": "Televisor", "url": "/tv", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ],
   "background_color": "#04060a",
   "theme_color": "#04060a",
   "lang": "es",

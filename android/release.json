@@ -1,9 +1,8 @@
 {
-  "version": "3.49.1",
+  "version": "3.50.0",
   "notes": [
-    "Radio continua con recomendaciones relacionadas con la canción o colección elegida.",
-    "Reposición de la cola desde Android en segundo plano y recuperación de temas pendientes al reconectar.",
-    "Restauración de la estación, posición y cola en pausa tras reiniciar.",
-    "Verificación del origen de las carátulas en la interfaz y en la copia sin conexión."
+    "Acceso desde el menú de Android TV y Google TV.",
+    "Navegación con mando, controles grandes y modos de pantalla para TV y automóvil.",
+    "Selección de pantalla desde el perfil, también en la web."
   ]
 }

@@ -1,4 +1,5 @@
 import {FeedSlot} from '../components/FeedSlot.jsx';
+import {ScreenPicker} from '../display/Display.jsx';
 import { InstallOptions } from '../components/InstallOffer.jsx';
 import { installPlatform } from '../installPlatform.js';
 import { installedVersion, openUpdates } from '../androidUpdates.js';
@@ -274,6 +275,9 @@ export const ProfileTab = React.memo(function ProfileTab({
           <div style={{ fontSize:10, color:'var(--txt-2)', marginTop:9, lineHeight:1.5 }}>Controla el resplandor de color del reproductor ampliado, incluso en pausa. No modifica el brillo de la pantalla.</div>
         </SettingCard>
 
+        <SettingCard title="Modo de pantalla">
+          <ScreenPicker/>
+        </SettingCard>
         <SettingCard title="Reproducción">
           <ToggleRow label="Reproducción automática" desc="Continúa al terminar la pista" on={settings.autoplay} onToggle={() => set('autoplay', !settings.autoplay)} T={T} />
           <ToggleRow label="Normalizar volumen" desc="Mismo nivel en todas las pistas" on={settings.normalize} onToggle={() => set('normalize', !settings.normalize)} T={T} />
