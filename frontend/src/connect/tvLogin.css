@@ -1,0 +1,18 @@
+.tv-link{display:grid;place-items:center;min-height:92dvh;padding:16px;background:radial-gradient(ellipse at top,#143732,#05090e 72%)}
+.tv-card{box-sizing:border-box;border:1px solid #ffffff21;border-radius:24px;background:#0e181e;color:#f2faf7;width:min(760px,95vw);padding:clamp(18px,3vw,34px);font-family:Inter,system-ui,sans-serif}
+.tv-card small{color:#8eeacc;font-weight:800;letter-spacing:.14em}
+.tv-card h1,.tv-card h2{margin:14px 0;font-size:clamp(22px,3vw,32px)}
+.tv-card p{font-size:clamp(15px,1.6vw,19px);line-height:1.5;color:#ccdade;margin:10px 0;overflow-wrap:anywhere}
+.tv-card b{color:white}
+.tv-card strong{font-size:clamp(24px,3.2vw,36px);letter-spacing:.06em;color:#92f4d5;overflow-wrap:anywhere}
+.tv-code{display:flex;align-items:center;gap:28px}
+.tv-code svg{flex:none;border-radius:12px}
+.tv-card button,.tv-entry{display:block;background:#85f3cd;color:#03251a;font:700 16px Inter,system-ui,sans-serif;width:100%;padding:14px;border:0;border-radius:14px;margin:12px 0;cursor:pointer}
+.tv-entry small{display:block;font-size:12px;margin-top:4px}
+.tv-card button:disabled{opacity:.55}
+.tv-card .tv-back{background:#ffffff12;color:#fff;margin-bottom:0}
+.tv-approve{margin:auto;width:min(410px,92vw);max-height:90dvh;overflow:auto}
+.tv-approve::backdrop{background:#01070bef}
+.tv-approve label{font-size:14px;color:#e0eceb}
+.tv-approve input{display:block;box-sizing:border-box;width:100%;background:#050b10;color:white;font:700 22px monospace;letter-spacing:.14em;text-align:center;border:1px solid #ffffff44;border-radius:12px;padding:12px;margin:10px 0}
+@media(max-width:615px){.tv-code{flex-direction:column;gap:8px}.tv-code svg{width:150px;height:150px}}

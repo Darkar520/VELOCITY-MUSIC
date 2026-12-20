@@ -206,6 +206,21 @@ async function withPlaybackPrepareDeadline(work, externalSignal, timeoutMs) {
 }
 
 export const api = {
+  async tvLogin(action,body={},signal) {
+    const ctrl=new AbortController();
+    const stop=()=>ctrl.abort();
+    if(signal?.aborted) stop();
+    signal?.addEventListener('abort',stop,{once:true});
+    const timer=setTimeout(stop,12000);
+    try {
+      const res=await networkRequest('/api/tv-login/'+action,{
+        method:'POST',cache:'no-store',signal:ctrl.signal,keepalive:action==='cancel',
+        headers:{'Content-Type':'application/json',...(action==='approve'?authHeaders():{})},
+        body:JSON.stringify(body),
+      });
+      return await jsonOrThrow(res,ctrl.signal);
+    } finally {clearTimeout(timer);signal?.removeEventListener('abort',stop);}
+  },
   async connect(body, signal) {
     const response=await networkRequest('/api/connect',{method:'POST',signal,
       headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify(body),

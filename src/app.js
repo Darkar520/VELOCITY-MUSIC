@@ -23,6 +23,7 @@ import { sendWelcomeEmail } from './services/mailer.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
 import { installStationRoutes } from './services/stationRoutes.js';
 import { installConnect } from './services/connectRoutes.js';
+import { installTvLogin } from './services/tvLogin.js';
 import { isGoogleArtHost } from '../shared/artworkHost.js';
 import { checkAdminKey } from './middleware/adminAuth.js';
 import { signStreamParams, verifyStreamParams } from './lib/streamSign.js';
@@ -320,6 +321,7 @@ export function createApp(deps = {}) {
   const authService = userRepo ? createAuthService({ userRepo, jwtSecret: streamSecret }) : null;
   const requireAuth = authService ? createRequireAuth(authService, userRepo, revocationService, observeAccess) : null;
   const disconnectScreens = requireAuth && installConnect(app, requireAuth, createRateLimiter({windowMs:60000,max:600}));
+  if (requireAuth) installTvLogin(app,{requireAuth,authService,revocationService,observeAccess,statsRepo});
   // Auth opcional: devuelve el userId si hay un token válido, si no null (sin bloquear).
   const optionalUserId = (req) => {
     if (!authService) return null;
