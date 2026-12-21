@@ -205,7 +205,7 @@ export const TrackRow = React.memo(function TrackRow({ track, active, playing, T
             : <span style={{ display:'flex', alignItems:'center', gap:6, color:'#fb7185', fontSize:11, fontWeight:800 }}><Icon.Trash c="#fb7185" sz={16} /> Quitar</span>}
         </div>
       )}
-      <div onClick={handleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} className="card-hover" style={{
+      <div data-remote-action="" onClick={handleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} className="card-hover" style={{
         display:'flex', alignItems:'center', gap:13, padding:'10px 12px', borderRadius:16, cursor:'pointer',
         transform: dragX ? `translateX(${dragX}px)` : 'none', transition: dragX ? 'none' : 'transform .2s ease',
         background: (selected) ? hex2rgba(T.accent,.14) : active ? `linear-gradient(135deg, ${hex2rgba(T.accent,.14)}, ${hex2rgba(T.accent2,.05)})` : 'var(--bg-0)',
@@ -243,7 +243,7 @@ export const TrackRow = React.memo(function TrackRow({ track, active, playing, T
 export const MediaCard = React.memo(function MediaCard({ cover, title, subtitle, T, onClick, onPlay, onFav, onMenu, faved }) {
   return (
     <div className="card-hover media-card" style={{ flexShrink:0, width:'var(--card-w)' }}>
-      <div onClick={onClick} style={{ position:'relative', width:'100%', aspectRatio:'1', borderRadius:18, marginBottom:9, cursor:'pointer', boxShadow:'0 8px 22px #0007' }}>
+      <div data-remote-action="" onClick={onClick} style={{ position:'relative', width:'100%', aspectRatio:'1', borderRadius:18, marginBottom:9, cursor:'pointer', boxShadow:'0 8px 22px #0007' }}>
         <CoverImg src={cover} alt={title} radius={18} size={384} style={{ width:'100%', height:'100%' }} />
         <div style={{ position:'absolute', inset:0, borderRadius:18, background:'linear-gradient(180deg, transparent 45%, #000b)', pointerEvents:'none' }} />
         <div className="media-actions" style={{ position:'absolute', inset:0, borderRadius:18 }}>
@@ -272,7 +272,7 @@ export const MixCard = React.memo(function MixCard({ mix, T, onPlay, onOpen }) {
   const artists = [...new Set(tracks.map(t => t.artist).filter(Boolean))].slice(0, 3).join(' · ');
   return (
     <div className="card-hover media-card" style={{ flexShrink:0, width:'var(--mix-w)' }}>
-      <div onClick={onOpen} style={{ position:'relative', width:'100%', aspectRatio:'1', borderRadius:16, overflow:'hidden', marginBottom:9, cursor:'pointer', boxShadow:'0 8px 22px #0007' }}>
+      <div data-remote-action="" onClick={onOpen} style={{ position:'relative', width:'100%', aspectRatio:'1', borderRadius:16, overflow:'hidden', marginBottom:9, cursor:'pointer', boxShadow:'0 8px 22px #0007' }}>
         <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gridTemplateRows:'1fr 1fr', width:'100%', height:'100%', gap:1 }}>
           {covers.map((c, i) => <CoverImg key={i} src={c} alt="" radius={0} size={128} style={{ width:'100%', height:'100%' }} />)}
         </div>

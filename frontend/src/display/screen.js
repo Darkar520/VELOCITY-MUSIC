@@ -53,6 +53,7 @@ const directions = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'];
 const focusable = 'button:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]:not(:disabled)';
 const visible = el=>el.getClientRects().length && !el.closest('[hidden],[inert],[aria-hidden="true"]');
 const focus = el=>{
+  if(el?.hasAttribute('data-remote-action'))el.tabIndex=-1;
   el?.focus({preventScroll:true});
   el?.scrollIntoView?.({block:'nearest',inline:'nearest'});
 };
@@ -146,21 +147,56 @@ export function neighbor(rect, others, key, rowFirst=false) {
   return index;
 }
 
+function remoteRoot(){
+  const dialogs=document.querySelectorAll('[role="dialog"][aria-modal="true"]:not([inert]):not([aria-hidden="true"])');
+  return document.querySelector('dialog[open]') || dialogs[dialogs.length-1] || document.querySelector('[data-screen]');
+}
+
+const actionsOnScreen=focusable+', [data-remote-action]';
+
+function moveInShell(box,el,key){
+  const nav=box.querySelector('header nav');
+  if(!nav || !box.classList.contains('vm-full'))return false;
+  const active=nav.querySelector('[aria-current]');
+  const main=box.querySelector('main');
+  const dock=box.querySelector('.vm-dock');
+  const vertical=key==='ArrowUp'||key==='ArrowDown';
+  if(box.querySelector(':scope > header')?.contains(el)&&vertical){
+    focus(key==='ArrowUp' && dock ? dock.querySelector('button') :
+      main.querySelector('[data-tab="search"]:not([hidden]) input[role="combobox"]') ||
+      [...main.querySelectorAll(actionsOnScreen)].find(visible)||dock?.querySelector('button'));
+    return true;
+  }
+  if(dock?.contains(el)&&vertical){
+    focus(active);return true;
+  }
+  if(!main.contains(el))return false;
+  if(moveInProfile(el,key))return true;
+  const targets=[...main.querySelectorAll(actionsOnScreen)].filter(t=>t!==el&&visible(t));
+  const i=neighbor(el.getBoundingClientRect(),targets.map(t=>t.getBoundingClientRect()),key);
+  if(i>=0)focus(targets[i]);
+  else if(key==='ArrowDown'&&dock)focus(dock.querySelector('button'));
+  else if(vertical || key==='ArrowLeft')focus(active);
+  return true;
+}
+
 export function useRemote(enabled, back, media, pageKey) {
   const actions=useRef({});
   useLayoutEffect(()=>{actions.current={back,media};});
   useEffect(()=>{
     if(!enabled) return;
-    const root=()=>document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]') || document.querySelector('[data-screen]');
+    const root=remoteRoot;
     function restore() {
       const box=root();
       if(!box || (box.contains(document.activeElement) && visible(document.activeElement))) return;
-      const items=[...box.querySelectorAll(focusable)].filter(visible);
+      const items=[...box.querySelectorAll(actionsOnScreen)].filter(visible);
       focus(items.find(el=>el.hasAttribute('data-first')) || items[0]);
     }
     function handleBack() {
       const box=root();
       if(box?.matches('dialog,[role="dialog"]')) {
+        const cover=box.querySelector('[aria-label="Mostrar portada"]');
+        if(cover){cover.click();return true;}
         const close=box.querySelector('[aria-label="Cerrar"],[aria-label="Después"]');
         if(close) { close.click(); return true; }
       }
@@ -171,6 +207,8 @@ export function useRemote(enabled, back, media, pageKey) {
       const key=e.key;
       const el=document.activeElement;
       const typing=el?.tagName==='INPUT' && el.type!=='range';
+      if (typing && el.matches('[role="combobox"][aria-expanded="true"]') &&
+          ['ArrowUp','ArrowDown','Escape'].includes(key)) return;
       if (isBack(e) && !(key==='Backspace'&&typing)) {
         if(!e.repeat && handleBack()) e.preventDefault();
         return;
@@ -183,23 +221,30 @@ export function useRemote(enabled, back, media, pageKey) {
         return;
       }
       if (!directions.includes(key)) {
-        if ((key==='Enter'||key==='Select'||e.keyCode===23) && box.contains(el) && el.tagName==='BUTTON') {
+        if ((key==='Enter'||key==='Select'||e.keyCode===23) && box.contains(el) && el.matches('button,[data-remote-action]')) {
           e.preventDefault();
           if(!e.repeat) el.click();
         }
         return;
       }
       if(el?.tagName==='INPUT' && (key==='ArrowLeft'||key==='ArrowRight')) return;
+      if(el?.classList.contains('lyrics-scroll') && (key==='ArrowUp'||key==='ArrowDown')){
+        const delta=key==='ArrowUp'?-1:1;
+        if((delta<0&&el.scrollTop>1) || (delta>0&&el.scrollTop+el.clientHeight<el.scrollHeight-1)){
+          e.preventDefault();el.scrollTop+=delta*el.clientHeight*.45;return;
+        }
+      }
       e.preventDefault();
       if(!box.contains(el)) { restore(); return; }
-      const targets=[...box.querySelectorAll(focusable)].filter(t=>t!==el&&visible(t));
+      if(moveInShell(box,el,key)){e.stopPropagation();return;}
+      const targets=[...box.querySelectorAll(actionsOnScreen)].filter(t=>t!==el&&visible(t));
       const i=neighbor(el.getBoundingClientRect(),targets.map(t=>t.getBoundingClientRect()),key);
       if(i>=0) focus(targets[i]);
     }
     window.velocityRotate=direction=>{
       const box=root();
       if(!box) return;
-      const items=[...box.querySelectorAll(focusable)].filter(visible);
+      const items=[...box.querySelectorAll(actionsOnScreen)].filter(visible);
       const current=items.indexOf(document.activeElement);
       focus(items[Math.max(0,Math.min(items.length-1,current+direction))]);
     };
@@ -211,7 +256,7 @@ export function useRemote(enabled, back, media, pageKey) {
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(restore);
     });
-    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','open']});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','open','inert']});
     restore();
     return ()=>{
       observer.disconnect();
@@ -221,9 +266,24 @@ export function useRemote(enabled, back, media, pageKey) {
       document.removeEventListener('keydown',keydown,true);
     };
   },[enabled]);
+  const history=useRef(new Map());
   useLayoutEffect(()=>{
     if(!enabled || !pageKey) return;
-    const el=document.querySelector('[data-screen] [data-first]:not(:disabled)');
-    if(el && visible(el)) focus(el);
+    const box=remoteRoot();
+    if(!box)return;
+    const saved=history.current.get(pageKey);
+    const el=saved && box.contains(saved) && visible(saved) ? saved :
+      box.querySelector('[data-first]:not(:disabled)') || box.querySelector('nav [aria-current]') || [...box.querySelectorAll(actionsOnScreen)].find(visible);
+    if(el && visible(el))focus(el);
+    const remember=e=>{
+      if(!box.contains(e.target) || remoteRoot()!==box)return;
+      if(e.target.closest('.vm-full nav'))history.current.delete(pageKey);
+      else {
+        if(history.current.size>=12)history.current.delete(history.current.keys().next().value);
+        history.current.set(pageKey,e.target);
+      }
+    };
+    document.addEventListener('focusin',remember);
+    return ()=>document.removeEventListener('focusin',remember);
   },[enabled,pageKey]);
 }

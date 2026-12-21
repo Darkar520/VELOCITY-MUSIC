@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { connectState, connectCommand } from '../../shared/connect.js';
+import { connectState, connectCommand, connectTrack } from '../../shared/connect.js';
 
 // One in-memory registry per server, isolated by the authenticated account.
 // A pending poll receives a wake-up only. Taking a command authenticates again.
@@ -30,7 +30,7 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
     const devices=[...(room?.values()||[])];
     if(action==='list'){
       return res.json({devices:devices.map(d=>({id:d.id,kind:d.kind,
-        state:d.id===target?d.state:{track:d.state.track,playing:d.state.playing}}))});
+        state:d.id===target?{...d.state,age:Math.max(0,now()-d.updated)}:{track:d.state.track,playing:d.state.playing}}))});
     }
     if(action==='command'){
       const d=room?.get(target);
@@ -38,7 +38,7 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
       const cmd=connectCommand(req.body.command);
       if(!cmd) return fail(400,'Orden no válida.');
       if(d.pending) return fail(409,'La pantalla está procesando otra orden.');
-      const pending={receipt:randomUUID(),cmd,session:req.jti,transfer:cmd.type==='transfer'};
+      const pending={receipt:randomUUID(),cmd,session:req.jti,transfer:cmd.type==='transfer',inspect:['queue','move','remove'].includes(cmd.type)};
       d.pending=pending;
       const timeout=setTimeout(()=>finish(408),deadline);
       function finish(code){
@@ -48,7 +48,12 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
         d.finish=null;
         if(res.destroyed || res.writableEnded) return;
         if(code!==200) return fail(code,'La pantalla no confirmó la orden.');
-        res.json({state:pending.transfer?connectState(pending.state,499):d.state});
+        const result={state:pending.transfer?connectState(pending.state,499):d.state};
+        if(pending.transfer && typeof pending.state?.resume==='boolean') result.state.resume=pending.state.resume;
+        if(pending.inspect && Array.isArray(pending.state?.timeline)){
+          result.timeline=pending.state.timeline.slice(0,500).map(connectTrack).filter(Boolean);
+        }
+        res.json(result);
       }
       d.finish=finish;
       res.once('close',()=>finish(408));
@@ -62,7 +67,7 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
       if(!['tv','car'].includes(kind)) return fail(400,'Pantalla no válida.');
       if(!d){
         if(devices.length>=12) return fail(429,'Demasiadas pantallas.');
-        d={id:randomUUID(),key,user,kind,session:req.jti,state:connectState(state),rev:0};
+        d={id:randomUUID(),key,user,kind,session:req.jti,state:connectState(state),updated:now(),rev:0};
         if(!rooms.has(user)) rooms.set(user,new Map());
         rooms.get(user).set(d.id,d);
       }
@@ -94,6 +99,7 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
       const rev=req.body.revision;
       if(Number.isSafeInteger(rev)&&rev>d.rev) {
         d.rev=rev;
+        d.updated=now();
         d.state=connectState(state);
       }
       if (receipt && receipt===d.pending?.receipt && !d.pending.cmd) {

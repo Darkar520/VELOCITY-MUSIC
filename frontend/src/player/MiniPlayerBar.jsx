@@ -12,7 +12,7 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
   playing: playingProp,
   togglePlay: togglePlayProp,
   loadingAudio: loadingAudioProp,
-  T, pct, setExpanded, setMenuTarget, next, prev, onArtworkReady,
+  T, pct, setExpanded, setMenuTarget, next, prev, onArtworkReady, sample, dur,
 }) {
   const storeTrack = usePlayerStore((s) => s.track);
   const storePlaying = usePlayerStore((s) => s.playing);
@@ -38,7 +38,7 @@ export const MiniPlayerBar = React.memo(function MiniPlayerBar({
       className="glass"
       style={{ background:`linear-gradient(135deg, ${hex2rgba(T.accent,.1)}, var(--surf-0))`, border:`1px solid ${hex2rgba(T.accent,.28)}`, borderRadius:20, padding:'10px 12px', display:'flex', alignItems:'center', gap:12, cursor:'pointer', boxShadow:`0 8px 28px ${hex2rgba(T.accent,.16)}, 0 2px 8px #0006`, position:'relative', overflow:'hidden', touchAction:'pan-y', userSelect:'none' }}
     >
-        <ProgressBar variant="mini" T={T} pct={pct}/>
+        <ProgressBar variant="mini" T={T} pct={pct} sample={sample} dur={dur}/>
       <div
         style={{
           width:'var(--thumb)', height:'var(--thumb)', flexShrink:0, borderRadius:11, overflow:'hidden',

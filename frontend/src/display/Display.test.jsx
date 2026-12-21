@@ -1,6 +1,8 @@
 import React from 'react';
 import {render,fireEvent,screen,cleanup,act} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
+import {ScreenShell} from './ScreenShell.jsx';
+import {Icon} from '../Icons.jsx';
 import { Display, ScreenPicker } from './Display.jsx';
 import { screenFor, neighbor, useScreen, screenLink } from './screen.js';
 import { useLibraryStore } from '../store/libraryStore.js';
@@ -10,7 +12,7 @@ import { api } from '../api.js';
 
 const a=cacheTrack({id:'tv1',title:'First',artist:'Band'});
 const b=cacheTrack({id:'tv2',title:'Second',artist:'Band'});
-function setup(mode='tv'){
+function setup(mode='car'){
   useLibraryStore.setState({homeRows:[{mixes:[{label:'Rock',tracks:[a,b]}]}],favs:[a.id]});
   usePlayerStore.setState({queue:[b.id,a.id],downloaded:new Set([b.id])});
   const props={mode,play:vi.fn(),addSearch:vi.fn(),hydrateTracks:vi.fn(),player:{track:a,togglePlay:vi.fn(),next:vi.fn(),prev:vi.fn(),toggleFav:vi.fn()}};
@@ -38,7 +40,7 @@ it('switches within the page and persists the preference',()=>{
   render(<Subject/>);click('Televisor');
   expect(screen.getByText('tv')).toBeTruthy();
   expect(localStorage.getItem('velocity.screen')).toBe('tv');
-  click('Normal');
+  click('Móvil');
   expect(screen.getByText('standard')).toBeTruthy();
 });
 it('escapes standard player sliders vertically and via Android Back without seeking',()=>{
@@ -74,7 +76,7 @@ it('keeps vertical D-pad navigation in Profile past brightness even when the pla
       <section data-tab="profile">
         <button>Proxy</button><input aria-label="Brillo" type="range" defaultValue="70"/>
         <button disabled>Unavailable</button>
-        <button>Este dispositivo</button><button>Televisor</button><button>Normal</button>
+        <button>Este dispositivo</button><button>Televisor</button><button>Móvil</button>
         <button>Autoplay</button><button>Cuenta</button>
       </section>
       <button>Repetir</button>
@@ -155,12 +157,29 @@ it('hydrates missing album metadata only when that album is opened',()=>{
   click(/Road/);
   expect(hydrateTracks).toHaveBeenCalledWith(['unknown-album-song']);
 });
-it('searches with Enter and starts a station from the selected recording',async()=>{
-  vi.spyOn(api,'search').mockResolvedValue([b]);
-  const {play}=setup();click('Buscar');
-  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Band'}});
-  fireEvent.submit(screen.getByRole('searchbox').form);
-  const row=(await screen.findByText('Second')).closest('button');
-  row.focus();fireEvent.keyDown(row,{key:'Enter'});fireEvent.keyDown(row,{key:'Enter',repeat:true});
-  expect(play).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:b.id}),[b.id]);
+it('renders the full tabs, keeps lyrics out of navigation and passes media keys to the player',()=>{
+  const navigate=vi.fn(),next=vi.fn();
+  const nav=['Inicio','Buscar','Biblioteca','Perfil'].map(label=>({id:label,label,I:Icon.Home}));
+  render(<ScreenShell mode="tv" player={{track:a,next,T:{accent:'#123456',accent2:'#456789'}}}
+    receiver={{code:'ABC1'}} tab="Inicio" nav={nav} navigate={navigate} back={()=>true}>
+    <div>Mis selecciones</div>
+  </ScreenShell>);
+  expect(screen.getByText('Mis selecciones')).toBeTruthy();
+  expect(screen.queryByText(/Letras?/)).toBeNull();
+  const search=screen.getByRole('button',{name:'Buscar'});
+  search.focus();
+  fireEvent.keyDown(search,{key:'Enter'});fireEvent.keyDown(search,{key:'Enter',repeat:true});
+  expect(navigate).toHaveBeenCalledExactlyOnceWith('Buscar');
+  fireEvent.keyDown(document,{key:'MediaTrackNext'});
+  expect(next).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('First')).toBeTruthy();
+});
+it('makes account and all four screen choices reachable in the vehicle',()=>{
+  setup();click('Perfil');
+  for(const label of ['Automática','Móvil','Televisor','Automóvil','Cerrar sesión']){
+    expect(screen.getByRole('button',{name:label})).toBeTruthy();
+  }
+  expect(screen.queryByText('Normal')).toBeNull();
+  click('Cerrar sesión');click('Cancelar');
+  expect(screen.getByText('Cerrar sesión')).toBeTruthy();
 });

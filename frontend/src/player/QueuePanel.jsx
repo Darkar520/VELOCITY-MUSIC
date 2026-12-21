@@ -14,39 +14,43 @@ import { Icon } from '../Icons.jsx';
 import { CoverImg } from '../components.jsx';
 import { usePlayerStore } from '../store/playerStore.js';
 
-export function QueuePanel({ open, onClose, play, T, autoplay, remove: removeId, reorder: move }) {
+export function QueuePanel({ open, onClose, play, T, autoplay, remove: removeId, reorder: move, screen, timeline, jump }) {
   const [drag, setDrag] = useState(null);
 
   // Selectores del store
-  const queue = usePlayerStore((s) => s.queue);
-  const current = usePlayerStore((s) => s.track);
-  const station = usePlayerStore(s => autoplay && !s.repeat && s.station);
+  const localQueue = usePlayerStore((s) => s.queue);
+  const localTrack = usePlayerStore((s) => s.track);
+  const localStation = usePlayerStore(s => autoplay && !s.repeat && s.station);
   const reorderLocal = usePlayerStore((s) => s.reorderQueue);
   const removeLocal = usePlayerStore((s) => s.removeFromQueue);
-  const reorder = move || reorderLocal;
+  const reorder = screen ? (i,j)=>move(queue[i],queue[j]) : move || reorderLocal;
   const remove = i => removeId ? removeId(queue[i]) : removeLocal(i);
 
   if (!open) return null;
 
+  const current=screen?screen.track:localTrack;
+  const tracks=screen?(timeline||[current,...screen.queue].filter(Boolean)):null;
+  const queue=screen?tracks.map(t=>t.id):localQueue;
+  const station=screen?screen:localStation;
   const ids = queue && queue.length ? queue : (current ? [current.id] : []);
-  const items = ids.map(id => trackById(id)).map((t, i) => ({ t, id: ids[i] })).filter(x => x.t);
+  const items = (tracks||ids.map(id => trackById(id))).map((t, i) => ({ t, id: ids[i] })).filter(x => x.t);
   const curIdx = current ? ids.indexOf(current.id) : -1;
-  const seed = station && trackById(station.seeds[0]);
+  const seed = screen ? !screen.repeat && screen.seed : station && trackById(station.seeds[0]);
 
   return (
     <>
       <div onClick={onClose} style={{ position:'fixed', inset:0, background:'#04060ad9', backdropFilter:'blur(10px)', WebkitBackdropFilter:'blur(10px)', zIndex:110 }} />
-      <div className="fade-up" style={{ position:'fixed', right:0, top:0, bottom:0, width:'min(440px, 100%)', background:'var(--surf-0)', borderLeft:'1px solid var(--line)', zIndex:111, display:'flex', flexDirection:'column', padding:'calc(env(safe-area-inset-top, 16px) + 18px) 18px calc(env(safe-area-inset-bottom, 16px) + 18px)', boxShadow:'-30px 0 80px #000c' }}>
+      <div role="dialog" aria-label="En cola" aria-modal="true" className="fade-up" style={{ position:'fixed', right:0, top:0, bottom:0, width:'min(440px, 100%)', background:'var(--surf-0)', borderLeft:'1px solid var(--line)', zIndex:111, display:'flex', flexDirection:'column', padding:'calc(env(safe-area-inset-top, 16px) + 18px) 18px calc(env(safe-area-inset-bottom, 16px) + 18px)', boxShadow:'-30px 0 80px #000c' }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
           <div style={{ fontSize:18, fontWeight:900, color:'var(--txt-0)' }}>En cola</div>
           <button aria-label="Cerrar" onClick={onClose} className="press" style={{ background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:'50%', width:36, height:36, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}><Icon.X c="var(--txt-1)" sz={18} /></button>
         </div>
         {seed && <div style={{display:'flex', alignItems:'center', gap:12, marginBottom:16, padding:12,
           borderRadius:16, background:'linear-gradient(115deg, '+hex2rgba(T.accent,.17)+', var(--surf-1))'}}>
-          <CoverImg size={96} src={bestCoverFor(seed.id)} alt="" radius={10} style={{width:46,height:46,flexShrink:0}} />
+          <CoverImg size={96} src={bestCoverFor(seed.id,seed.cover)} alt="" radius={10} style={{width:46,height:46,flexShrink:0}} />
           <div style={{minWidth:0}}>
             <div style={{fontSize:11, fontWeight:800, color:T.accent, letterSpacing:1}}>∞ RADIO CONTINUA</div>
-            <div style={{fontSize:13, fontWeight:700, marginTop:4, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>
+            <div style={{fontSize:13, fontWeight:700, color:'var(--txt-0)', marginTop:4, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>
               {station.collection ? 'Basada en tu selección' : seed.title}
             </div>
             <div style={{fontSize:11, color:'var(--txt-2)', marginTop:3}}>
@@ -67,7 +71,7 @@ export function QueuePanel({ open, onClose, play, T, autoplay, remove: removeId,
                 style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 8px', borderRadius:14, marginBottom:3, background: isCur ? hex2rgba(T.accent,.12) : (drag===i ? 'var(--surf-2)' : 'transparent'), border:`1px solid ${isCur ? hex2rgba(T.accent,.3) : 'transparent'}`, opacity: drag===i ? .85 : 1, transform: drag===i ? 'scale(1.02)' : 'none', boxShadow: drag===i ? '0 8px 24px #000a' : 'none', transition:'background .2s ease, transform .15s ease, box-shadow .2s ease', cursor: drag===i ? 'grabbing' : 'default' }}>
                 <span style={{ cursor:'grab', display:'flex', flexShrink:0 }}><Icon.Grip c="var(--txt-3)" sz={16} /></span>
                 <CoverImg size={96} src={bestCoverFor(id)} alt="" radius={9} style={{ width:'var(--thumb)', height:'var(--thumb)', flexShrink:0 }} />
-                <div onClick={() => move ? play(t, ids, {keepMix:true}) : play(t, ids)} style={{ flex:1, minWidth:0, cursor:'pointer' }}>
+                <div data-remote-action="" onClick={() => jump ? jump(t.id) : move ? play(t, ids, {keepMix:true}) : play(t, ids)} style={{ flex:1, minWidth:0, cursor:'pointer' }}>
                   <div style={{ fontSize:12.5, fontWeight:700, color: isCur ? T.accent : 'var(--txt-0)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{t.title}{isCur ? ' · ▶' : ''}</div>
                   <div style={{ fontSize:10, color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{t.artist}</div>
                 </div>

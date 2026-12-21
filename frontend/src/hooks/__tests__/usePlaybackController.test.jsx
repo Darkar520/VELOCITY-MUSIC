@@ -99,6 +99,20 @@ describe('selecting the current track', () => {
     expect(recordPlayStat).not.toHaveBeenCalled();
   });
 
+  it('hydrates a paused receiver without playing audio or counting a listen',()=>{
+    const {result,track,other,audio,recordPlayStat}=setup({intent:'pause'});
+    act(()=>result.current.play(other,[other.id,track.id],{paused:true,restart:true,resumeAt:63.25,radioSeed:track.id,radio:true}));
+    const state=usePlayerStore.getState();
+    expect(state.track.id).toBe(other.id);
+    expect(state.queue).toEqual([other.id,track.id]);
+    expect(state.station.seeds).toEqual([track.id]);
+    expect(state.time).toBe(63.25);
+    expect(state.getMachineState()).toMatchObject({intent:'pause',sessionPosition:63.25,srcStatus:'stale'});
+    expect(recordPlayStat).not.toHaveBeenCalled();
+    expect(audio.play).not.toHaveBeenCalled();
+    expect(apiMock.ensureStreamUrl).not.toHaveBeenCalled();
+  });
+
   it('opens a track still loading without cancelling or restarting preparation', () => {
     const { result, track, audio } = setup({ readyState: 0, loading: true });
     act(() => result.current.play(track));

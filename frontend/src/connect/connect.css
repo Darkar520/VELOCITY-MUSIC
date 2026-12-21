@@ -1,30 +1,20 @@
-.vc-modal,.vc-bar,.vc-trigger{font-family:Inter,system-ui,sans-serif;color:var(--txt-0,#fff)}
+.vc-modal,.vc-trigger{font-family:Inter,system-ui,sans-serif;color:var(--txt-0,#fff)}
 .vc-modal{border:1px solid #ffffff22;background:#111c24;color:#f1fafc;padding:0;border-radius:24px;width:min(430px,92vw);max-height:86dvh;overflow-y:auto;box-shadow:0 14px 48px #0008;margin:auto}
 .vc-modal::backdrop{background:#010609b8}
 .vc-modal>div{padding:20px}
-.vc-modal header,.vc-strip,.vc-detail label,.vc-trigger,.vc-option{display:flex;align-items:center;gap:10px}
+.vc-modal header,.vc-trigger,.vc-option{display:flex;align-items:center;gap:10px}
 .vc-modal header{justify-content:space-between;margin-bottom:14px}
 .vc-modal h2{font-size:19px;margin:0;letter-spacing:-.5px}
-.vc-modal h3,.vc-detail h3{font-size:13px;color:#96edcf;margin:20px 0 10px}
-.vc-modal button,.vc-bar button,.vc-trigger{border:none;border-radius:14px;min-width:42px;min-height:44px;cursor:pointer;color:inherit;background:transparent;font:inherit}
-.vc-modal button:disabled,.vc-bar button:disabled{opacity:.5}
-.vc-modal button:hover,.vc-bar button:hover{background:#ffffff0c}
-button.vc-trigger{font-size:12px;font-weight:700;justify-content:center;padding:8px 13px;gap:7px;min-height:36px;background:var(--surf-1);border:1px solid var(--line-soft);border-radius:40px}
+.vc-modal h3{font-size:13px;color:#96edcf;margin:20px 0 10px}
+.vc-modal button,.vc-trigger{border:none;border-radius:14px;min-width:42px;min-height:44px;cursor:pointer;color:inherit;background:transparent;font:inherit}
+.vc-modal button:disabled{opacity:.5}
+.vc-modal button:hover{background:#ffffff0c}
+button.vc-trigger{color:var(--txt-0,#fff);font-size:12px;font-weight:700;justify-content:center;padding:8px 13px;gap:7px;min-height:36px;background:var(--surf-1);border:1px solid var(--line-soft);border-radius:40px}
 button.vc-compact{padding:0;width:44px;height:44px}
 .vc-modal .vc-option{width:100%;font-size:15px;font-weight:700;text-align:left;padding:10px}
-.vc-option span,.vc-info span{flex:1;min-width:0}
+.vc-option span{flex:1;min-width:0}
 .vc-modal .vc-option[aria-pressed=true]{background:#89ffce13;color:#8bf4cd}
 .vc-option svg{flex-shrink:0}
-.vc-modal p,.vc-modal small,.vc-detail,.vc-info small{font-size:13px;color:#b6c7d1;font-weight:500;line-height:1.5}
+.vc-modal p,.vc-modal small{font-size:13px;color:#b6c7d1;font-weight:500;line-height:1.5}
 .vc-modal small{display:block;overflow-wrap:anywhere}
-.vc-modal button.vc-link,.vc-bar button.vc-link{font-size:13px;color:#92f1ce;text-align:left;margin-top:8px}
-.vc-bar{position:relative;flex:none;z-index:6;padding:8px 12px;background:#153631;color:white;border:1px solid #9bffe12b;border-radius:18px;margin:6px 10px}
-.vc-strip{gap:0;max-width:960px;margin:auto}
-.vc-bar .vc-info{display:flex;align-items:center;gap:10px;min-width:0;flex:1;text-align:left}
-.vc-info small,.vc-info b{white-space:nowrap;text-overflow:ellipsis;display:block;overflow:hidden}
-.vc-info b{font-size:14px}
-.vc-info small{font-size:12px;color:#9ef3d7}
-.vc-detail{max-width:620px;max-height:35dvh;overflow:auto;margin:auto;padding:8px}
-.vc-detail label{min-height:40px}
-.vc-detail input{min-width:0;flex:1;accent-color:#8df8cc}
-@media(max-width:420px){.vc-bar{padding:6px;margin:4px 6px}.vc-info>div{display:none}.vc-strip button:not(.vc-info){padding:0;min-width:39px}}
+.vc-modal button.vc-link{font-size:13px;color:#92f1ce;text-align:left;margin-top:8px}

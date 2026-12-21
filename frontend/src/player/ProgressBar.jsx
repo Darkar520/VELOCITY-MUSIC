@@ -3,14 +3,15 @@ import {usePlayerStore} from '../store/playerStore.js';
 import {usePageVisible} from '../hooks.js';
 import {fmt, grad, hex2rgba} from '../helpers.js';
 import './progress.css';
+import {useScreenTime} from '../connect/usePlayerView.js';
 
 // The playback clock belongs to this subtree. The full-width paint surface
 // stays fixed while the compositor changes only the horizontal scale.
-export const ProgressBar = React.memo(function ProgressBar({T, variant='bar', time:given, dur, seek, pct, glowF=1}) {
+export const ProgressBar = React.memo(function ProgressBar({T, variant='bar', time:given, dur, seek, pct, glowF=1, sample}) {
   const visible = usePageVisible();
-  const clock = usePlayerStore(s => visible && given == null && pct == null ? s.time : 0);
+  const clock = usePlayerStore(s => visible && !sample && given == null && pct == null ? s.time : 0);
   const duration = usePlayerStore(s => dur ?? s.duration);
-  const time = given ?? clock;
+  const time = useScreenTime(sample,given ?? clock);
   const ratio = Math.max(0, Math.min(1, pct != null ? pct / 100 : duration > 0 ? time/duration : 0));
   const mini = variant === 'mini';
   const small = variant === 'bar';

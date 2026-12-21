@@ -68,8 +68,9 @@ it('routes selections to the chosen screen and never plays locally on failure',a
   expect(showToast).toHaveBeenCalledWith('Pantalla desconectada');
   expect(play).not.toHaveBeenCalled();
   act(()=>result.current.detach());
+  expect(play).toHaveBeenCalledWith(expect.objectContaining({id:a.id}),[a.id],expect.objectContaining({paused:true,resumeAt:12}));
   result.current.play(a,[a.id]);
-  expect(play).toHaveBeenCalled();
+  expect(play).toHaveBeenCalledTimes(2);
 });
 
 it('unregisters the screen when disabled and remembers the choice',async()=>{
@@ -85,4 +86,28 @@ it('unregisters the screen when disabled and remembers the choice',async()=>{
   act(()=>result.current.toggleReceiver());
   expect(connect).toHaveBeenCalledWith({action:'leave',key:first.key});
   expect(localStorage.getItem('velocity.receiver')).toBe('off');
+});
+
+it('takes a paused receiver at the acknowledged position with the correct seed and upcoming queue',async()=>{
+  setToken('test');
+  const play=vi.fn();
+  vi.spyOn(api,'connect').mockImplementation(async body=>body.action==='list'?{devices:[tv]}:
+    {state:{track:b,time:76.3,playing:false,resume:false,queue:[a],seed:a,mode:'discover'}});
+  const {result}=renderHook(()=>useConnect({authed:true,play}));
+  await act(()=>result.current.choose(tv));
+  await act(()=>result.current.choose(null));
+  expect(play).toHaveBeenCalledWith(expect.objectContaining({id:b.id}),[b.id,a.id],
+    expect.objectContaining({paused:true,resumeAt:76.3,radio:true,radioMode:'discover',radioSeed:a.id}));
+  expect(result.current.selected).toBeNull();
+});
+
+it('does not apply a remote queue edit to a track missing from the receiver',()=>{
+  const local={play:vi.fn(),removeFromQueue:vi.fn(),reorderQueue:vi.fn()};
+  player.setState({track:a,queue:[a.id,b.id]});
+  expect(applyCommand({type:'remove',id:a.id},local)).toBe(false);
+  expect(applyCommand({type:'move',id:b.id,to:'gone'},local)).toBe(false);
+  expect(applyCommand({type:'jump',id:'gone'},local)).toBe(false);
+  expect(applyCommand({type:'move',id:b.id,to:a.id},local)).toBe(true);
+  expect(local.reorderQueue).toHaveBeenCalledExactlyOnceWith(1,0);
+  expect(local.play).not.toHaveBeenCalled();
 });
