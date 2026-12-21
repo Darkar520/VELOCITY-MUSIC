@@ -30,9 +30,9 @@ function PlaylistRow({section,mixes,start,goMix}) {
   return <section className={`discovery-section ${radio?'station-row':''}`}>
     <FeedHeading title={section.section} rail={rail} count={mixes.length}/>
     <div ref={rail} className="discovery-mixes" role="region" tabIndex={0} aria-label={section.section}>
-      {mixes.map((mix,i)=><article className="discovery-mix" key={mix.label+i}>
+      {mixes.map((mix,i)=><article className="discovery-mix" data-feed-item={mix.playlistId||mix.label} key={mix.label+i}>
         <div className="discovery-mix-art">
-          <button onClick={()=>goMix(mix)} aria-label={`Abrir ${mix.label}`}><CoverImg src={mixArtwork(mix.tracks)} alt="" size={384} radius={0}/>
+          <button data-feed-primary="" onClick={()=>goMix(mix)} aria-label={`Abrir ${mix.label}`}><CoverImg src={mixArtwork(mix.tracks)} alt="" size={384} radius={0}/>
             {radio&&<span className="station-title">{mix.seed?.artist||mix.label.replace(/^Radio de /,'')}</span>}
           </button>
           <span className="discovery-count"><Icon.List sz={13}/>{mix.tracks.length}</span>

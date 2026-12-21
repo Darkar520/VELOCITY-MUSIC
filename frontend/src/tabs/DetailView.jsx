@@ -60,7 +60,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
   const isDownloaded = useMemo(()=>createDownloadLookup(downloaded),[downloaded,version]);
   const favSet = useMemo(()=>new Set(favs),[favs]);
 
-  const Back = () => (
+  const backButton = (
     <button onClick={() => setView(null)} className="press" style={{ display:'flex', alignItems:'center', gap:6, background:'none', border:'none', cursor:'pointer', color:'var(--txt-1)', marginBottom:18, paddingTop:4, fontSize:13, fontWeight:700 }}><Icon.ChevL c="var(--txt-1)" sz={18} /> Atrás</button>
   );
 
@@ -69,7 +69,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
     const sharedTrack = d?.track || trackById(view.trackId);
     return (
       <div className="fade-up" style={{ paddingBottom:8 }}>
-        <Back />
+        {backButton}
         {detailLoading && !sharedTrack ? (
           <div style={{ display:'flex', justifyContent:'center', padding:'40px 0' }}><Spinner c={T.accent} sz={24} /></div>
         ) : !sharedTrack ? (
@@ -105,8 +105,8 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
   // ── Mezcla / playlist generada (tracklist embebido en la vista) ──
   if (view.type === 'mix' || view.type === 'ytm-playlist') {
     const remote = view.type === 'ytm-playlist';
-    if (remote && playlist.loading) return <div><Back /><p role="status">Cargando lista…</p></div>;
-    if (remote && playlist.error) return <div><Back /><p role="alert">{playlist.error}</p>
+    if (remote && playlist.loading) return <div>{backButton}<p role="status">Cargando lista…</p></div>;
+    if (remote && playlist.error) return <div>{backButton}<p role="alert">{playlist.error}</p>
       <button type="button" onClick={playlist.retry}>Reintentar</button></div>;
     const songs = (remote ? playlist.tracks : view.tracks || []).map(t => trackById(t.id) || t).filter(Boolean);
     const ids = songs.map(s => s.id);
@@ -124,7 +124,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
     while (covers.length < 4) covers.push(covers[covers.length - 1]);
     return (
       <div className="fade-up" style={{ paddingBottom:8 }}>
-        <Back />
+        {backButton}
         <div style={{ display:'flex', alignItems:'flex-end', gap:18, marginBottom:24 }}>
           <div style={{ width:'var(--card-w)', aspectRatio:'1', borderRadius:18, overflow:'hidden', flexShrink:0, boxShadow:`0 16px 40px ${hex2rgba(T.accent,.3)}`, display:'grid', gridTemplateColumns:'1fr 1fr', gridTemplateRows:'1fr 1fr', gap:1, background:'var(--surf-2)' }}>
             {remote && view.cover ? <CoverImg src={view.cover} alt="" radius={0} size={512} style={{gridArea:'1/1/3/3',width:'100%',height:'100%'}} /> : covers.map((c, i) => <CoverImg key={i} src={c} alt="" radius={0} size={256} eager priority="high" style={{ width:'100%', height:'100%' }} />)}
@@ -178,7 +178,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
     const artistFrom = { kind:'artist', artistId: view.artistId, name };
     return (
       <div className="fade-up" style={{ paddingBottom:8 }}>
-        <Back />
+        {backButton}
         <div style={{ display:'flex', alignItems:'center', gap:18, marginBottom:24 }}>
           <div style={{ width:'clamp(92px, 9vw, 118px)', aspectRatio:'1', borderRadius:'50%', overflow:'hidden', flexShrink:0, boxShadow:`0 14px 40px ${hex2rgba(T.accent,.4)}`, background:grad(T), display:'flex', alignItems:'center', justifyContent:'center' }}>
             {d?.thumbnail ? <CoverImg src={d.thumbnail} alt={name} radius={999} style={{ width:'100%', height:'100%' }} /> : <span style={{ fontSize:42, fontWeight:900, color:'#04060a' }}>{name[0]}</span>}
@@ -240,7 +240,7 @@ export function DetailView({ view, T, play, addToTarget, onMenu, onToggleFav, go
   const albumFrom = { kind:'album', albumId: view.albumId, name, artist, cover };
   return (
     <div className="fade-up" style={{ paddingBottom:8 }}>
-      <Back />
+      {backButton}
       <div style={{ display:'flex', alignItems:'flex-end', gap:18, marginBottom:24 }}>
         <CoverImg src={cover} alt={name} radius={18} size={512} eager priority="high" style={{ width:'var(--card-w)', aspectRatio:'1', flexShrink:0, boxShadow:`0 16px 40px ${hex2rgba(T.accent,.3)}` }} />
         <div style={{ minWidth:0 }}>

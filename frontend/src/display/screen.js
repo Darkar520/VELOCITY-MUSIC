@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {feedAnchor,feedTarget,focusFeed,moveInRail,restoreFeed,secondaryAction} from './feedNavigation.js';
 
 const preference = 'velocity.screen';
 const modes = ['auto','standard','tv','car'];
@@ -161,7 +162,13 @@ function moveInShell(box,el,key){
   const main=box.querySelector('main');
   const dock=box.querySelector('.vm-dock');
   const vertical=key==='ArrowUp'||key==='ArrowDown';
-  if(box.querySelector(':scope > header')?.contains(el)&&vertical){
+  const header=box.querySelector(':scope > header');
+  if(header?.contains(el)&&!vertical){
+    const options=[...header.querySelectorAll(focusable)].filter(visible);
+    focus(options[options.indexOf(el)+(key==='ArrowLeft'?-1:1)]);
+    return true;
+  }
+  if(header?.contains(el)&&vertical){
     focus(key==='ArrowUp' && dock ? dock.querySelector('button') :
       main.querySelector('[data-tab="search"]:not([hidden]) input[role="combobox"]') ||
       [...main.querySelectorAll(actionsOnScreen)].find(visible)||dock?.querySelector('button'));
@@ -172,23 +179,37 @@ function moveInShell(box,el,key){
   }
   if(!main.contains(el))return false;
   if(moveInProfile(el,key))return true;
-  const targets=[...main.querySelectorAll(actionsOnScreen)].filter(t=>t!==el&&visible(t));
-  const i=neighbor(el.getBoundingClientRect(),targets.map(t=>t.getBoundingClientRect()),key);
-  if(i>=0)focus(targets[i]);
-  else if(key==='ArrowDown'&&dock)focus(dock.querySelector('button'));
-  else if(vertical || key==='ArrowLeft')focus(active);
+  const home=el.closest('[data-tab="home"]');
+  if(home && moveInRail(el,key))return true;
+  const targets=[...(home||main).querySelectorAll(actionsOnScreen)]
+    .filter(t=>t!==el && (!home||feedTarget(t)) && visible(t));
+  const i=neighbor(el.getBoundingClientRect(),targets.map(t=>t.getBoundingClientRect()),key,!!home);
+  if(i>=0){
+    if(!home||!focusFeed(targets[i]))focus(targets[i]);
+  }else if(home){
+    if(key==='ArrowUp' && home.scrollTop<=24)focus(active);
+  }else if(key==='ArrowDown'&&dock)focus(dock.querySelector('button'));
+  else if(key==='ArrowUp')focus(active);
   return true;
 }
 
 export function useRemote(enabled, back, media, pageKey) {
   const actions=useRef({});
+  const anchor=useRef(null);
   useLayoutEffect(()=>{actions.current={back,media};});
   useEffect(()=>{
     if(!enabled) return;
     const root=remoteRoot;
     function restore() {
       const box=root();
-      if(!box || (box.contains(document.activeElement) && visible(document.activeElement))) return;
+      const current=document.activeElement;
+      if(!box)return;
+      if(box.contains(current) && !current.disabled && visible(current)){
+        // A deferred shelf can become ready while its placeholder has focus.
+        if(current.matches('.vm-full .feed-slot:not([tabindex])'))focusFeed(current.querySelector('[data-feed-primary]:not(:disabled)'));
+        return;
+      }
+      if(restoreFeed(box,anchor.current))return;
       const items=[...box.querySelectorAll(actionsOnScreen)].filter(visible);
       focus(items.find(el=>el.hasAttribute('data-first')) || items[0]);
     }
@@ -201,6 +222,19 @@ export function useRemote(enabled, back, media, pageKey) {
         if(close) { close.click(); return true; }
       }
       return !!actions.current.back?.();
+    }
+    let held;
+    const confirm=e=>e.key==='Enter'||e.key==='Select'||e.keyCode===23;
+    function cancelHold(){
+      if(held)clearTimeout(held.timer);
+      held=null;
+    }
+    function keyup(e){
+      if(!held||!confirm(e))return;
+      const {button}=held;
+      cancelHold();
+      e.preventDefault();
+      if(button===document.activeElement)button.click();
     }
     function keydown(e) {
       if(e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
@@ -221,9 +255,19 @@ export function useRemote(enabled, back, media, pageKey) {
         return;
       }
       if (!directions.includes(key)) {
-        if ((key==='Enter'||key==='Select'||e.keyCode===23) && box.contains(el) && el.matches('button,[data-remote-action]')) {
+        if(!box.contains(el))return;
+        const extra=box.classList.contains('vm-full') && secondaryAction(el);
+        if(extra && key==='ContextMenu'){
           e.preventDefault();
-          if(!e.repeat) el.click();
+          if(!e.repeat)extra.click();
+        }else if(confirm(e) && el.matches('button,[data-remote-action]')) {
+          e.preventDefault();
+          if(e.repeat||held)return;
+          if(!extra){el.click();return;}
+          held={button:el,timer:setTimeout(()=>{
+            cancelHold();
+            if(el===document.activeElement && extra.isConnected)extra.click();
+          },550)};
         }
         return;
       }
@@ -250,9 +294,13 @@ export function useRemote(enabled, back, media, pageKey) {
     };
     window.velocityDisplayBack=handleBack;
     document.addEventListener('keydown',keydown,true);
+    document.addEventListener('keyup',keyup,true);
+    document.addEventListener('focusout',cancelHold);
+    window.addEventListener('blur',cancelHold);
     let frame;
     const observer=new MutationObserver(()=>{
-      if(document.activeElement!==document.body && root()?.contains(document.activeElement) && !document.activeElement.disabled) return;
+      const current=document.activeElement;
+      if(current!==document.body && !current.disabled && !current.matches('.vm-full .feed-slot:not([tabindex])') && root()?.contains(current))return;
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(restore);
     });
@@ -261,6 +309,10 @@ export function useRemote(enabled, back, media, pageKey) {
     return ()=>{
       observer.disconnect();
       cancelAnimationFrame(frame);
+      cancelHold();
+      document.removeEventListener('keyup',keyup,true);
+      document.removeEventListener('focusout',cancelHold);
+      window.removeEventListener('blur',cancelHold);
       delete window.velocityDisplayBack;
       delete window.velocityRotate;
       document.removeEventListener('keydown',keydown,true);
@@ -272,11 +324,20 @@ export function useRemote(enabled, back, media, pageKey) {
     const box=remoteRoot();
     if(!box)return;
     const saved=history.current.get(pageKey);
-    const el=saved && box.contains(saved) && visible(saved) ? saved :
-      box.querySelector('[data-first]:not(:disabled)') || box.querySelector('nav [aria-current]') || [...box.querySelectorAll(actionsOnScreen)].find(visible);
-    if(el && visible(el))focus(el);
+    const available=saved && box.contains(saved) && !saved.disabled && visible(saved);
+    const detail=pageKey==='detail'||pageKey==='playlist';
+    const start=detail&&box.querySelector('main');
+    if(available){
+      if(saved.matches('[data-feed-primary]'))saved.focus({preventScroll:true});
+      else focus(saved);
+    }else if(pageKey!=='home'||!restoreFeed(box,anchor.current)){
+      const el=box.querySelector('[data-first]:not(:disabled)') ||
+        (!start&&box.querySelector('nav [aria-current]')) || [...(start||box).querySelectorAll(actionsOnScreen)].find(visible);
+      if(el && visible(el))focus(el);
+    }
     const remember=e=>{
       if(!box.contains(e.target) || remoteRoot()!==box)return;
+      if(pageKey==='home')anchor.current=feedAnchor(e.target);
       if(e.target.closest('.vm-full nav'))history.current.delete(pageKey);
       else {
         if(history.current.size>=12)history.current.delete(history.current.keys().next().value);
@@ -284,6 +345,24 @@ export function useRemote(enabled, back, media, pageKey) {
       }
     };
     document.addEventListener('focusin',remember);
-    return ()=>document.removeEventListener('focusin',remember);
+    // Starting audio inserts the dock and shortens the feed. Keep its focused
+    // item above the new edge, without moving the page on horizontal presses.
+    const home=pageKey==='home' && box.querySelector('[data-tab="home"]');
+    let resize;
+    if(home && typeof ResizeObserver!=='undefined'){
+      resize=new ResizeObserver(()=>{
+        const selected=document.activeElement;
+        if(!home.contains(selected)||!selected.matches('[data-feed-primary]'))return;
+        const bounds=home.getBoundingClientRect(),rect=selected.getBoundingClientRect();
+        if(rect.top<bounds.top || rect.bottom>bounds.bottom)focusFeed(selected);
+      });
+      resize.observe(home);
+      const cycle=home.querySelector('.discovery-cycle');
+      if(cycle)resize.observe(cycle);
+    }
+    return ()=>{
+      resize?.disconnect();
+      document.removeEventListener('focusin',remember);
+    };
   },[enabled,pageKey]);
 }

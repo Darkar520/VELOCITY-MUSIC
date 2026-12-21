@@ -20,7 +20,7 @@ import {useHomeStations} from '../hooks/useHomeStations.js';
 import { cacheIdentity } from '../favoriteOutbox.js';
 import { getToken } from '../api.js';
 
-export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track: trackProp, playing: playingProp, onMenu, onToggleFav, goMix, displayName, avatar, email, setTab, startAiDj, onboardPrefs, setOnboardPrefs, recentSearches = [], backendDown }) {
+export const HomeTab = React.memo(function HomeTab({ active=true, preserveVisit=false, T, play, track: trackProp, playing: playingProp, onMenu, onToggleFav, goMix, displayName, avatar, email, setTab, startAiDj, onboardPrefs, setOnboardPrefs, recentSearches = [], backendDown }) {
   // Library store
   const favs = useTabSelector(useLibraryStore, (s) => s.favs);
   const recent = useTabSelector(useLibraryStore, (s) => s.recent);
@@ -47,7 +47,7 @@ export const HomeTab = React.memo(function HomeTab({ active=true, T, play, track
   const [artistFilter, setArtistFilter] = useState('');
   const [editingPrefs, setEditingPrefs] = useState(false);
   const showOnboarding = editingPrefs || (!backendDown && onboardPrefs === null && !recent.length && !favs.length && !recentSearches.length);
-  const stations = useHomeStations({active,account:personalAccount,mode:layout?.mode||'balanced',
+  const stations = useHomeStations({active,preserveVisit,account:personalAccount,mode:layout?.mode||'balanced',
     enabled:!showOnboarding && !['featured','personal','playlists','songs'].every(k=>layout?.hidden.includes(k)),
     offline:backendDown,rows:homeRows,recent,favs,prefs:onboardPrefs,searches:recentSearches});
   const finishOnboarding = value => {

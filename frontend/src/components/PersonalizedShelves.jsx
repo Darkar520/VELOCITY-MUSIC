@@ -15,8 +15,8 @@ function PersonalShelf({shelf,play,goMix,onInteract}) {
   return <section className={`personal-shelf personal-shelf-${shelf.id}`} aria-label={shelf.title}>
     <FeedHeading title={shelf.title} rail={rail} count={shelf.cards.length}/>
     <div ref={rail} className="personal-shelf-rail" role="region" aria-label={`Selecciones: ${shelf.title}`} tabIndex={0}>
-      {shelf.cards.map(card => { const ready=!card.pending&&!card.error&&card.tracks.length===MIX_MIN; return <article className="personal-card" key={card.id} data-seed-id={card.seedId} data-track-count={ready?card.tracks.length:0}>
-        <button className="personal-card-open" disabled={!ready} onClick={() => { onInteract?.(); goMix(card); }} aria-label={`Abrir ${card.label}`}>
+      {shelf.cards.map(card => { const ready=!card.pending&&!card.error&&card.tracks.length===MIX_MIN; return <article className="personal-card" data-feed-item={card.id} key={card.id} data-seed-id={card.seedId} data-track-count={ready?card.tracks.length:0}>
+        <button data-feed-primary="" className="personal-card-open" disabled={!ready} onClick={() => { onInteract?.(); goMix(card); }} aria-label={`Abrir ${card.label}`}>
           <div className="personal-card-art">{ready&&<CoverImg src={bestCoverFor(card.tracks[0].id,card.tracks[0].cover)} alt="" size={384} radius={0}/>}<span className="personal-card-tag">{card.tag}</span></div>
           <span className="personal-card-copy"><strong>{card.label}</strong><small>{ready && card.seedId
             ? [...new Set(card.tracks.map(t=>t.artist).filter(Boolean))].slice(0,3).join(' · ')
