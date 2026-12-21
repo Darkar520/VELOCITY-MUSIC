@@ -10,7 +10,7 @@ import {isManualOffline} from '../store/connectionStore.js';
 
 const responses = recommendationCache(64);
 const none = [];
-export function useHomeStations({account,mode,active,enabled,offline,rows,recent,favs,prefs,searches}) {
+export function useHomeStations({account,mode,active,preserveVisit=false,enabled,offline,rows,recent,favs,prefs,searches}) {
   const [turn,rotate] = useState(0);
   const [day,setDay]=useState(()=>Math.floor(Date.now()/86400000));
   const [visit,revisit] = useState(0);
@@ -30,11 +30,12 @@ export function useHomeStations({account,mode,active,enabled,offline,rows,recent
     const today=()=>{if(document.visibilityState==='visible')setDay(Math.floor(Date.now()/86400000));};
     document.addEventListener('visibilitychange',today);
     const unsubscribe=active?.subscribe?.(visible=>{
-      if(visible && left){today();revisit(n=>n+1);}
+      // Returning from a mix on TV must preserve the row that owns remote focus.
+      if(visible && left){today();if(!preserveVisit)revisit(n=>n+1);}
       left=!visible;
     });
     return ()=>{unsubscribe?.();document.removeEventListener('visibilitychange',today);};
-  },[active]);
+  },[active,preserveVisit]);
   useEffect(()=>{
     if(!enabled || offline || isManualOffline() || navigator.onLine===false)return;
     if(document.visibilityState==='hidden'){
