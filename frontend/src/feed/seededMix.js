@@ -136,6 +136,8 @@ export function composeSeedMix(seed, {radioTracks = [], pool = [], prefs, preser
   return fullSelection(prepareMix([...radio, ...local.filter(eligible)]).unique, seed);
 }
 
+const adjacentPairs=tracks=>tracks.reduce((n,t,i)=>n+Number(i>0 && artistIdentity(t.artist)===artistIdentity(tracks[i-1].artist)),0);
+
 export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, search, signal, preserveRadioOrder=false}) {
   const check = () => { if (signal?.aborted) throw Object.assign(new Error('cancelled'), {name:'AbortError'}); };
   check();
@@ -143,17 +145,22 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
   try { radioTracks = await radio(seed.id, 100, signal); } catch (e) { check(); }
   check();
   let tracks = composeSeedMix(seed, {radioTracks, pool, prefs, preserveRadioOrder});
-  if (tracks.length === MIX_MIN) return {seed, tracks};
+  // A complete mix can still contain a forced block (e.g. 26 of 50 by
+  // one artist). Only spend another request if ordering alone cannot help.
+  const complete=()=>tracks.length===MIX_MIN && (preserveRadioOrder || !adjacentPairs(tracks));
+  if (complete()) return {seed, tracks};
   let own = [];
   try {
-    if (seed.artistId && artist) own = [...((await artist(seed.artistId, signal))?.topSongs || [])];
+    if (!tracks.length && seed.artistId && artist) own = [...((await artist(seed.artistId, signal))?.topSongs || [])];
   } catch (e) { check(); }
-  if (own.length < MIX_MIN && search) {
+  check();
+  if (!tracks.length && own.length < MIX_MIN && search) {
     try { own.push(...await search(seed.artist, signal)); } catch (e) { check(); }
   }
   check();
   own = own.filter(t => artistIdentity(t.artist) === artistIdentity(seed.artist));
-  tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs, preserveRadioOrder});
+  if(own.length)tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs, preserveRadioOrder});
+  if(complete())return {seed,tracks};
   // A sparse radio may request more recordings by its original artists.
   // Do not let those requests introduce unrelated artists at another hop.
   const allowed = new Set([seed, ...radioTracks].map(t=>artistIdentity(t?.artist)).filter(Boolean));
@@ -163,14 +170,15 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
     if(visited.has(key)||key===artistIdentity(seed.title)||titleKey(t.title)===titleKey(seed.title))return false;
     visited.add(key);return true;
   }).slice(0,2);
-  if (!tracks.length) for (const neighbor of neighbors) {
+  for (const neighbor of neighbors) {
     try {
       const extra = await radio(neighbor.id, 100, signal);
       radioTracks = [...radioTracks, ...extra.filter(t=>allowed.has(artistIdentity(t?.artist)))];
     } catch (e) { check(); }
     check();
-    tracks = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs, preserveRadioOrder});
-    if (tracks.length) break;
+    const candidate = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs, preserveRadioOrder});
+    if(!tracks.length || (candidate.length && adjacentPairs(candidate)<adjacentPairs(tracks)))tracks=candidate;
+    if (complete()) break;
   }
   return {seed, tracks};
 }
