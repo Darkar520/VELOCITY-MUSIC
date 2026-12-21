@@ -1,5 +1,6 @@
 import { encodeLocal } from '../storage.js';
 import {genreArtists} from './tasteProfile.js';
+import {prepareMix} from './deepMixes.js';
 
 export const MIX_MIN = 50;
 const textKey = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -14,6 +15,33 @@ export const uniqueSongs = tracks => {
     ids.add(t.id); titles.add(key); return true;
   });
 };
+
+// Preserve the hit order. Only verified artist credits can extend it.
+export async function buildArtistMix(item, initial, {artist,album,signal}) {
+  const name=artistIdentity(item.title);
+  const credited=t=>t?.artistId ? t.artistId===item.artistId : name && artistIdentity(t?.artist)===name;
+  const select=rows=>uniqueSongs(prepareMix(rows.filter(credited)).unique).slice(0,MIX_MIN);
+  let tracks=select(initial);
+  if(tracks.length===MIX_MIN)return tracks;
+  signal.throwIfAborted();
+  const profile=await artist(item.artistId,signal);
+  signal.throwIfAborted();
+  if(profile.artistId && profile.artistId!==item.artistId)return [];
+  tracks=select([...tracks,...(profile.topSongs||[])]);
+  const ids=[...new Set((profile.albums||[]).map(a=>a.albumId).filter(Boolean))];
+  // Only open album pages on a short catalog, two at a time.
+  for(let i=0;tracks.length<MIX_MIN && i<ids.length && i<12;i+=2){
+    const pages=await Promise.all(ids.slice(i,i+2).map(async id=>{
+      try{
+        const page=await album(id,signal);
+        return page.albumId===id && credited(page) ? page.tracks||[] : [];
+      }catch{return [];}
+    }));
+    signal.throwIfAborted();
+    tracks=select([...tracks,...pages.flat()]);
+  }
+  return tracks.length===MIX_MIN?tracks:[];
+}
 export function genreContext(seed, prefs) {
   const genres = Array.isArray(prefs) ? prefs : prefs?.genres || [];
   return new Set(genres.filter(g => genreArtists([g]).some(a => a._key === artistIdentity(seed.artist)))
@@ -36,44 +64,85 @@ export function selectSearchSeed(query, results, {recentTracks = [], prefs, expl
   return ranked[0]?.track || null;
 }
 
+// Keep each artist's ranking. Space scarce artists across the whole list,
+// even when an overrepresented artist makes some repetitions unavoidable.
+export function spaceArtists(tracks, keepFirst=false) {
+  const artist = t => artistIdentity(t.artist);
+  if(!tracks.some((t,i)=>i && artist(t)===artist(tracks[i-1])))return tracks;
+  const out=keepFirst?[tracks[0]]:[];
+  const groups=new Map();
+  for(const track of tracks.slice(out.length)){
+    const key=artist(track);
+    if(!groups.has(key))groups.set(key,{key,items:[],used:0});
+    groups.get(key).items.push(track);
+  }
+  const buckets=[...groups.values()];
+  const remaining=g=>g.items.length-g.used;
+  const due=g=>(g.used+.5)/g.items.length;
+  while(out.length<tracks.length){
+    const last=out.length?artist(out.at(-1)):null;
+    const left=tracks.length-out.length;
+    let choice,largest;
+    for(const g of buckets){
+      if(!remaining(g))continue;
+      if(!largest||remaining(g)>remaining(largest))largest=g;
+      if(g.key!==last&&(!choice||due(g)<due(choice)))choice=g;
+    }
+    // An odd remaining sequence with a strict majority must start with it.
+    if(remaining(largest)>left/2 && largest.key!==last)choice=largest;
+    if(!choice || (remaining(largest)>Math.ceil(left/2) && due(largest)<due(choice)))choice=largest;
+    out.push(choice.items[choice.used++]);
+  }
+  return out;
+}
+
 // Round-robin is not a musical relationship. Callers must qualify the pool
 // first, through the exact artist, selected genre roster or seed radio graph.
 export function fullSelection(tracks, first = null) {
   const clean = uniqueSongs([...(first ? [first] : []), ...(tracks || [])]);
+  if(clean.length<MIX_MIN)return [];
+  if(clean.length===MIX_MIN)return spaceArtists(clean,!!first);
   const groups = new Map();
   for (const t of clean.filter(t => t.id !== first?.id)) {
     const key = artistIdentity(t.artist);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(t);
   }
+  // The seed already took this artist's first turn.
+  if(first){
+    const key=artistIdentity(first.artist);
+    const group=groups.get(key);
+    if(group){groups.delete(key);groups.set(key,group);}
+  }
   const out = first ? [first] : [];
   while (out.length < MIX_MIN && [...groups.values()].some(g => g.length)) {
     for (const group of groups.values()) { if (group.length) out.push(group.shift()); if (out.length === MIX_MIN) break; }
   }
-  return out.length === MIX_MIN ? out : [];
+  return out.length === MIX_MIN ? spaceArtists(out,!!first) : [];
 }
 
-export function composeSeedMix(seed, {radioTracks = [], pool = [], prefs} = {}) {
+export function composeSeedMix(seed, {radioTracks = [], pool = [], prefs, preserveRadioOrder=false} = {}) {
   if (!seed?.id) return [];
   const key = artistIdentity(seed.artist), song = titleKey(seed.title);
   const related = new Set(radioTracks.map(t => artistIdentity(t.artist)));
   const genre = genreContext(seed, prefs);
   const eligible = t => t?.id && (t.id === seed.id || (titleKey(t.title) !== song && artistIdentity(t.artist) !== artistIdentity(seed.title)));
   const local = pool.filter(t => artistIdentity(t.artist) === key || related.has(artistIdentity(t.artist)) || genre.has(artistIdentity(t.artist)));
-  const radio = radioTracks.filter(eligible);
+  const radio = prepareMix(radioTracks.filter(eligible)).unique;
   // Preserve actual radio ordering ahead of broader genre-based completion.
   const primary = uniqueSongs([seed, ...radio]);
-  if (primary.length >= MIX_MIN) return primary.slice(0, MIX_MIN);
-  return fullSelection([...radio, ...local.filter(eligible)], seed);
+  // The DJ uses the original radio rank as input to its own ordering.
+  if (primary.length >= MIX_MIN) return preserveRadioOrder ? primary.slice(0,MIX_MIN) : fullSelection(primary,seed);
+  return fullSelection(prepareMix([...radio, ...local.filter(eligible)]).unique, seed);
 }
 
-export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, search, signal}) {
+export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, search, signal, preserveRadioOrder=false}) {
   const check = () => { if (signal?.aborted) throw Object.assign(new Error('cancelled'), {name:'AbortError'}); };
   check();
   let radioTracks = [];
   try { radioTracks = await radio(seed.id, 100, signal); } catch (e) { check(); }
   check();
-  let tracks = composeSeedMix(seed, {radioTracks, pool, prefs});
+  let tracks = composeSeedMix(seed, {radioTracks, pool, prefs, preserveRadioOrder});
   if (tracks.length === MIX_MIN) return {seed, tracks};
   let own = [];
   try {
@@ -84,7 +153,7 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
   }
   check();
   own = own.filter(t => artistIdentity(t.artist) === artistIdentity(seed.artist));
-  tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs});
+  tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs, preserveRadioOrder});
   // A sparse radio may request more recordings by its original artists.
   // Do not let those requests introduce unrelated artists at another hop.
   const allowed = new Set([seed, ...radioTracks].map(t=>artistIdentity(t?.artist)).filter(Boolean));
@@ -100,7 +169,7 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
       radioTracks = [...radioTracks, ...extra.filter(t=>allowed.has(artistIdentity(t?.artist)))];
     } catch (e) { check(); }
     check();
-    tracks = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs});
+    tracks = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs, preserveRadioOrder});
     if (tracks.length) break;
   }
   return {seed, tracks};

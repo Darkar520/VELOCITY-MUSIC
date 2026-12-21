@@ -29,17 +29,22 @@ it('selects only TV or vehicle environments by default and accepts explicit over
   for(const ua of ['VelocityTV VelocityAndroid/3.50.0','Android TV','SMART-TV','FireTV AFTMM','HbbTV/1.3']) expect(screenFor(ua)).toBe('tv');
   for(const ua of ['VelocityCar','Tesla/2025.2','Android Automotive']) expect(screenFor(ua)).toBe('car');
   for(const ua of ['Android 15 Mobile','iPad','Windows','VelocityAndroid/3.50.0']) expect(screenFor(ua)).toBe('');
-  expect(screenFor('VelocityTV','standard')).toBe('');
+  expect(screenFor('VelocityTV','standard')).toBe('tv');
   expect(screenFor('Windows','car')).toBe('car');
   expect(screenLink('/auto/')).toBe('car');
   expect(screenLink('/tv')).toBe('tv');
   expect(screenLink('/auth/finish')).toBe('');
 });
-it('switches within the page and persists the preference',()=>{
+it('migrates an old TV preference to mobile and only offers the three current layouts',()=>{
   function Subject(){const mode=useScreen();return <><span>{mode||'standard'}</span><ScreenPicker/></>;}
-  render(<Subject/>);click('Televisor');
-  expect(screen.getByText('tv')).toBeTruthy();
-  expect(localStorage.getItem('velocity.screen')).toBe('tv');
+  localStorage.setItem('velocity.screen','tv');
+  render(<Subject/>);
+  expect(screen.queryByText('Televisor')).toBeNull();
+  expect(localStorage.getItem('velocity.screen')).toBe('standard');
+  expect(screen.getByRole('button',{name:'Móvil'}).getAttribute('aria-pressed')).toBe('true');
+  click('Automóvil');
+  expect(screen.getByText('car')).toBeTruthy();
+  expect(localStorage.getItem('velocity.screen')).toBe('car');
   click('Móvil');
   expect(screen.getByText('standard')).toBeTruthy();
 });
@@ -174,12 +179,13 @@ it('renders the full tabs, keeps lyrics out of navigation and passes media keys 
   expect(next).toHaveBeenCalledTimes(1);
   expect(screen.getByText('First')).toBeTruthy();
 });
-it('makes account and all four screen choices reachable in the vehicle',()=>{
+it('makes account and the three screen choices reachable in the vehicle',()=>{
   setup();click('Perfil');
-  for(const label of ['Automática','Móvil','Televisor','Automóvil','Cerrar sesión']){
+  for(const label of ['Automática','Móvil','Automóvil','Cerrar sesión']){
     expect(screen.getByRole('button',{name:label})).toBeTruthy();
   }
   expect(screen.queryByText('Normal')).toBeNull();
+  expect(screen.queryByText('Televisor')).toBeNull();
   click('Cerrar sesión');click('Cancelar');
   expect(screen.getByText('Cerrar sesión')).toBeTruthy();
 });

@@ -9,6 +9,12 @@ import {applyCommand,playCommand,useConnect} from './useConnect.js';
 const a=cacheTrack({id:'screenA',artist:'Band',title:'First'});
 const b=cacheTrack({id:'screenB',artist:'Band',title:'Second'});
 const tv={kind:'tv',id:'abcd-123',state:{track:a,playing:true,time:12,queue:[]}};
+it('sends the original personal radio seed to the receiver even when a different song opens the queue',()=>{
+  const command=playCommand(b,[b.id,a.id],{radio:true,radioSeed:a.id});
+  expect(command.id).toBe(b.id);
+  expect(command.seed.id).toBe(a.id);
+  expect(command.tracks.map(t=>t.id)).toEqual([b.id,a.id]);
+});
 afterEach(()=>{
   cleanup();
   vi.restoreAllMocks();

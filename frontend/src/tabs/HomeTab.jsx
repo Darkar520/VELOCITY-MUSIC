@@ -196,7 +196,14 @@ export const HomeTab = React.memo(function HomeTab({ active=true, preserveVisit=
         </div>
         <div style={{ display:'flex', alignItems:'center', gap:9, flexShrink:0 }}>
           <ConnectButton compact/>
-          <button aria-label="AI DJ" onClick={async () => { if (djBusy) return; setDjBusy(true); try { await startAiDj?.(); } finally { setDjBusy(false); } }} className="btn-tap" style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:6, minHeight:'var(--touch-min)', background:'var(--surf-1)', border:`1px solid ${hex2rgba(T.accent,.35)}`, borderRadius:99, padding:'7px 13px', cursor:'pointer', color:T.accent, fontSize:'var(--fs-label)', fontWeight:800 }}>{djBusy ? <Spinner c={T.accent} sz={13} /> : <Icon.Play c={T.accent} sz={13} />} AI DJ</button>
+          <button type="button" aria-label="Radio" title="Iniciar tu radio personalizada" aria-busy={djBusy}
+            aria-disabled={djBusy} className="btn-tap home-radio" onClick={async () => {
+              if (djBusy) return;
+              setDjBusy(true);
+              try { await startAiDj?.(stations.stations); } finally { setDjBusy(false); }
+            }}>
+            {djBusy ? <Spinner c={T.accent} sz={17}/> : <Icon.Radio sz={18}/>} Radio
+          </button>
           {/* minWidth/minHeight = --touch-min: el avatar mide 40px, por debajo del
               mínimo táctil de 44px. Se agranda el área pulsable sin agrandar el avatar. */}
           <button onClick={() => setTab('profile')} className="press" aria-label="Perfil" style={{ display:'flex', alignItems:'center', justifyContent:'center', minWidth:'var(--touch-min)', minHeight:'var(--touch-min)', background:'none', border:'none', padding:0, cursor:'pointer' }}><Avatar avatar={avatar} name={displayName} email={email} T={T} size={40} /></button>

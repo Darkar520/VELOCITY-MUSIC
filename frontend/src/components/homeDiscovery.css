@@ -1,5 +1,8 @@
 .discovery{--home-accent:var(--vm-accent,#b6f3d5);max-width:1440px;margin:auto;color:var(--txt-0);container:feed / inline-size}
 .discovery-cycle,.feed-slot{display:flow-root}
+.home-radio{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:var(--touch-min);padding:7px 13px;border-radius:99px;border:1px solid var(--vm-accent);background:var(--vm-halo);color:var(--vm-accent);font-size:var(--fs-label);font-weight:750;cursor:pointer}
+.home-radio[aria-busy=true]{cursor:progress}
+@media(hover:hover){.home-radio:hover{background:var(--vm-accent);color:var(--vm-accent-ink)}}
 .discovery-cycle .discovery-section{content-visibility:auto;contain-intrinsic-size:auto 300px}
 .discovery-cycle .discovery-songs{content-visibility:auto;contain-intrinsic-size:auto 340px}
 .discovery button{font:inherit;cursor:pointer}
@@ -11,6 +14,8 @@
 .home-pages button{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:var(--txt-0);background:var(--surf-0);border:1px solid var(--line)}
 .home-pages button:last-child svg{transform:rotate(180deg)}
 .home-pages button:disabled{opacity:.35;cursor:default}
+/* Reserve the height of the paging controls before rail measurement. */
+@container feed (min-width:670px){.discovery header{min-height:44px}}
 @container feed (max-width:669px){.home-pages{display:none}}
 .discovery header h2,.discovery-empty h2{font-size:clamp(21px,3cqw,27px);line-height:1.18;letter-spacing:-.75px;margin:0;font-weight:800;text-wrap:balance}
 .discovery-eyebrow{display:block;font-size:10px;font-weight:750;letter-spacing:1.55px;color:var(--home-accent);margin-bottom:6px}

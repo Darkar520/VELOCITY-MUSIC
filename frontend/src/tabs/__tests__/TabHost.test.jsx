@@ -13,6 +13,31 @@ import {CardRail, FeedSlot} from '../../components/FeedSlot.jsx';
 beforeEach(resetStores);
 afterEach(cleanup);
 
+it.each(['home','search'])('lets the pointer drag blank margins on %s without capturing child controls or touch',tab=>{
+  const {container}=render(<TabHost tab={tab}>{{[tab]:<button>Play</button>}}</TabHost>);
+  const panel=container.querySelector('[data-tab]');
+  const child=panel.querySelector('button');
+  Object.defineProperties(panel,{scrollHeight:{value:1200},clientHeight:{value:500}});
+  panel.setPointerCapture=vi.fn();
+  const pointer=(target,type,y,pointerType='mouse')=>{
+    const event=new MouseEvent(type,{bubbles:true,clientY:y,buttons:1,button:0});
+    Object.defineProperties(event,{pointerId:{value:1},pointerType:{value:pointerType}});
+    fireEvent(target,event);
+  };
+  pointer(child,'pointerdown',220);
+  pointer(panel,'pointerdown',220,'touch');
+  expect(panel.setPointerCapture).not.toHaveBeenCalled();
+  pointer(panel,'pointerdown',220);
+  expect(document.activeElement).toBe(panel);
+  pointer(panel,'pointermove',130);
+  expect(panel.scrollTop).toBe(90);
+  pointer(panel,'pointermove',165);
+  expect(panel.scrollTop).toBe(55);
+  pointer(panel,'lostpointercapture',165);
+  pointer(panel,'pointermove',200);
+  expect(panel.scrollTop).toBe(55);
+});
+
 it('defers distant cards and sections and ignores intersection events in a hidden tab', () => {
   const watchers=[];
   vi.stubGlobal('IntersectionObserver',class {

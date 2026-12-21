@@ -1,4 +1,5 @@
-.vm-picker{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.vm-picker{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:10px}
+.velocity-shell [data-tab]:focus{outline:none!important}
 .vm-picker button,.vm-display button{border:0;color:inherit;background:#ffffff0e;cursor:pointer;min-height:48px;border-radius:14px;font:inherit;font-weight:650;touch-action:manipulation}
 .vm-picker button{background:var(--surf-1,#ffffff12);color:var(--txt-0,#fff);font-size:15px}
 .vm-login{height:100%;overflow-y:auto;scroll-padding:12px}

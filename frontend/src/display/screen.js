@@ -2,13 +2,14 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {feedAnchor,feedTarget,focusFeed,moveInRail,restoreFeed,secondaryAction} from './feedNavigation.js';
 
 const preference = 'velocity.screen';
-const modes = ['auto','standard','tv','car'];
+const modes = ['auto','standard','car'];
 
 export function screenFor(agent, choice) {
-  if (choice === 'standard') return '';
-  if (choice === 'tv' || choice === 'car') return choice;
+  if (choice === 'car') return 'car';
+  // A TV is still a receiver (pairing and remote keys), even in the mobile UI.
+  if (choice === 'tv') return 'tv';
   if (/VelocityTV|Android TV|Google ?TV|Smart[- ]?TV|HbbTV|Tizen.+TV|Web0S|WebOS.+TV|\bAFT\w+|\bBRAVIA\b|\bSHIELD Android TV\b/i.test(agent)) return 'tv';
-  if (/VelocityCar|Android Automotive|Tesla\//i.test(agent)) return 'car';
+  if (choice !== 'standard' && /VelocityCar|Android Automotive|Tesla\//i.test(agent)) return 'car';
   return '';
 }
 
@@ -17,12 +18,24 @@ export function screenLink(path) {
   if (/^\/auto\/?$/.test(path)) return 'car';
   return '';
 }
-function readScreen() {
+export function readChoice() {
   const route=screenLink(location.pathname);
-  if(route) return route;
   const param = new URLSearchParams(location.search).get('mode');
+  if(route==='tv'||(!route && param==='tv'))return 'standard';
+  if(route)return route;
   if (modes.includes(param)) return param;
-  try { return localStorage.getItem(preference); } catch { return null; }
+  try {
+    const stored=localStorage.getItem(preference);
+    if(stored==='tv')return 'standard';
+    if(modes.includes(stored))return stored;
+  } catch { /* private browsing */ }
+  return 'auto';
+}
+function readScreen(){
+  const route=screenLink(location.pathname);
+  if(route)return route;
+  if(new URLSearchParams(location.search).get('mode')==='tv')return 'tv';
+  return readChoice();
 }
 export function selectScreen(mode) {
   if (!modes.includes(mode)) return;
@@ -36,9 +49,10 @@ export function selectScreen(mode) {
 export function useScreen() {
   const [choice,setChoice] = useState(readScreen);
   useEffect(()=>{
-    if (screenLink(location.pathname)) {
-      try { localStorage.setItem(preference,screenLink(location.pathname)); } catch { /* private browsing */ }
-    }
+    try {
+      if (screenLink(location.pathname)||localStorage.getItem(preference)==='tv')
+        localStorage.setItem(preference,readChoice());
+    } catch { /* private browsing */ }
     const update = e=>setChoice(e.detail);
     window.addEventListener('velocity-screen',update);
     return ()=>window.removeEventListener('velocity-screen',update);
@@ -156,12 +170,29 @@ function remoteRoot(){
 const actionsOnScreen=focusable+', [data-remote-action]';
 
 function moveInShell(box,el,key){
-  const nav=box.querySelector('header nav');
-  if(!nav || !box.classList.contains('vm-full'))return false;
+  const standard=box.classList.contains('velocity-shell');
+  const nav=box.querySelector(standard?'nav[aria-label="Secciones"]':'header nav');
+  if(!nav || (!standard && !box.classList.contains('vm-full')))return false;
   const active=nav.querySelector('[aria-current]');
   const main=box.querySelector('main');
   const dock=box.querySelector('.vm-dock');
   const vertical=key==='ArrowUp'||key==='ArrowDown';
+  if(standard && nav.contains(el)){
+    const side=nav.hasAttribute('data-side');
+    if(key===(side?'ArrowRight':'ArrowUp')){
+      const actions=[...main.querySelectorAll(actionsOnScreen)].filter(t=>visible(t)&&feedTarget(t));
+      const bounds=main.getBoundingClientRect();
+      const inView=actions.find(t=>{
+        const r=t.getBoundingClientRect();
+        return r.top>=bounds.top && r.top<bounds.bottom;
+      });
+      focus(inView||actions[0]);
+    }else if(vertical===side){
+      const options=[...nav.querySelectorAll(focusable)].filter(visible);
+      focus(options[options.indexOf(el)+(['ArrowUp','ArrowLeft'].includes(key)?-1:1)]);
+    }
+    return true;
+  }
   const header=box.querySelector(':scope > header');
   if(header?.contains(el)&&!vertical){
     const options=[...header.querySelectorAll(focusable)].filter(visible);
@@ -178,6 +209,11 @@ function moveInShell(box,el,key){
     focus(active);return true;
   }
   if(!main.contains(el))return false;
+  if(el.matches('[data-tab]') && vertical){
+    if(key==='ArrowUp' && el.scrollTop<=0)focus(active);
+    else el.scrollTop+=(key==='ArrowUp'?-1:1)*Math.max(48,Math.round(el.clientHeight/8));
+    return true;
+  }
   if(moveInProfile(el,key))return true;
   const home=el.closest('[data-tab="home"]');
   if(home && moveInRail(el,key))return true;
@@ -188,9 +224,17 @@ function moveInShell(box,el,key){
     if(!home||!focusFeed(targets[i]))focus(targets[i]);
   }else if(home){
     if(key==='ArrowUp' && home.scrollTop<=24)focus(active);
+    else if(standard && key==='ArrowLeft')focus(active);
   }else if(key==='ArrowDown'&&dock)focus(dock.querySelector('button'));
-  else if(key==='ArrowUp')focus(active);
+  else if(key==='ArrowUp'||(standard && key==='ArrowLeft'))focus(active);
   return true;
+}
+
+export function usePlayerRemote(enabled,back,p,pageKey) {
+  useRemote(enabled,back,p.track?{
+    MediaPlayPause:p.togglePlay, MediaTrackNext:p.next, MediaTrackPrevious:p.prev,
+    MediaPlay:()=>{if(!p.playing)p.togglePlay();}, MediaPause:()=>{if(p.playing)p.togglePlay();}
+  }:{},pageKey);
 }
 
 export function useRemote(enabled, back, media, pageKey) {
@@ -206,7 +250,7 @@ export function useRemote(enabled, back, media, pageKey) {
       if(!box)return;
       if(box.contains(current) && !current.disabled && visible(current)){
         // A deferred shelf can become ready while its placeholder has focus.
-        if(current.matches('.vm-full .feed-slot:not([tabindex])'))focusFeed(current.querySelector('[data-feed-primary]:not(:disabled)'));
+        if(current.matches('.feed-slot:not([tabindex])'))focusFeed(current.querySelector('[data-feed-primary]:not(:disabled)'));
         return;
       }
       if(restoreFeed(box,anchor.current))return;
@@ -256,7 +300,7 @@ export function useRemote(enabled, back, media, pageKey) {
       }
       if (!directions.includes(key)) {
         if(!box.contains(el))return;
-        const extra=box.classList.contains('vm-full') && secondaryAction(el);
+        const extra=secondaryAction(el);
         if(extra && key==='ContextMenu'){
           e.preventDefault();
           if(!e.repeat)extra.click();
@@ -300,7 +344,7 @@ export function useRemote(enabled, back, media, pageKey) {
     let frame;
     const observer=new MutationObserver(()=>{
       const current=document.activeElement;
-      if(current!==document.body && !current.disabled && !current.matches('.vm-full .feed-slot:not([tabindex])') && root()?.contains(current))return;
+      if(current!==document.body && !current.disabled && !current.matches('.feed-slot:not([tabindex])') && root()?.contains(current))return;
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(restore);
     });
@@ -338,7 +382,7 @@ export function useRemote(enabled, back, media, pageKey) {
     const remember=e=>{
       if(!box.contains(e.target) || remoteRoot()!==box)return;
       if(pageKey==='home')anchor.current=feedAnchor(e.target);
-      if(e.target.closest('.vm-full nav'))history.current.delete(pageKey);
+      if(e.target.closest('nav'))history.current.delete(pageKey);
       else {
         if(history.current.size>=12)history.current.delete(history.current.keys().next().value);
         history.current.set(pageKey,e.target);
@@ -357,6 +401,7 @@ export function useRemote(enabled, back, media, pageKey) {
         if(rect.top<bounds.top || rect.bottom>bounds.bottom)focusFeed(selected);
       });
       resize.observe(home);
+      if(home.firstElementChild)resize.observe(home.firstElementChild);
       const cycle=home.querySelector('.discovery-cycle');
       if(cycle)resize.observe(cycle);
     }

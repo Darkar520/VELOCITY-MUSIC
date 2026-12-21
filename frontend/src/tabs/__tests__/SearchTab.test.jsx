@@ -24,6 +24,7 @@ const PARAMS = {
 };
 
 const song = {type:'song',id:'track-12345',title:'Flashing Lights',artist:'Kanye West'};
+const catalog = Array.from({length:60},(_,i)=>({...song,id:'catalog-'+i,title:'Song '+i,artist:'Artist '+(i%6)}));
 const playlist = {type:'playlist',playlistId:'PL123',title:'Lo mejor'};
 
 const result = {
@@ -180,19 +181,24 @@ it('opens a suggested entity directly',async()=>{
 it('creates a song mix from the chosen recording without playing, saving or mixing searches', async()=>{
   const goMix = vi.fn();
   let resolve;
-  const next = vi.spyOn(api,'upNext').mockReturnValueOnce(new Promise(r=>{resolve=r;}))
-    .mockResolvedValueOnce([{...song,id:'different',title:'New song'},song,song]);
+  const next = api.radio.mockReturnValueOnce(new Promise(r=>{resolve=r;}))
+    .mockResolvedValueOnce([{...song,id:'different',title:'New song'},song,song,...catalog]);
   const other = {...song,id:'different',title:'New song'};
   api.searchYtm.mockResolvedValueOnce({blocks:[song]}).mockResolvedValueOnce({blocks:[other]});
   render(<SearchTab {...props} goMix={goMix}/>);
   type(song.title);key('Enter');
-  await waitFor(()=>expect(next).toHaveBeenCalledWith(song.id,expect.any(AbortSignal)));
+  await waitFor(()=>expect(next).toHaveBeenCalledWith(song.id,100,expect.any(AbortSignal)));
   type(other.title);key('Enter');
   const open = await screen.findByRole('button',{name:'Abrir Mix de New song'});
-  expect(next.mock.calls[0][1].aborted).toBe(true);
+  expect(next.mock.calls[0][2].aborted).toBe(true);
   await act(async()=>resolve([{...song,id:'stale',title:'Too late'}]));
   fireEvent.click(open);
-  expect(goMix.mock.calls[0][0].tracks.map(t=>t.id)).toEqual([other.id,song.id]);
+  const ids=goMix.mock.calls[0][0].tracks.map(t=>t.id);
+  expect(ids[0]).toBe(other.id);
+  expect(ids).toHaveLength(50);
+  expect(new Set(ids).size).toBe(50);
+  expect(ids).toContain(song.id);
+  expect(ids).not.toContain('stale');
   expect(props.play).not.toHaveBeenCalled();
   expect(props.savePlaylist).not.toHaveBeenCalled();
 });
@@ -201,7 +207,7 @@ it('uses the title track when the catalog puts its album first',async()=>{
   const goMix = vi.fn();
   const titleTrack = {...song,id:'title-track',title:'Title Track'};
   const peer = {...song,id:'peer',title:'Another hit',artist:'Another artist'};
-  const next = vi.spyOn(api,'upNext').mockResolvedValueOnce([song,peer]);
+  const next = api.radio.mockResolvedValueOnce([song,peer,...catalog]);
   api.searchYtm.mockResolvedValueOnce({blocks:[
     {type:'top',entity:{type:'album',albumId:'MPRE_A',title:titleTrack.title,artist:song.artist},items:[]},
     song,titleTrack,
@@ -209,21 +215,27 @@ it('uses the title track when the catalog puts its album first',async()=>{
   render(<SearchTab {...props} goMix={goMix}/>);
   type(titleTrack.title);key('Enter');
   fireEvent.click(await screen.findByRole('button',{name:'Abrir Mix de Title Track'}));
-  expect(next).toHaveBeenCalledWith(titleTrack.id,expect.any(AbortSignal));
-  expect(goMix.mock.calls[0][0].tracks.map(t=>t.id)).toEqual([titleTrack.id,peer.id,song.id]);
+  expect(next).toHaveBeenCalledWith(titleTrack.id,100,expect.any(AbortSignal));
+  const ids=goMix.mock.calls[0][0].tracks.map(t=>t.id);
+  expect(ids[0]).toBe(titleTrack.id);
+  expect(ids).toHaveLength(50);
+  expect(ids).toEqual(expect.arrayContaining([peer.id,song.id]));
 });
 
 it('keeps the ranked artist queue and the generated list in the same order',async()=>{
   const goMix=vi.fn(), artistId='UC123';
-  const tracks=['First','Second','Third','Fourth'].map((title,i)=>({...song,title,artistId,id:'hit-'+i}));
+  const tracks=catalog.slice(0,50).map(({title},i)=>({...song,title,artistId,id:'hit-'+i}));
   api.searchYtm.mockResolvedValueOnce({rankedArtistId:artistId,blocks:[
-    {...result.blocks[0],items:tracks.slice(0,3)},tracks[3],{...song,artistId:'UCother'},
+    {...result.blocks[0],items:tracks.slice(0,3)},...tracks.slice(3),{...song,artistId:'UCother'},
   ]});
   render(<SearchTab {...props} goMix={goMix}/>);
   type('Kanye West');key('Enter');
-  fireEvent.click(await screen.findByRole('button',{name:'Abrir Esenciales de Kanye West'}));
+  const mixButton=(await screen.findByText('Esenciales de Kanye West')).closest('button');
+  expect(mixButton.getAttribute('aria-label')).toBe('Abrir Esenciales de Kanye West');
+  fireEvent.click(mixButton);
   const mix=goMix.mock.calls[0][0];
   expect(mix.playlistId).toBe('mix:search:artist:UC123');
+  expect(api.artist).not.toHaveBeenCalled();
   expect(mix.tracks.map(t=>t.id)).toEqual(tracks.map(t=>t.id));
   fireEvent.click(within(screen.getByRole('region',{name:'Resultado principal'})).getByRole('button',{name:'Reproducir'}));
   expect(props.play.mock.calls[0][1]).toEqual(tracks.map(t=>t.id));

@@ -1,8 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectSearchSeed,composeSeedMix,buildSeedMix,uniqueSongs,titleKey,rememberSearchSeed,rememberedSearchSeed} from '../frontend/src/feed/seededMix.js';
+import {selectSearchSeed,composeSeedMix,buildSeedMix,uniqueSongs,titleKey,rememberSearchSeed,rememberedSearchSeed,buildArtistMix,fullSelection,spaceArtists} from '../frontend/src/feed/seededMix.js';
 import {requestedRadioLength} from '../src/lib/radioCohesion.js';
 const seed={id:'seed',title:'Creep',artist:'Radiohead',artistId:'radiohead'};
+const recordings=(artist,n,start=0)=>Array.from({length:n},(_,i)=>({
+ artist,artistId:artist.toLowerCase(),title:artist+' track '+(start+i),id:artist+'-'+(start+i),
+}));
+test('artist mixes extend ranked hits through verified album credits and reject lookalikes',async()=>{
+ const item={artistId:'radiohead',title:'Radiohead'};
+ const own=recordings('Radiohead',50);
+ const other=recordings('Radiohead Tribute',55);
+ const initial=Object.freeze(own.slice(0,30));
+ const profile={artistId:item.artistId,topSongs:[...own.slice(0,40),...other],albums:[{albumId:'A'},{albumId:'B'}]};
+ const options={signal:new AbortController().signal,artist:async()=>profile,album:async albumId=>({
+   albumId,artistId:albumId==='A'?item.artistId:'other',
+   tracks:[{...own[1],title:own[1].title+' (Live)',id:'another'},...other,...own.slice(40)]
+ })};
+ assert.deepEqual(await buildArtistMix(item,initial,options),own);
+ assert.deepEqual(await buildArtistMix(item,initial,{...options,album:async()=>({albumId:'B',artistId:'other',tracks:own})}),[]);
+ const cancel=new AbortController();
+ await assert.rejects(buildArtistMix(item,initial,{...options,signal:cancel.signal,artist:async()=>{cancel.abort();return profile;}}),{name:'AbortError'});
+});
+
+test('generated mixes spread uneven groups and keep the original song first',()=>{
+ const a=recordings('Linkin Park',45),b=recordings('Evanescence',45);
+ const mixed=fullSelection([...a,...b],a[0]);
+ assert.equal(mixed.length,50);
+ assert.equal(mixed[0],a[0]);
+ assert.ok(mixed.every((t,i)=>i===0||t.artist!==mixed[i-1].artist));
+ const [first,...rest]=a;
+ const spread=spaceArtists([first,...rest,...b.slice(0,5)],true);
+ assert.equal(spread.length,50);
+ assert.equal(spread[0],first);
+ assert.deepEqual(spread.filter(t=>t.artist===first.artist),a);
+ assert.ok(spread.findLastIndex(t=>t.artist===b[0].artist)>35);
+});
+
+test('artist spacing achieves the minimum adjacent pairs across 50-track three-artist distributions',()=>{
+ const groups=['A','B','C'].map(a=>recordings(a,50));
+ for(let a=1;a<=50;a++)for(let b=0;b<=50-a;b++){
+   const c=50-a-b;
+   const input=[a,b,c].flatMap((n,i)=>groups[i].slice(0,n));
+   for(const fixed of [false,true]){
+     const list=spaceArtists(input,fixed);
+     const pairs=list.filter((song,i)=>song.artist===list[i-1]?.artist).length;
+     const otherSlots=fixed?50:51;
+     assert.equal(pairs,Math.max(0,2*a-51,2*b-otherSlots,2*c-otherSlots));
+     assert.equal(new Set(list).size,50);
+     if(fixed)assert.equal(list[0],input[0]);
+   }
+ }
+});
 const related=Array.from({length:70},(_,i)=>({id:'radio'+i,title:'Related song '+i,artist:['Radiohead','Muse','Placebo','The Smashing Pumpkins','Nirvana'][i%5]}));
 
 test('search resolves one recording and honors the actual selected recording over homonyms',()=>{
