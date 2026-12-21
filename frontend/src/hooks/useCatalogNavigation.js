@@ -147,7 +147,7 @@ export function useCatalogNavigation({
       }
       if(seed){
         const normalize=raw=>(raw||[]).map(normalizeTrack);
-        const result=await buildSeedMix(seed,{pool:ranked,prefs:onboardPrefs,signal:controller.signal,
+        const result=await buildSeedMix(seed,{pool:ranked,prefs:onboardPrefs,signal:controller.signal,preserveRadioOrder:true,
           radio:(...args)=>api.radio(...args).then(normalize),
           artist:(...args)=>api.artist(...args).then(d=>({...d,topSongs:normalize(d.topSongs)})),
           search:(...args)=>api.search(...args).then(normalize)});

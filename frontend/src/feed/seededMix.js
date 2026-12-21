@@ -121,7 +121,7 @@ export function fullSelection(tracks, first = null) {
   return out.length === MIX_MIN ? spaceArtists(out,!!first) : [];
 }
 
-export function composeSeedMix(seed, {radioTracks = [], pool = [], prefs} = {}) {
+export function composeSeedMix(seed, {radioTracks = [], pool = [], prefs, preserveRadioOrder=false} = {}) {
   if (!seed?.id) return [];
   const key = artistIdentity(seed.artist), song = titleKey(seed.title);
   const related = new Set(radioTracks.map(t => artistIdentity(t.artist)));
@@ -131,17 +131,18 @@ export function composeSeedMix(seed, {radioTracks = [], pool = [], prefs} = {}) 
   const radio = prepareMix(radioTracks.filter(eligible)).unique;
   // Preserve actual radio ordering ahead of broader genre-based completion.
   const primary = uniqueSongs([seed, ...radio]);
-  if (primary.length >= MIX_MIN) return fullSelection(primary,seed);
+  // The DJ uses the original radio rank as input to its own ordering.
+  if (primary.length >= MIX_MIN) return preserveRadioOrder ? primary.slice(0,MIX_MIN) : fullSelection(primary,seed);
   return fullSelection(prepareMix([...radio, ...local.filter(eligible)]).unique, seed);
 }
 
-export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, search, signal}) {
+export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, search, signal, preserveRadioOrder=false}) {
   const check = () => { if (signal?.aborted) throw Object.assign(new Error('cancelled'), {name:'AbortError'}); };
   check();
   let radioTracks = [];
   try { radioTracks = await radio(seed.id, 100, signal); } catch (e) { check(); }
   check();
-  let tracks = composeSeedMix(seed, {radioTracks, pool, prefs});
+  let tracks = composeSeedMix(seed, {radioTracks, pool, prefs, preserveRadioOrder});
   if (tracks.length === MIX_MIN) return {seed, tracks};
   let own = [];
   try {
@@ -152,7 +153,7 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
   }
   check();
   own = own.filter(t => artistIdentity(t.artist) === artistIdentity(seed.artist));
-  tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs});
+  tracks = composeSeedMix(seed, {radioTracks, pool:[...pool, ...own], prefs, preserveRadioOrder});
   // A sparse radio may request more recordings by its original artists.
   // Do not let those requests introduce unrelated artists at another hop.
   const allowed = new Set([seed, ...radioTracks].map(t=>artistIdentity(t?.artist)).filter(Boolean));
@@ -168,7 +169,7 @@ export async function buildSeedMix(seed, {pool = [], prefs, radio, artist, searc
       radioTracks = [...radioTracks, ...extra.filter(t=>allowed.has(artistIdentity(t?.artist)))];
     } catch (e) { check(); }
     check();
-    tracks = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs});
+    tracks = composeSeedMix(seed, {radioTracks, pool:[...pool,...own], prefs, preserveRadioOrder});
     if (tracks.length) break;
   }
   return {seed, tracks};
