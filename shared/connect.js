@@ -21,14 +21,23 @@ export function connectTrack(track) {
     durationSeconds:number(track.durationSeconds),cover:coverUrl(track.cover||track.artworkUrl)};
 }
 
+const radioMode=mode=>['all','popular','discover','deep-cuts'].includes(mode)?mode:'all';
+
 export function connectState(s,limit=12) {
   return {track:connectTrack(s?.track),playing:s?.playing===true,loading:s?.loading===true,
+    shuffle:s?.shuffle===true,repeat:s?.repeat===true,seed:connectTrack(s?.seed),mode:radioMode(s?.mode),collection:s?.collection===true,
     needsGesture:s?.needsGesture===true,time:number(s?.time),duration:number(s?.duration),
     volume:number(s?.volume,1),queue:Array.isArray(s?.queue)?s.queue.slice(0,limit).map(connectTrack).filter(Boolean):[]};
 }
 
 export function connectCommand(cmd) {
   const type=cmd?.type;
+  if(type==='queue') return {type};
+  if(['repeat','shuffle'].includes(type) && typeof cmd.value==='boolean') return {type,value:cmd.value};
+  if(['jump','remove','move'].includes(type) && typeof cmd.id==='string' && cmd.id.length<=180){
+    if(type!=='move') return {type,id:cmd.id};
+    if(typeof cmd.to==='string'&&cmd.to.length<=180) return {type,id:cmd.id,to:cmd.to};
+  }
   if (['pause','resume','next','previous','transfer'].includes(type)) return {type};
   if (['seek','volume'].includes(type) && Number.isFinite(cmd.value)) return {type,value:number(cmd.value,type==='volume'?1:86400)};
   if (type==='add' && connectTrack(cmd.track)) return {type,track:connectTrack(cmd.track)};
@@ -36,5 +45,5 @@ export function connectCommand(cmd) {
   const tracks=cmd.tracks.map(connectTrack);
   if(tracks.some(t=>!t)||!tracks.some(t=>t.id===cmd.id)) return null;
   return {type,tracks,id:cmd.id,position:number(cmd.position),radio:cmd.radio===true,
-    mode:['all','popular','discover','deep-cuts'].includes(cmd.mode)?cmd.mode:'all'};
+    mode:radioMode(cmd.mode),...(cmd.paused===true?{paused:true}:{}),...(cmd.seed?{seed:connectTrack(cmd.seed)}:{})};
 }

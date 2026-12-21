@@ -757,7 +757,12 @@ export function usePlaybackController(deps) {
     prefetchNext(t.id, initialQueue, qParam);
     // A temporary track is never the seed for extending the user's radio.
     if (opts.temporaryDownload) return;
-    if (opts.radio && (opts.newRadio || (autoplay && !repeat))) {
+    if (opts.radioSeed && initialQueue.length>1) {
+      // A transfer already carries its queue. Extending it here can reorder the next song.
+      radioRequestRef.current?.controller.abort();
+      radioRef.current=!!opts.radio;
+      radioSeedRef.current=opts.radio?opts.radioSeed:null;
+    } else if (opts.radio && (opts.newRadio || (autoplay && !repeat))) {
       radioRef.current = true;
       ensureRadioFull(t, initialQueue, { quick: opts.lightRadio, start: true, explicit: opts.newRadio, radioMode:opts.radioMode });
     } else if (!opts.keepMix) {
@@ -831,7 +836,8 @@ export function usePlaybackController(deps) {
     });
 
     // 1) Invalidar plays/seeks de la pista anterior (timeouts schedulePlay).
-    beginPlaybackStartMeasurement();
+    if(opts.paused)cancelPlaybackStartMeasurement();
+    else beginPlaybackStartMeasurement();
     ++playGenRef.current;
     signFailRef.current = { id: null, n: 0 };
     // Resetear contadores de error: una acción explícita del usuario (nuevo track)
@@ -857,11 +863,11 @@ export function usePlaybackController(deps) {
     bumpAudioEpoch(effectCtxRef.current);
 
     const visible = isDocumentVisible();
-    if (a && shouldFadeIn(visible)) { a.volume = 0; pendingFadeRef.current = true; }
+    if (a && !opts.paused && shouldFadeIn(visible)) { a.volume = 0; pendingFadeRef.current = true; }
     else { if (a) a.volume = vol; pendingFadeRef.current = false; }
     const initialQueue = list && list.length ? list : [t.id];
     if (!opts.keepMix && !opts.temporaryDownload) {
-      usePlayerStore.setState({station:newStation(account,t.id,initialQueue,opts)});
+      usePlayerStore.setState({station:newStation(account,opts.radioSeed||t.id,initialQueue,opts)});
     }
     temporaryDownloadRef.current = opts.temporaryDownload ? { id: t.id, queue: initialQueue } : null;
     setQueue(initialQueue);
@@ -880,11 +886,18 @@ export function usePlaybackController(deps) {
     automaticTrackRef.current = opts.automatic ? t.id : null;
     automaticTrailRef.current = opts.automatic ? opts.trail || [] : [];
     const resumeAt=Number.isFinite(opts.resumeAt) && opts.resumeAt>0 ? opts.resumeAt : 0;
-    dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play', ...(resumeAt ? {resumeAt} : {}) });
+    // Taking a paused session must not start a stream or register a play.
+    if(opts.paused){
+      radioRequestRef.current?.controller.abort();
+      radioRef.current=!!opts.radio;
+      radioSeedRef.current=opts.radio?opts.radioSeed||t.id:null;
+      dispatchAudio({type:'HYDRATE',trackId:t.id,position:resumeAt,urlFresh:false});
+    }
+    else dispatchAudio({ type: 'TRACK_SET', trackId: t.id, intent: 'play', ...(resumeAt ? {resumeAt} : {}) });
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
     setTime(resumeAt);
 
-    afterPlaySideEffects(t, initialQueue, qParam, opts);
+    if(!opts.paused)afterPlaySideEffects(t, initialQueue, qParam, opts);
 
     // A single path owns peek/sign/blob and STREAM_READY: TRACK_SET -> ensureStream.
   }, [

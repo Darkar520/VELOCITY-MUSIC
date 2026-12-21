@@ -18,6 +18,7 @@ function snapshot(limit=12) {
   const s=player.getState();
   const i=s.queue.indexOf(s.track?.id);
   return connectState({...s,loading:s.loadingAudio,needsGesture:s.getMachineState().pendingGestureResume,
+    seed:trackById(s.station?.seeds?.[0]),mode:s.station?.mode,collection:!!s.station?.collection,
     queue:s.queue.slice(i+1,i+1+limit).map(trackById)},limit);
 }
 
@@ -28,10 +29,26 @@ export function applyCommand(c, local) {
       const tracks=c.tracks.map(normalizeTrack);
       const track=tracks.find(t=>t.id===c.id);
       if(!track) return false;
-      local.play(track,tracks.map(t=>t.id),{restart:true,radio:c.radio,radioMode:c.mode,resumeAt:c.position});
+      const seed=c.seed && normalizeTrack(c.seed);
+      local.play(track,tracks.map(t=>t.id),{restart:true,radio:c.radio,radioMode:c.mode,resumeAt:c.position,
+        ...(seed?{radioSeed:seed.id}:{}),...(c.paused?{paused:true}:{})});
       return true;
     }
     case 'volume': local.setVol(c.value);return true;
+    case 'shuffle': local.setShuffle(c.value);return true;
+    case 'repeat': local.setRepeat(c.value);return true;
+    case 'queue': return true;
+    case 'jump':
+      if(!s.queue.includes(c.id)||!trackById(c.id))return false;
+      local.play(trackById(c.id),s.queue,{keepMix:true});return true;
+    case 'remove':
+      if(s.track?.id===c.id||!s.queue.includes(c.id))return false;
+      local.removeFromQueue(c.id);return true;
+    case 'move': {
+      const from=s.queue.indexOf(c.id),to=s.queue.indexOf(c.to);
+      if(from<0||to<0)return false;
+      local.reorderQueue(from,to);return true;
+    }
     case 'add': local.addToQueue(normalizeTrack(c.track).id);return true;
   }
   if(!s.track) return false;
@@ -71,7 +88,7 @@ function receive(kind, token, local, identify) {
     if(!ready||!alive()||update) return;
     if(s.track===prev.track && s.playing===prev.playing && s.loadingAudio===prev.loadingAudio &&
       s.mediaInterrupted===prev.mediaInterrupted && s.volume===prev.volume && s.queue===prev.queue &&
-      s.duration===prev.duration && Math.abs(s.time-prev.time)<1) return;
+      s.repeat===prev.repeat && s.shuffle===prev.shuffle && s.duration===prev.duration && Math.abs(s.time-prev.time)<1) return;
     update=setTimeout(()=>{
       update=null;
       if(alive()) publish().catch(()=>{});
@@ -89,11 +106,18 @@ function receive(kind, token, local, identify) {
         const {command,receipt}=await send('take');
         if(!alive()) return;
         if(command){
+          const before=player.getState();
+          const resume=before.playing || before.getMachineState().intent==='play';
           let accepted=false;
           try {accepted=applyCommand(command,local.current);} catch { /* reject invalid playback */ }
-          const transfer=command.type==='transfer';
-          await publish({receipt,accepted,...(transfer?{state:snapshot(499)}:{})});
-          if(accepted && command.type==='play') local.current.showToast('Control desde otro dispositivo');
+          const state=snapshot(command.type==='transfer'?499:12);
+          if(command.type==='transfer')state.resume=resume;
+          if(['queue','remove','move'].includes(command.type)){
+            const s=player.getState();
+            const start=Math.max(0,Math.min(s.queue.indexOf(s.track?.id),s.queue.length-500));
+            state.timeline=s.queue.slice(start,start+500).map(trackById).map(connectTrack).filter(Boolean);
+          }
+          await publish({receipt,accepted,state});
         }
       }else await publish();
       if(alive()) timer=setTimeout(listen,0);
@@ -113,7 +137,18 @@ function receive(kind, token, local, identify) {
   };
 }
 
-export function useConnect({screen,authed,backendDown, ...controls}) {
+function displayDevice(device,state=device.state){
+  const view=connectState(state);
+  if(view.track) {
+    const prior=trackById(view.track.id);
+    view.track=prior && prior.title===view.track.title && prior.artist===view.track.artist && prior.cover===view.track.cover
+      ? prior : normalizeTrack(view.track);
+  }
+  view.sampledAt=Date.now()-Math.min(15000,state.age||0);
+  return {...device,state:view};
+}
+
+export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
   const token=authed?getToken():null;
   const manual=useConnectionStore(s=>s.manualOffline);
   const online=!!token && !backendDown && !manual;
@@ -122,6 +157,7 @@ export function useConnect({screen,authed,backendDown, ...controls}) {
   const [open,setOpen]=useState(false);
   const [devices,setDevices]=useState([]);
   const [selected,select]=useState(null);
+  const [timeline,setTimeline]=useState(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [receiverId,identify]=useState('');
@@ -165,7 +201,7 @@ export function useConnect({screen,authed,backendDown, ...controls}) {
         if(ctrl.signal.aborted || version!==sequence.current) return;
         setDevices(result.devices);
         const device=result.devices.find(d=>d.id===target);
-        if(device) select(device);
+        if(device) select(displayDevice(device));
         setError(target&&!device?'Pantalla desconectada':'');
       }catch{if(!ctrl.signal.aborted){setDevices([]);setError('No se pudo consultar las pantallas');}}
       finally{
@@ -181,10 +217,12 @@ export function useConnect({screen,authed,backendDown, ...controls}) {
     if(!device||!online||ctrl?.signal.aborted||locked.current) return false;
     locked.current=true;setBusy(true);sequence.current++;
     try{
-      const {state}=await request({action:'command',target:device.id,command},ctrl.signal);
+      const {state,timeline:items}=await request({action:'command',target:device.id,command},ctrl.signal);
       if(ctrl.signal.aborted || token!==getToken()) return false;
       sequence.current++;
-      select({...device,state});setError('');
+      if(items) setTimeline(items.map(normalizeTrack));
+      select(displayDevice(device,state));setError('');
+      if(state.needsGesture)local.current.showToast('Pulsa OK en la pantalla para activar el sonido');
       return state;
     }catch(err){
       if(!ctrl.signal.aborted) {
@@ -197,25 +235,56 @@ export function useConnect({screen,authed,backendDown, ...controls}) {
     }
   },[online,token]);
 
+  const kind=selected?.kind;
+  const preview=selected?.state?.queue?.map(t=>t.id).join(',');
+  const queueKey=showQueue && target && selected.state.track?.id;
+  useEffect(()=>{
+    setTimeline(null);
+    if(!queueKey || !online) return;
+    let timer;
+    function read(){
+      if(locked.current)timer=setTimeout(read,150);
+      else send({id:target,kind},{type:'queue'});
+    }
+    timer=setTimeout(read,150);
+    return ()=>clearTimeout(timer);
+  },[target,kind,queueKey,preview,online,send]);
+
+  function continuation(state,paused){
+    return {type:'play',tracks:[state.track,...state.queue],id:state.track.id,position:state.time,
+      paused,radio:!!state.seed&&!state.collection,seed:state.seed,mode:state.mode};
+  }
+  function detach(){
+    if(locked.current)return;
+    // Without a confirmed stop the other device may still be audible.
+    const state=selected?.state;
+    if(state?.track) applyCommand(continuation(state,true),local.current);
+    select(null);setOpen(false);setError('');
+  }
   async function choose(device) {
     if(locked.current || (device && !online)) return;
     const s=player.getState();
-    const moving=selected?.state?.playing && !error && device?.id!==target;
+    if(!device && (error||!online)){detach();return;}
+    const moving=selected?.state?.track && device?.id!==target;
     const from=moving?await send(selected,{type:'transfer'}):null;
     if(moving && !from) return;
-    const cmd=from?.track?{type:'play',tracks:[from.track,...from.queue],id:from.track.id,position:from.time}:null;
+    const cmd=from?.track?continuation(from,!(from.resume??selected.state.playing)):null;
     if(!device){
       if(cmd) applyCommand(cmd,local.current);
       select(null);
     }else if(device.id!==target){
       if(cmd){
         if(!await send(device,cmd)) return;
-      }else if(!selected && s.track && (s.playing||s.getMachineState().intent==='play')){
-        const current=playCommand(s.track,s.queue,{},s.time);
-        local.current.togglePlay();
+      }else if(!selected && s.track && (!device.state.track||s.playing||s.getMachineState().intent==='play')){
+        const current=playCommand(s.track,s.queue,{radio:s.station&&!s.station.collection,radioMode:s.station?.mode},s.time);
+        current.seed=connectTrack(trackById(s.station?.seeds?.[0]));
+        current.paused=!(s.playing||s.getMachineState().intent==='play');
+        if(!current.paused)local.current.togglePlay();
         if(!await send(device,current)) return;
-      }else select({...device,state:connectState(device.state)});
-      s.setExpanded(false);
+      }else {
+        select(displayDevice(device));
+        if(!device.state.track)s.setExpanded(false);
+      }
     }
     setOpen(false);setError('');
   }
@@ -228,7 +297,11 @@ export function useConnect({screen,authed,backendDown, ...controls}) {
       try{localStorage.setItem('velocity.receiver',enabled?'off':'on');}catch{ /* in memory */ }
       setEnabled(!enabled);
     },
-    detach:()=>{if(!locked.current){select(null);setOpen(false);setError('');}},
+    detach,
+    timeline,
+    remove:id=>selected?send(selected,{type:'remove',id}):local.current.removeFromQueueToast(id),
+    jump:id=>send(selected,{type:'jump',id}),
+    move:(id,to)=>send(selected,{type:'move',id,to}),
     command:(type,value)=>send(selected,{type,value}),
     play:routedPlay,
     add:id=>selected?send(selected,{type:'add',track:connectTrack(trackById(id))}):local.current.addToQueue(id)};

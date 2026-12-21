@@ -137,6 +137,7 @@ export const ProfileTab = React.memo(function ProfileTab({
         </div>
       </div>
 
+      {isGuest && <button className="vm-signin" onClick={onLogout}>Iniciar sesión</button>}
       {avatarPicker && createPortal(
         <>
           <div onClick={() => setAvatarPicker(false)} style={{ position:'fixed', inset:0, background:'#04060acc', backdropFilter:'blur(10px)', WebkitBackdropFilter:'blur(10px)', zIndex:130 }} />

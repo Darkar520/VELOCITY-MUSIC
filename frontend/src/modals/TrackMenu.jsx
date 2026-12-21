@@ -65,7 +65,7 @@ export function TrackMenu({ trackId, onClose, T, play, backendDown, addToTarget,
   return (
     <>
       <div onClick={onClose} style={{ position:'fixed', inset:0, background:'#04060acc', backdropFilter:'blur(8px)', WebkitBackdropFilter:'blur(8px)', zIndex:130 }} />
-      <div className="fade-up" style={{ position:'fixed', left:0, right:0, bottom:0, margin:'0 auto', width:'100%', maxWidth:460, maxHeight:'85dvh', overflowY:'auto', background:'linear-gradient(180deg, var(--surf-1), var(--surf-0))', border:'1px solid var(--line)', borderRadius:'26px 26px 0 0', padding:'10px 16px calc(env(safe-area-inset-bottom, 16px) + 18px)', zIndex:131, boxShadow:'0 -30px 80px #000d' }}>
+      <div role="dialog" aria-modal="true" aria-label="Opciones de canción" className="fade-up" style={{ position:'fixed', left:0, right:0, bottom:0, margin:'0 auto', width:'100%', maxWidth:460, maxHeight:'85dvh', overflowY:'auto', background:'linear-gradient(180deg, var(--surf-1), var(--surf-0))', border:'1px solid var(--line)', borderRadius:'26px 26px 0 0', padding:'10px 16px calc(env(safe-area-inset-bottom, 16px) + 18px)', zIndex:131, boxShadow:'0 -30px 80px #000d' }}>
         <div style={{ width:40, height:4, borderRadius:99, background:'var(--surf-2)', margin:'6px auto 12px' }} />
         <div style={{ display:'flex', alignItems:'center', gap:13, padding:'4px 6px 14px', borderBottom:'1px solid var(--line-soft)', marginBottom:8 }}>
           <CoverImg src={tk.cover} alt="" radius={12} style={{ width:52, height:52, flexShrink:0 }} />

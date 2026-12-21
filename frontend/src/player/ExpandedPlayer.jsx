@@ -1,8 +1,8 @@
 import {ProgressBar} from './ProgressBar.jsx';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { api } from '../api.js';
-import * as offline from '../offline.js';
-import { fmt, hex2rgba, grad, hiResCover, dedupeByTitle, capPerArtist, slimTrack, parseLRC, lyricsOverlapRatio, plainFromSyncedLines, tintedVars } from '../helpers.js';
+import {useTrackLyrics} from './useTrackLyrics.js';
+import {useScreenTime} from '../connect/usePlayerView.js';
+import { fmt, hex2rgba, grad, hiResCover, dedupeByTitle, capPerArtist, slimTrack, tintedVars } from '../helpers.js';
 import { usePersisted, useViewport, useHSwipe, usePageVisible } from '../hooks.js';
 import { FALLBACK_COVER } from '../constants.js';
 import { Icon } from '../Icons.jsx';
@@ -12,7 +12,7 @@ import { usePlayerStore } from '../store/playerStore.js';
 import { CoverSwipe } from './CoverSwipe.jsx';
 import { DeviceChip } from './DeviceChip.jsx';
 import './lyrics.css';
-import { translateRecord } from '../lyricsTranslation.js';
+
 
 export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
   const {open,track,desktop,compact,glow,T,onClose} = props;
@@ -53,7 +53,7 @@ export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
     boxSizing:'border-box', touchAction:'pan-y',
   };
   return (
-      <div data-art-accent={T.ambient ? T.accent : ''} role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
+      <div data-screen-player={props.displayMode||undefined} data-art-accent={T.ambient ? T.accent : ''} role="dialog" aria-label="Reproductor ampliado" aria-modal="true" aria-hidden={!open} inert={open?undefined:''} onTransitionEnd={finishClose} style={panelStyle} onTouchStart={!desktop ? onPanelTouchStart : undefined} onTouchEnd={!desktop ? onPanelTouchEnd : undefined}>
         {(open || retained) && <>
           <div key={T.ambient || T.accent} className="player-ambient" aria-hidden="true" style={{
             background:`radial-gradient(105% 78% at 82% 88%, ${ambientRgba(glowF * (T.colorGlow > 1 ? .32 : .23))}, transparent 85%)`,
@@ -64,17 +64,16 @@ export const ExpandedPlayer = React.memo(function ExpandedPlayer(props) {
   );
 });
 
-function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: timeProp, dur, seek,
+function PlayerContent({ displayMode, lyricsCache, onArtworkReady, glowF, ambientRgba, open, onClose, track, playing, togglePlay, next, prev, time: localTime, sample, dur, seek,
   vol, setVol, shuffle, setShuffle, repeat, setRepeat, faved, toggleFav, T, quality, desktop, onAdd, onMenu, loadingAudio, onQueue, outputs, sinkId, setOutput, lyricOffset = 0, setLyricOffset, audioRef, nextCover, prevCover, inLibrary = false }) {
   const [showLyrics, setShowLyrics] = useState(false);
   const [translationOn, setTranslationOn] = usePersisted('velocity.lyricsTranslation', false);
-  const cachedLyrics = lyricsCache.get(track.id);
-  const [translationState, setTranslationState] = useState(() =>
-    cachedLyrics?.translations.get(cachedLyrics.language) ?? { status:'idle' });
+  const {lyricState,translationState,translationStatus}=useTrackLyrics(track,open,lyricsCache,inLibrary);
+  const timeProp=useScreenTime(sample,localTime);
   const pageVisible = usePageVisible();
   // iOS no permite controlar el volumen por software (solo botones físicos).
-  const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
-  const [lyricState, setLyricState] = useState(() => cachedLyrics?.lyrics ?? { status:'idle', synced:[], plain:[] });
+  const isIOS = !sample && typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent);
+
   const lyricBoxRef = useRef(null);
   const [lyricViewportHeight, setLyricViewportHeight] = useState(0);
   // Only changes to the current line should repaint lyrics or album art.
@@ -122,147 +121,7 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
     if (open) setShowLyrics(false);
   }, [open, desktop, track?.id]);
 
-  // Cargar letra SIEMPRE que el player esté abierto (no solo al tab Letra).
-  // Un solo flujo ordenado: offline → sync (correcta) → plain. Sin carreras.
-  useEffect(() => {
-    if (!open || !track?.id) return;
-    let cancel = false;
-    const trackId = track.id;
-    const hit = lyricsCache.get(trackId);
-    if (hit) {
-      lyricsCache.delete(trackId);
-      lyricsCache.set(trackId,hit);
-      setLyricState(hit.lyrics);
-      return;
-    }
-    setLyricState({ status: 'loading', synced: [], plain: [] });
 
-    const base = {
-      artist: track.artist || '',
-      title: track.title || '',
-      album: track.album,
-      duration: track.durationSeconds,
-      id: track.id,
-    };
-
-    const toPlainLines = (text) =>
-      String(text || '')
-        .split(/\r?\n/)
-        .filter((l, i, a) => l || (i > 0 && i < a.length - 1));
-
-    const commit = (d) => {
-      if (cancel || !d) return;
-      const synced = parseLRC(d.synced);
-      const fromSync = synced.length ? plainFromSyncedLines(synced) : '';
-      const plainText = d.plain || fromSync || '';
-      const plain = toPlainLines(plainText);
-      if (!synced.length && plain.filter((l) => l.trim()).length < 2) {
-        setLyricState({ status: 'none', synced: [], plain: [] });
-        return;
-      }
-      const lyrics = {
-        status: 'ok',
-        synced,
-        plain: plain.length ? plain : toPlainLines(fromSync),
-        source: d.source || 'api',
-      };
-      lyricsCache.delete(trackId);
-      lyricsCache.set(trackId,{lyrics,translations:new Map()});
-      if (lyricsCache.size>5) lyricsCache.delete(lyricsCache.keys().next().value);
-      setLyricState(lyrics);
-      // Guardar letras para offline siempre que estén disponibles
-      if (synced.length || plain.length) {
-        offline.saveLyrics(trackId, {
-          synced: d.synced || null,
-          plain: plainText || plain.join('\n'),
-          source: d.source,
-        }).catch(() => {});
-      }
-    };
-
-    (async () => {
-      try {
-        const cached = await offline.getLyrics(trackId).catch(() => null);
-        if (cancel) return;
-        if (cached && (cached.synced || cached.plain)) {
-          commit({
-            synced: cached.synced,
-            plain: cached.plain,
-            source: cached.source || 'offline',
-          });
-          if (cached.synced && parseLRC(cached.synced).length >= 4) return;
-        }
-
-        let d = await api.lyrics({ ...base, sync: true }).catch(() => null);
-        if (cancel) return;
-        if (d?.synced && parseLRC(d.synced).length) {
-          if (cached?.plain && String(cached.plain).trim().length > 40) {
-            const sp = plainFromSyncedLines(parseLRC(d.synced));
-            if (lyricsOverlapRatio(cached.plain, sp || d.plain || '') < 0.3) {
-              commit({ synced: null, plain: cached.plain, source: cached.source || 'offline' });
-              return;
-            }
-          }
-          commit(d);
-          return;
-        }
-
-        d = d?.plain ? d : await api.lyrics(base).catch(() => null);
-        if (cancel) return;
-        if (d && (d.synced || d.plain)) {
-          commit(d);
-          return;
-        }
-        if (!cancel && !cached?.synced && !cached?.plain) setLyricState({ status: 'none', synced: [], plain: [] });
-      } catch {
-        if (!cancel) setLyricState({ status: 'none', synced: [], plain: [] });
-      }
-    })();
-
-    return () => { cancel = true; };
-  }, [open, track?.id, track?.artist, track?.title, inLibrary]);
-
-  const translationKey = JSON.stringify((lyricState.synced.length ? lyricState.synced.map(line => line.text) : lyricState.plain));
-  useEffect(() => {
-    if (!open || lyricState.status !== 'ok' || !track?.id) return;
-    const entry = lyricsCache.get(track.id);
-    if (entry?.lyrics !== lyricState) return;
-    const saved = entry.translations.get(entry.language);
-    if (saved?.sourceText === translationKey) {
-      setTranslationState(saved);
-      return;
-    }
-    setTranslationState({ status: 'idle' });
-    let cancelled = false;
-    const controller = new AbortController();
-    (async () => {
-      const existing = await offline.getLyrics(track.id).catch(() => null);
-      // Use the displayed text as the authority, including when sync data improved.
-      const record = { plain: lyricState.plain.join('\n'), synced: lyricState.synced.map(line => `[${Math.floor(line.t / 60)}:${(line.t % 60).toFixed(3)}]${line.text}`).join('\n'), translation: existing?.translation };
-      if (cancelled) return;
-      setTranslationState({ status: 'loading' });
-      try {
-        const translation = await translateRecord(record, api, controller.signal);
-        if (cancelled) return;
-        // The translation service chooses the target from the source text.
-        if (translation.status==='ready' && !translation.upgradePending) {
-          entry.language=translation.targetLanguage;
-          entry.translations.set(entry.language,translation);
-        }
-        setTranslationState(translation);
-        await offline.saveLyrics(track.id, { translation });
-      } catch {
-        if (!cancelled) setTranslationState({ status: 'unavailable' });
-      }
-    })();
-    return () => { cancelled = true; controller.abort(); };
-  }, [open, track?.id, lyricState, translationKey, lyricsCache]);
-
-  const translationStatus = translationState.status === 'ready'
-    ? `Traducción automática · ${translationState.targetLanguage === 'es' ? 'Español' : 'English'}`
-    : translationState.status === 'loading' || translationState.status === 'idle' ? 'Preparando traducción…'
-      : translationState.status === 'unsupported' ? 'Traducción disponible para letras en inglés y español.'
-        : 'Traducción temporalmente no disponible.';
   const translatedLine = index => translationOn && translationState.status === 'ready' && translationState.lines?.[index]
     ? <div lang={translationState.targetLanguage} style={{ fontSize: desktop ? 15 : 12.5, fontWeight: 500, color: T.accent, lineHeight: 1.55, marginTop: 5 }}>{translationState.lines[index]}</div> : null;
   const lyricSyncControls = lyricState.status === 'ok' && lyricState.synced.length > 0 && setLyricOffset && (
@@ -299,7 +158,7 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
   // por ancho (80vw), así que en apaisado o en pantallas bajas desbordaba y
   // empujaba los controles fuera de la vista. El término 46vh lo impide sin
   // reducir el tamaño en vertical, que es el caso habitual.
-  const art = desktop ? 'clamp(170px, 32vh, 300px)' : 'min(80vw, 46vh, 360px)';
+  const art = displayMode ? 'var(--screen-art)' : desktop ? 'clamp(170px, 32vh, 300px)' : 'min(80vw, 46vh, 360px)';
   // Keep the icon itself sharp. Small local shadows follow the selected glow
   // without sampling a blur behind each control on every animation frame.
   const circle = (size, active = false) => ({
@@ -316,7 +175,7 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
   } : minor;
   const playSize = desktop ? 60 : 64;
   const transport = (
-    <div style={{display:'flex',alignItems:'center',flexShrink:0,justifyContent:desktop?'center':'space-between',
+    <div className="player-controls" style={{display:'flex',alignItems:'center',flexShrink:0,justifyContent:desktop?'center':'space-between',
       gap:desktop?12:0,marginBottom:desktop?0:18}}>
       <button aria-label="Aleatorio" aria-pressed={!!shuffle} onClick={() => setShuffle(s=>!s)} className="btn-tap" style={mode(shuffle)}>
         <Icon.Shuf c={shuffle ? T.accent : 'var(--txt-1)'} sz={19} />
@@ -429,8 +288,8 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
 
   return (
     <>
-        {!desktop && <div style={{ width:44, height:5, borderRadius:99, background:'var(--surf-2)', margin:'0 auto 12px', flexShrink:0 }} />}
-        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexShrink:0 }}>
+        {!desktop && !displayMode && <div style={{ width:44, height:5, borderRadius:99, background:'var(--surf-2)', margin:'0 auto 12px', flexShrink:0 }} />}
+        <div className="player-origin" style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, flexShrink:0 }}>
           <button aria-label="Cerrar" onClick={onClose} className="btn-tap" style={circle(38)}><Icon.ChevD c="var(--txt-1)" sz={18} /></button>
           <div style={{ textAlign:'center', flex:1, minWidth:0 }}>
             <div style={{ fontSize:9, fontWeight:900, letterSpacing:3, color:'var(--txt-2)', textTransform:'uppercase' }}>Reproduciendo desde</div>
@@ -441,7 +300,7 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
 
         <div className={`lyrics-toolbar lyrics-toolbar--mobile${showLyrics ? ' lyrics-toolbar--active' : ''}`} style={{ '--lyrics-accent': T.accent, '--lyrics-gradient': grad(T) }}>
           {showLyrics ? <>
-            <button type="button" aria-label="Mostrar portada" title="Mostrar portada" onClick={() => setShowLyrics(false)} className="lyrics-cover-button"><Icon.Play c="var(--txt-2)" sz={13} /></button>
+            <button type="button" aria-label="Mostrar portada" data-first={displayMode?true:undefined} title="Mostrar portada" onClick={() => setShowLyrics(false)} className="lyrics-cover-button"><Icon.Play c="var(--txt-2)" sz={13} /></button>
             <div className="lyrics-heading lyrics-heading--mobile"><Icon.Mic c={T.accent} sz={14} /><span>Letra</span></div>
             <div className="lyrics-toolbar-actions">
               {translationToggle}
@@ -449,20 +308,20 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
             </div>
           </> : <div className="lyrics-mode-tabs" role="group" aria-label="Vista del reproductor">
             <button type="button" aria-pressed="true" onClick={() => setShowLyrics(false)} className="lyrics-mode-tab"><Icon.Play c="#04060a" sz={13} />Portada</button>
-            <button type="button" aria-pressed="false" onClick={() => setShowLyrics(true)} className="lyrics-mode-tab"><Icon.Mic c="var(--txt-2)" sz={14} />Letra</button>
+            <button type="button" data-first={displayMode?true:undefined} aria-pressed="false" onClick={() => setShowLyrics(true)} className="lyrics-mode-tab"><Icon.Mic c="var(--txt-2)" sz={14} />{displayMode?'Letras':'Letra'}</button>
           </div>}
         </div>
 
         {!showLyrics ? (
           <CoverSwipe onArtworkReady={onArtworkReady} next={next} prev={prev} playing={playing} glowF={glowF} ambientRgba={ambientRgba} art={art} track={track} loadingAudio={loadingAudio} nextCover={nextCover} prevCover={prevCover} />
         ) : (
-          <div ref={lyricBoxRef} className="lyrics-scroll lyrics-scroll--mobile" style={{ height:art, marginBottom:22, flexShrink:0 }}>
+          <div ref={lyricBoxRef} tabIndex={displayMode?0:undefined} aria-label={displayMode?'Letra de la canción':undefined} className="lyrics-scroll lyrics-scroll--mobile" style={{ height:art, marginBottom:22, flexShrink:0 }}>
             {lyricState.status === 'loading' && <div className="lyrics-empty-state"><Spinner c={T.accent} sz={22} /><span>Buscando letra…</span></div>}
             {lyricState.status === 'none' && <div className="lyrics-empty-state">Letra no disponible para esta pista.</div>}
             {lyricState.status === 'ok' && lyricState.synced.length > 0 && (<>
               <div className="lyrics-centering-spacer" style={{ height: lyricViewportHeight / 2 }} aria-hidden="true" />
               {lyricState.synced.map((l, i) => (
-                <div key={i} data-li={i} style={{ fontSize: i===activeLyric ? 17 : 14.5, fontWeight: i===activeLyric ? 800 : 600, color: i===activeLyric ? '#fff' : (i < activeLyric ? 'var(--txt-2)' : 'var(--txt-1)'), margin:'9px 0', lineHeight:1.4, transition:'all .25s ease' }}>{l.text || '♪'}{translatedLine(i)}</div>
+                <div key={i} data-li={i} onClick={displayMode?()=>seek(Math.max(0,l.t-lyricOffset)):undefined} style={{ fontSize: i===activeLyric ? 17 : 14.5, fontWeight: i===activeLyric ? 800 : 600, color: i===activeLyric ? '#fff' : (i < activeLyric ? 'var(--txt-2)' : 'var(--txt-1)'), margin:'9px 0', lineHeight:1.4, transition:'all .25s ease' }}>{l.text || '♪'}{translatedLine(i)}</div>
               ))}
               <div style={{ fontSize:9.5, color:'var(--txt-3)', marginTop:8 }}>Letra sincronizada · {lyricState.source}</div>
               <div className="lyrics-centering-spacer" style={{ height: lyricViewportHeight / 2 }} aria-hidden="true" />
@@ -476,7 +335,7 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
 
         {/* Título + acciones: apilado con aire (S1) para que en pantallas bajas no
             se peguen al progress. */}
-        <div style={{ display:'flex', flexDirection:'column', marginBottom:18, flexShrink:0 }}>
+        <div className="player-title" style={{ display:'flex', flexDirection:'column', marginBottom:18, flexShrink:0 }}>
           <div style={{ minWidth:0, textAlign:'center' }}>
             <div style={{ fontSize:21, fontWeight:900, color:'var(--txt-0)', letterSpacing:-.5, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{track.title}</div>
             <div style={{ fontSize:13, color:T.accent, marginTop:5, fontWeight:700 }}>{track.artist}</div>
@@ -499,7 +358,7 @@ function PlayerContent({ lyricsCache, onArtworkReady, glowF, ambientRgba, open, 
           {!isIOS && <span style={{ fontSize:10, color:'var(--txt-2)', fontFamily:'monospace', fontWeight:700, width:34, textAlign:'right' }}>{Math.round(vol*100)}%</span>}
         </div>
 
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:10, marginTop:12, flexShrink:0 }}>
+        <div className="player-output" style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:10, marginTop:12, flexShrink:0 }}>
           <DeviceChip outputs={outputs} sinkId={sinkId} setOutput={setOutput} T={T} />
           <button aria-label="Cola de reproducción" onClick={onQueue} className="press" style={{ display:'flex', alignItems:'center', gap:8, background:'var(--surf-1)', border:'1px solid var(--line-soft)', borderRadius:99, padding:'8px 14px', cursor:'pointer', color:'var(--txt-1)', fontSize:11.5, fontWeight:700 }}>
             <Icon.Queue c={T.accent} sz={16} /> En cola

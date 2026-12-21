@@ -16,7 +16,7 @@ export const PlayerBar = React.memo(function PlayerBar({
   next, prev, time: timeProp, dur: durProp, seek: seekProp,
   vol: volProp, setVol: setVolProp, shuffle: shuffleProp, setShuffle: setShuffleProp,
   repeat: repeatProp, setRepeat: setRepeatProp, faved, toggleFav, T,
-  onExpand, onMenu, loadingAudio: loadingAudioProp, onQueue, onArtworkReady,
+  onExpand, onMenu, loadingAudio: loadingAudioProp, onQueue, onArtworkReady, sample,
 }) {
   const sTrack = usePlayerStore((s) => s.track);
   const sPlaying = usePlayerStore((s) => s.playing);
@@ -31,7 +31,7 @@ export const PlayerBar = React.memo(function PlayerBar({
   const sSetShuffle = usePlayerStore((s) => s.setShuffle);
   const sSetRepeat = usePlayerStore((s) => s.setRepeat);
 
-  const track = trackProp ?? sTrack;
+  const track = sample ? trackProp : trackProp ?? sTrack;
   const playing = playingProp ?? sPlaying;
   const dur = durProp ?? sDur;
   const vol = volProp ?? sVol;
@@ -76,7 +76,7 @@ export const PlayerBar = React.memo(function PlayerBar({
           <button aria-label="Siguiente" onClick={next} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer' }}><Icon.Next c="var(--txt-0)" sz={20} /></button>
           <button aria-label="Repetir" onClick={() => setRepeat(!repeat)} className="btn-tap" style={{ background:'none', border:'none', cursor:'pointer', opacity: repeat?1:.32 }}><Icon.Rep c={repeat?T.accent:'var(--txt-1)'} sz={16} /></button>
         </div>
-        <ProgressBar T={T} time={timeProp} dur={dur} seek={seek}/>
+        <ProgressBar T={T} time={timeProp} dur={dur} seek={seek} sample={sample}/>
       </div>
       <div style={{ display:'flex', alignItems:'center', gap:10, justifyContent:'flex-end' }}>
         <button aria-label="Cola" onClick={onQueue} className="press" style={{ background:'none', border:'none', cursor:'pointer', padding:4 }}><Icon.Queue c="var(--txt-2)" sz={18} /></button>

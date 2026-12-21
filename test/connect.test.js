@@ -65,8 +65,10 @@ test('transfer returns the actual upcoming queue, regular polling only returns a
   await post(tv);
   const {receipt}=await post({action:'take',key});
   const queue=Array.from({length:55},(_,i)=>({...track,id:'track'+i}));
-  await post({action:'publish',revision:1,key,receipt,accepted:true,state:{track,queue}});
-  assert.equal((await done).state.queue.length,55);
+  await post({action:'publish',revision:1,key,receipt,accepted:true,state:{track,queue,resume:true}});
+  const result=await done;
+  assert.equal(result.state.resume,true);
+  assert.equal(result.state.queue.length,55);
   assert.equal((await post({action:'list',target:id})).devices[0].state.queue.length,12);
 });
 
@@ -106,4 +108,23 @@ test('rejects invalid tracks and commands and strips private player fields',()=>
   assert.equal(connectCommand({type:'play',tracks:[track],id:'missing'}),null);
   assert.equal(connectCommand({type:'play',tracks:Array(501).fill(track),id:track.id}),null);
   assert.equal(connectCommand({type:'logout'}),null);
+});
+
+test('only an explicit queue request returns a sanitized timeline for the same account',async t=>{
+  const {post,order,id}=await setup(t);
+  await post({action:'command',target:id,command:{type:'queue'}},'b/phone',404);
+  const done=order('queue');
+  await post(tv);
+  const {receipt}=await post({action:'take',key});
+  const timeline=[{...track,url:'private',token:'private'},null];
+  await post({action:'publish',revision:1,key,receipt,accepted:true,state:{track,timeline}});
+  const result=await done;
+  assert.equal(result.timeline.length,1);
+  assert.doesNotMatch(JSON.stringify(result),/private/);
+  const state=(await post({action:'list',target:id})).devices[0].state;
+  assert.equal(state.timeline,undefined);
+  assert.ok(state.age>=0);
+  assert.equal(connectCommand({type:'repeat',value:'true'}),null);
+  assert.equal(connectCommand({type:'shuffle',value:2}),null);
+  assert.deepEqual(connectCommand({type:'shuffle',value:false}),{type:'shuffle',value:false});
 });
