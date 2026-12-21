@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.53.1",
+      "size": 1293398,
+      "sha256": "61fe244820f35b05fc2d4f7db5159feeb7605d6b9fa64b9d3e048b56f0b9024c",
+      "native": "40c87d7b64d092d5a4bdc427971ff9721166802b0fc76942eb819625d6397430",
+      "notes": [
+        "Inicia tu radio personalizada desde Inicio con un toque.",
+        "Explora mezclas de 50 canciones con más variedad de artistas y listas de Esenciales ampliadas.",
+        "Usa la misma interfaz en móvil y televisor y desplázate desde los márgenes de Inicio y Buscar."
+      ]
+    },
+    {
       "version": "3.50.0",
       "size": 1272918,
       "sha256": "8e0974af42c21c87f823fa7b7a01ad0ff55e88a3bc61dae90d2f71440baab29e",

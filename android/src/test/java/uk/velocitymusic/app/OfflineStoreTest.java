@@ -58,9 +58,18 @@ public class OfflineStoreTest {
             synchronized (store) {
                 store.put("a",0,1,1,sha(data),"",data);
                 sources.put("a",null);
+                // notifyAll also briefly blocks the loader on Sources. Only a
+                // snapshot waiting on our disk monitor exercises this regression.
+                Thread loader = worker.get();
                 long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-                while (worker.get().getState() != Thread.State.BLOCKED && System.nanoTime() < end) Thread.sleep(5);
-                assertEquals(Thread.State.BLOCKED, worker.get().getState());
+                while (true) {
+                    StackTraceElement[] stack = loader.getStackTrace();
+                    if (stack.length > 0 && stack[0].getClassName().equals(OfflineStore.class.getName())
+                            && stack[0].getMethodName().equals("has")
+                            && loader.getState() == Thread.State.BLOCKED) break;
+                    if (System.nanoTime() >= end) fail("Loader did not block on OfflineStore.has: " + Arrays.toString(stack));
+                    Thread.sleep(5);
+                }
                 Future<String> main = threads.submit(() -> { sources.put("b","fresh"); return sources.get("b"); });
                 assertEquals("fresh", main.get(2, TimeUnit.SECONDS));
             }

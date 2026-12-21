@@ -6,7 +6,11 @@ La aplicación `uk.velocitymusic.app` abre la versión web de Velocity por HTTPS
 
 Desde la versión 3.50.0, el APK incluye la categoría de inicio de Android TV y el banner de 320 × 180. Instala la actualización sobre la misma aplicación para conservar su biblioteca. El menú de aplicaciones y la fila de favoritos del televisor son independientes. El usuario puede fijar Velocity en favoritos si su lanzador lo permite.
 
-La aplicación detecta televisores y sistemas Android de automóvil compatibles. Las pantallas Android genéricas se configuran en **Perfil → Modo de pantalla**. En el navegador, abre [Televisor](https://velocitymusic.uk/tv) o [Automóvil](https://velocitymusic.uk/auto). La elección se guarda localmente. En **Pantalla**, elige **Normal** para volver a la interfaz habitual o **Automática** para usar la detección del dispositivo.
+La televisión usa la interfaz completa de móvil, adaptada al ancho de pantalla y al mando. El acceso [Televisor](https://velocitymusic.uk/tv) sigue disponible. Para desplazarte con un puntero en Inicio o Buscar, arrastra también desde los márgenes del contenido.
+
+En **Perfil → Modo de pantalla** elige **Automática**, **Móvil** o **Automóvil**. La elección se guarda en el dispositivo. En pantallas de automóvil compatibles también puedes abrir [Automóvil](https://velocitymusic.uk/auto).
+
+En Inicio, pulsa **Radio** para empezar a escuchar una selección personalizada. Las mezclas automáticas reúnen 50 canciones y alternan artistas cuando la selección lo permite. Las listas de Esenciales se centran en el artista buscado.
 
 Las flechas desplazan el foco y Aceptar activa el elemento resaltado. Atrás vuelve de una colección a su lista y después a Inicio. El mando giratorio permite recorrer las opciones cuando Android entrega eventos de rotación. En el modo automóvil, selecciona música desde Inicio, Biblioteca o Cola. Configura e instala la aplicación con el vehículo estacionado.
 

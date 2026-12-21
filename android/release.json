@@ -1,8 +1,8 @@
 {
-  "version": "3.50.0",
+  "version": "3.53.1",
   "notes": [
-    "Acceso desde el menú de Android TV y Google TV.",
-    "Navegación con mando, controles grandes y modos de pantalla para TV y automóvil.",
-    "Selección de pantalla desde el perfil, también en la web."
+    "Inicia tu radio personalizada desde Inicio con un toque.",
+    "Explora mezclas de 50 canciones con más variedad de artistas y listas de Esenciales ampliadas.",
+    "Usa la misma interfaz en móvil y televisor y desplázate desde los márgenes de Inicio y Buscar."
   ]
 }

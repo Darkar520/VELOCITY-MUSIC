@@ -84,6 +84,26 @@ test('catalog scarcity does not publish a short mix or pad duplicate recordings'
  const scarce=await buildSeedMix(seed,{radio:async()=>[seed,seed],search:async()=>[seed]});
  assert.deepEqual(scarce.tracks,[]);
 });
+test('a 26/24 artist split can improve only through members of the original radio',async()=>{
+ const own=recordings('Radiohead',40);
+ const neighbors=[...recordings('Muse',12),...recordings('Placebo',12)];
+ const calls=[];
+ const radio=async id=>{
+   calls.push(id);
+   return id===seed.id?neighbors:[...recordings('Foreign',40),...recordings('Muse',10,30)];
+ };
+ const {tracks}=await buildSeedMix(seed,{radio,artist:async()=>({topSongs:own})});
+ assert.equal(tracks[0],seed);
+ assert.equal(tracks.length,50);
+ assert.ok(tracks.every((t,i)=>t.artist!=='Foreign' && t.artist!==tracks[i-1]?.artist));
+ assert.deepEqual(calls,[seed.id,neighbors[0].id]);
+ const sparse=await buildSeedMix(seed,{radio:async id=>{
+   if(id===seed.id)return neighbors;
+   throw Error('unavailable');
+ },artist:async()=>({topSongs:own})});
+ assert.equal(sparse.tracks.length,50);
+ assert.equal(sparse.tracks.filter((t,i)=>t.artist===sparse.tracks[i-1]?.artist).length,1);
+});
 test('seed memory is scoped per account and explicit radio requests can exceed the old 40-track default',()=>{
  const storage=new Map();globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)};
  rememberSearchSeed('Creep',seed,'a');assert.equal(rememberedSearchSeed('creep','a').id,'seed');assert.equal(rememberedSearchSeed('Creep','b'),null);
