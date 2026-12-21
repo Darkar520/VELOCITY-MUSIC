@@ -6,6 +6,44 @@ import {useCatalogNavigation} from '../useCatalogNavigation.js';
 afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.removeItem('velocity.dj.previous.anonymous');});
 const options=()=>({setExpanded:vi.fn(),setView:vi.fn(),setOpenPlaylist:vi.fn(),setTab:vi.fn(),setDetailData:vi.fn(),setDetailLoading:vi.fn(),setCatVer:vi.fn(),showToast:vi.fn(),play:vi.fn(),recent:[],favs:[],downloaded:new Set(),playlists:[],savedPlaylists:[]});
 
+const station=name=>{
+  const tracks=Array.from({length:50},(_,i)=>({id:name+i,title:'Song '+i,artist:name+(i%5)}));
+  return {seed:tracks[0],tracks};
+};
+it('Radio uses prepared stations immediately, rotates the last selection and keeps the original seed',async()=>{
+  const radio=vi.spyOn(api,'radio');
+  const a=station('First'),b=station('Second');
+  const o={...options(),currentId:a.seed.id};
+  const {result}=renderHook(()=>useCatalogNavigation(o));
+  const first=result.current.startAiDj([a,b]);
+  expect(o.play).toHaveBeenCalledTimes(1);
+  await first;
+  const [start,ids,opts]=o.play.mock.calls[0];
+  expect(start.id).not.toBe(a.seed.id);
+  expect(ids[0]).toBe(start.id);
+  expect(new Set(ids).size).toBe(50);
+  expect(opts).toMatchObject({radio:true,radioSeed:a.seed.id,from:{kind:'mix',label:'Tu radio'}});
+  await result.current.startAiDj([a,b]);
+  expect(o.play.mock.calls[1][2].radioSeed).toBe(b.seed.id);
+  expect(radio).not.toHaveBeenCalled();
+  expect(o.setView).not.toHaveBeenCalled();
+});
+it('Radio follows a recent search and abandons a late response if a new track takes over',async()=>{
+  const a=station('Group');
+  vi.spyOn(api,'search').mockResolvedValue([a.seed]);
+  let finish;
+  const radio=vi.spyOn(api,'radio').mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  const o={...options(),recentSearches:[a.seed.title]};
+  const {result,rerender}=renderHook(currentId=>useCatalogNavigation({...o,currentId}));
+  const work=result.current.startAiDj();
+  await vi.waitFor(()=>expect(radio).toHaveBeenCalledOnce());
+  rerender('different-track');
+  expect(radio.mock.calls[0][2].aborted).toBe(true);
+  finish(a.tracks);
+  await work;
+  expect(o.play).not.toHaveBeenCalled();
+});
+
 it('AI DJ starts from actual listening context and supplies 50 related recordings',async()=>{
  const seed={id:'dj-seed',title:'Creep',artist:'Radiohead'};cacheTrack(seed);
  const other={id:'download-only',title:'Unrelated download',artist:'Different artist'};cacheTrack(other);

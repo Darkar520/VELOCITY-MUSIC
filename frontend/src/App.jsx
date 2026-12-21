@@ -698,7 +698,8 @@ export default function App() {
     setExpanded, setView, setOpenPlaylist, setTab,
     setDetailData, setDetailLoading, setCatVer,
     showToast, play:remote.play,
-    recent, favs, onboardPrefs,
+    recent, favs, onboardPrefs, recentSearches, account:authed?cacheIdentity(email || '',getToken()):'',
+    currentId:shownTrack?.id, targetId:remote.selected?.id, backendDown,
     playingFrom, playlists, savedPlaylists,
   });
 

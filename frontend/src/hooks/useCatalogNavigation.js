@@ -1,4 +1,4 @@
-import {useCallback} from 'react';
+import {useCallback, useEffect, useRef} from 'react';
 import { encodeLocal } from '../storage.js';
 /**
  * useCatalogNavigation — navegación del catálogo (artista, álbum, mezcla,
@@ -21,9 +21,10 @@ import { api } from '../api.js';
 import * as offline from '../offline.js';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { dedupeArtistTracks } from '../searchRanking.js';
-import {buildSeedMix, selectSearchSeed} from '../feed/seededMix.js';
+import {buildSeedMix, MIX_MIN, rememberedSearchSeed, selectSearchSeed} from '../feed/seededMix.js';
+import {isEffectivelyOffline} from '../store/connectionStore.js';
 import {starterQueries, artistIdentity} from '../feed/tasteProfile.js';
-import { rankDjSeeds, orderDjStation } from '../feed/aiDj.js';
+import { rankDjSeeds, orderDjStation, readyStation } from '../feed/aiDj.js';
 import { cacheTrack, trackById, allCached, saveMeta, normalizeTrack } from '../catalog.js';
 
 // El enlace compartido debe salir del mismo origen que sirve la aplicación.
@@ -106,7 +107,7 @@ export function useCatalogNavigation({
   setExpanded, setView, setOpenPlaylist, setTab,
   setDetailData, setDetailLoading, setCatVer,
   showToast, play,
-  recent, favs, onboardPrefs,
+  recent, favs, onboardPrefs, recentSearches, account, currentId, targetId, backendDown,
   playingFrom, playlists, savedPlaylists,
 }) {
   const goPlaylist = useCallback((item) => {
@@ -126,8 +127,13 @@ export function useCatalogNavigation({
 
   const goWrapped = useCallback(() => { setExpanded(false); setOpenPlaylist(null); setView({ type:'wrapped' }); }, [setExpanded,setOpenPlaylist,setView]);
 
-  const startAiDj = useCallback(async () => {
-    showToast('AI DJ preparando tu estacion...');
+  const pendingRadio=useRef(null);
+  useEffect(()=>()=>pendingRadio.current?.abort(),[account,currentId,targetId,backendDown]);
+  const startAiDj = useCallback(async (stations) => {
+    if(backendDown || isEffectivelyOffline()){
+      showToast('Conéctate para iniciar Radio. Tus descargas siguen disponibles.');
+      return;
+    }
     let previous = [], stationKey;
     try {
       stationKey = 'velocity.dj.previous.' + encodeURIComponent(localStorage.getItem('velocity.email') || 'anonymous');
@@ -136,16 +142,27 @@ export function useCatalogNavigation({
     } catch { /* storage is optional */ }
     const tracks = [...new Set([...recent, ...favs])].map(trackById).filter(Boolean);
     const ranked = rankDjSeeds({ recent, favorites: favs, tracks, prefs: onboardPrefs, previous });
-    let seed = ranked[0];
-    let pool = [];
+    const ready=readyStation(stations,ranked,previous);
+    let seed = ready?.seed || ranked[0];
+    let pool = ready?.tracks || [];
+    pendingRadio.current?.abort();
     const controller = new AbortController();
-    const timer = setTimeout(()=>controller.abort(),45000);
+    pendingRadio.current=controller;
+    let timedOut=false;
+    const timer = setTimeout(()=>{timedOut=true;controller.abort();},45000);
     try {
+      if(!ready)showToast('Preparando tu radio…');
+      if(!seed && recentSearches?.[0]){
+        const q=recentSearches[0];
+        seed=rememberedSearchSeed(q,account);
+        if(!seed)seed=selectSearchSeed(q,await api.search(q,controller.signal).catch(()=>[]));
+        if(seed)seed=normalizeTrack(seed);
+      }
       if(!seed){
         const query=starterQueries(onboardPrefs)[0];
         if(query){const candidates=(await api.search(query.q,controller.signal)).map(normalizeTrack).filter(t=>artistIdentity(t.artist)===artistIdentity(query.artist||query.q));seed=selectSearchSeed(query.q,candidates,{prefs:onboardPrefs});}
       }
-      if(seed){
+      if(seed && !ready){
         const normalize=raw=>(raw||[]).map(normalizeTrack);
         const result=await buildSeedMix(seed,{pool:ranked,prefs:onboardPrefs,signal:controller.signal,preserveRadioOrder:true,
           radio:(...args)=>api.radio(...args).then(normalize),
@@ -153,14 +170,22 @@ export function useCatalogNavigation({
           search:(...args)=>api.search(...args).then(normalize)});
         pool=result.tracks;
       }
-    } catch {} finally { clearTimeout(timer); }
-    if (pool.length!==50) { showToast('No se pudo reunir una estación de 50 canciones relacionadas. Revisa tus gustos e inténtalo de nuevo.'); return; }
+    } catch {} finally {
+      clearTimeout(timer);
+      if(pendingRadio.current===controller)pendingRadio.current=null;
+    }
+    if((controller.signal.aborted && !timedOut) || isEffectivelyOffline())return;
+    if (!seed || pool.length!==MIX_MIN || timedOut) {
+      showToast('No se reunieron 50 canciones relacionadas. Busca un artista o ajusta tus gustos.');
+      return;
+    }
     pool = orderDjStation(pool, { recent, favorites: favs, previous, prefs: onboardPrefs });
-    try { if (stationKey) localStorage.setItem(stationKey, encodeLocal(pool.map(track => track.id))); } catch { /* optional */ }
+    if(pool[0].id===currentId)pool.push(pool.shift());
+    cacheTrack(seed);
     pool.forEach(cacheTrack);
-    play(pool[0], pool.map(t => t.id), { radio: true });
-    showToast('AI DJ sonando tu estacion personalizada');
-  }, [showToast,recent,favs,onboardPrefs,play]);
+    play(pool[0], pool.map(t => t.id), {radio:true,radioSeed:seed.id,from:{kind:'mix',label:'Tu radio',tracks:pool}});
+    try { if (stationKey) localStorage.setItem(stationKey, encodeLocal(pool.map(track => track.id))); } catch { /* optional */ }
+  }, [showToast,recent,favs,onboardPrefs,play,recentSearches,account,currentId,backendDown]);
 
   // Recupera del backend los metadatos de pistas que no estén en caché local.
   const hydrateTracks = useCallback(async (ids) => {

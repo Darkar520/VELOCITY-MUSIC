@@ -1,5 +1,8 @@
 .discovery{--home-accent:var(--vm-accent,#b6f3d5);max-width:1440px;margin:auto;color:var(--txt-0);container:feed / inline-size}
 .discovery-cycle,.feed-slot{display:flow-root}
+.home-radio{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:var(--touch-min);padding:7px 13px;border-radius:99px;border:1px solid var(--vm-accent);background:var(--vm-halo);color:var(--vm-accent);font-size:var(--fs-label);font-weight:750;cursor:pointer}
+.home-radio[aria-busy=true]{cursor:progress}
+@media(hover:hover){.home-radio:hover{background:var(--vm-accent);color:var(--vm-accent-ink)}}
 .discovery-cycle .discovery-section{content-visibility:auto;contain-intrinsic-size:auto 300px}
 .discovery-cycle .discovery-songs{content-visibility:auto;contain-intrinsic-size:auto 340px}
 .discovery button{font:inherit;cursor:pointer}

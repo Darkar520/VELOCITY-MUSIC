@@ -1,4 +1,20 @@
 import { artistIdentity } from './tasteProfile.js';
+import {MIX_MIN, spaceArtists, uniqueSongs} from './seededMix.js';
+
+// Home already populated these stations from this account's history,
+// searches and tastes. Prefer a fresh selection over replaying a whole queue.
+export function readyStation(stations,ranked,previous){
+  const seen=new Set(previous);
+  const rank=new Map();
+  ranked.forEach((t,i)=>{
+    const artist=artistIdentity(t.artist);
+    if(artist && !rank.has(artist))rank.set(artist,i);
+  });
+  return (stations||[]).filter(s=>s?.seed?.id && s.tracks?.length===MIX_MIN && uniqueSongs(s.tracks).length===MIX_MIN)
+    .map(s=>({station:s,overlap:s.tracks.filter(t=>seen.has(t.id)).length,
+      rank:rank.get(artistIdentity(s.seed.artist))??ranked.length}))
+    .sort((a,b)=>a.overlap-b.overlap || a.rank-b.rank)[0]?.station;
+}
 
 // A transparent ranking policy, not a trained model. Recent is a deduplicated
 // ordering: it cannot establish play counts, completion rates or skipped songs.
@@ -38,5 +54,5 @@ export function orderDjStation(tracks, { recent = [], favorites = [], previous =
     out.push(track);
     const artist = artistIdentity(track.artist); counts.set(artist, (counts.get(artist) || 0) + 1);
   }
-  return out;
+  return spaceArtists(out,true);
 }

@@ -96,6 +96,8 @@ describe('vistas extraídas — render real (sin imports faltantes)', () => {
       />,
     );
     expect(screen.getByText(/Buenos días|Buenas tardes|Buenas noches/)).toBeTruthy();
+    expect(screen.getByRole('button',{name:'Radio'})).toBeTruthy();
+    expect(screen.queryByText('AI DJ')).toBeNull();
   });
 
   it('HomeTab en modo sin conexión muestra el aviso de backend caído', () => {

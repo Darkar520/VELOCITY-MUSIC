@@ -11,7 +11,8 @@ export function playCommand(t, ids, opts={}, position=0) {
   const start=Math.max(0,Math.min(i,list.length-500));
   const tracks=list.slice(start,start+500).map(id=>connectTrack(id===t.id?t:trackById(id))).filter(Boolean);
   if(!tracks.some(item=>item.id===t.id)) tracks.unshift(connectTrack(t));
-  return {type:'play',tracks:tracks.slice(0,500),id:t.id,position,radio:!!opts.radio,mode:opts.radioMode};
+  const seed=opts.radio && opts.radioSeed && connectTrack(trackById(opts.radioSeed));
+  return {type:'play',tracks:tracks.slice(0,500),id:t.id,position,radio:!!opts.radio,mode:opts.radioMode,...(seed?{seed}:{})};
 }
 
 function snapshot(limit=12) {
