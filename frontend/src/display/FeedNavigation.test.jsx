@@ -53,6 +53,24 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
 
+it('uses the sidebar on TV and scrolls the selected empty margin without stealing focus',()=>{
+  function Standard(){
+    useRemote(true,()=>true,{},'home');
+    return <div className="velocity-shell" data-screen="tv">
+      <nav data-side="" aria-label="Secciones"><button aria-current="page">Inicio</button><button>Buscar</button></nav>
+      <main><section tabIndex={-1} data-tab="home"><button>Recomendaciones</button></section></main>
+    </div>;
+  }
+  const {container}=render(<Standard/>);
+  key('ArrowDown');expect(current()).toBe('Buscar');
+  key('ArrowRight');expect(current()).toBe('Recomendaciones');
+  const panel=container.querySelector('[data-tab]');
+  panel.focus();key('ArrowDown');
+  expect(panel.scrollTop).toBeGreaterThan(0);
+  expect(document.activeElement).toBe(panel);
+  key('ArrowUp');expect(panel.scrollTop).toBe(0);
+});
+
 it('stops on the first and last card and scrolls only its own rail',()=>{
   const {container}=render(<Feed/>);
   const home=container.querySelector('[data-tab]');

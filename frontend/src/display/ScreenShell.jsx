@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {Icon} from '../Icons.jsx';
 import {CoverImg} from '../components.jsx';
-import {useRemote} from './screen.js';
+import {usePlayerRemote} from './screen.js';
 import {usePlayerStore} from '../store/playerStore.js';
 import {ProgressBar} from '../player/ProgressBar.jsx';
 import './screenShell.css';
@@ -10,10 +10,7 @@ import './screenShell.css';
 export function ScreenShell({mode,nav,tab,navigate,back,player:p,expand,queue,receiver,drive,children,layer}) {
   const t=p.track;
   const activate=usePlayerStore(s=>s.getMachineState().pendingGestureResume);
-  useRemote(true,back,t?{
-    MediaPlayPause:p.togglePlay, MediaTrackNext:p.next, MediaTrackPrevious:p.prev,
-    MediaPlay:()=>{if(!p.playing)p.togglePlay();}, MediaPause:()=>{if(p.playing)p.togglePlay();}
-  }:{},layer||tab);
+  usePlayerRemote(true,back,p,layer||tab);
   return <div className="vm-full" data-screen={mode}>
     <header>
       <div className="vm-brand"><span className="vm-mark"><Icon.Play sz="62%" c="#041015"/></span>

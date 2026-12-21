@@ -2,7 +2,7 @@ import {useConnect} from './connect/useConnect.js';
 import {ConnectContext, DevicePanel} from './connect/ConnectPanel.jsx';
 import {usePlayerView} from './connect/usePlayerView.js';
 import {useEventHandlers} from './hooks/useEventHandlers.js';
-import {screenFor, useScreen} from './display/screen.js';
+import {screenFor, useScreen, usePlayerRemote} from './display/screen.js';
 import {ScreenShell} from './display/ScreenShell.jsx';
 import {Display, ScreenLogin} from './display/Display.jsx';
 import {TabHost} from './tabs/TabHost.jsx';
@@ -155,7 +155,8 @@ export default function App() {
   const screen = useScreen();
   const [parked,setParked] = useState(false);
   useEffect(()=>setParked(false),[screen]);
-  const fullScreen = screen==='tv' || (screen==='car' && parked);
+  const fullScreen = screen==='car' && parked;
+  const tv = screen==='tv';
   const {
     track, setTrack,
     playing, setPlaying,
@@ -803,12 +804,29 @@ export default function App() {
     expand:()=>setExpanded(true), close:()=>setExpanded(false), queue:()=>setShowQueue(true),
   });
 
-  const navigation = useTabPress(tab, authed && !screen && !wide && !view && !expanded && !selecting, id => {
+  const navigation = useTabPress(tab, authed && screen!=='car' && !wide && !view && !expanded && !selecting, id => {
     setTab(id);
     setExpanded(false);
     setView(null);
     if (id==='library' && tab==='library') setOpenPlaylist(null);
   });
+
+  const layer=showQueue?'queue':menuTarget?'menu':addTarget?'add':expanded?'player':view?'detail':openPlaylist?'playlist':'';
+  const back=()=>{
+    if(menuTarget)setMenuTarget(null);
+    else if(addTarget)setAddTarget(null);
+    else if(showQueue)setShowQueue(false);
+    else if(showImport)setShowImport(false);
+    else if(selecting)clearSelection();
+    else if(expanded)setExpanded(false);
+    else if(view)setView(null);
+    else if(openPlaylist)setOpenPlaylist(null);
+    else if(tab!=='home')setTab('home');
+    else if(parked)setParked(false);
+    else return false;
+    return true;
+  };
+  usePlayerRemote(authed && tv,back,visiblePlayer,layer||tab);
 
   if (!authed) {
     const loginMode = screen || screenFor(navigator.userAgent,'auto');
@@ -825,7 +843,7 @@ export default function App() {
 
   const Content = <ConnectContext.Provider value={remote}>
     <TabHost tab={navigation.shown} hidden={!!view} libraryView={openPlaylist}>{{
-      home: <HomeTab preserveVisit={fullScreen} T={T} play={events.play} track={shownTrack} playing={visiblePlayer.playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={events.goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={events.startAiDj} onboardPrefs={screen && onboardPrefs == null ? SCREEN_PREFS : onboardPrefs} setOnboardPrefs={events.setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
+      home: <HomeTab preserveVisit={tv || fullScreen} T={T} play={events.play} track={shownTrack} playing={visiblePlayer.playing} onMenu={setMenuTarget} onToggleFav={toggleFav} goMix={events.goMix} displayName={displayName} avatar={avatar} email={email} setTab={setTab} startAiDj={events.startAiDj} onboardPrefs={screen && onboardPrefs == null ? SCREEN_PREFS : onboardPrefs} setOnboardPrefs={events.setOnboardPrefs} recentSearches={recentSearches} backendDown={backendDown} />,
       search: <SearchTab T={T} play={events.play} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} recentSearches={recentSearches} addSearch={events.addSearch} removeSearch={events.removeSearch} goArtist={events.goArtist} goAlbum={events.goAlbum} goPlaylist={events.goPlaylist} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} backendDown={backendDown} setTab={setTab} />,
       library: <LibraryTab T={T} play={events.play} openPlaylist={openPlaylist} setOpenPlaylist={setOpenPlaylist} addToTarget={setAddTarget} onMenu={setMenuTarget} onToggleFav={toggleFav} downloadMany={events.downloadMany} goAlbum={events.goAlbum} goMix={events.goMix} selecting={selecting} selection={selection} toggleSelect={toggleSelect} startSelection={startSelection} addToQueue={events.addToQueue} removeFromQueue={events.removeFromQueueToast} setShowImport={setShowImport} hydrateTracks={events.hydrateTracks} createPlaylist={events.createPlaylist} removeFromPlaylist={events.removeFromPlaylist} deletePlaylist={events.deletePlaylist} savePlaylist={events.savePlaylist} unsavePlaylist={events.unsavePlaylist} />,
       profile: <ProfileTab T={T} themeKey={themeKey} setThemeKey={setThemeKey} quality={quality} setQuality={setQuality} prebufferMode={prebufferMode} setPrebufferMode={setPrebufferMode} playbackMode={playbackMode} setPlaybackMode={setPlaybackMode} glow={glow} setGlow={setGlow} eq={eq} setEq={setEq} settings={settings} setSettings={setSettings} setOpenPlaylist={setOpenPlaylist} setTab={setTab} email={email} isGuest={isGuest} onLogout={events.onLogout} installApp={events.installApp} canInstall={!!installEvt} isIOS={isIOS} isStandalone={isStandalone} goWrapped={events.goWrapped} customPalettes={customPalettes} activeCustomId={activeCustomId} setActiveCustomId={setActiveCustomId} activePalette={activePalette} addPalette={events.addPalette} updatePalette={events.updatePalette} deletePalette={events.deletePalette} displayName={displayName} saveProfileName={events.saveProfileName} deleteAccount={events.deleteAccount} avatar={avatar} saveAvatar={events.saveAvatar} removeDownload={events.removeDownload} clearDownloads={events.clearDownloads} getDownloads={events.getDownloads} retryDownload={events.download} dismissDownload={events.dismissDownload} />,
@@ -906,22 +924,9 @@ export default function App() {
     <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
       {audioEl}{updateBanner}
       <ScreenShell mode={screen} nav={NAV} tab={tab} receiver={remote} player={{...playerProps,T:playerTheme}}
-        layer={showQueue?'queue':menuTarget?'menu':addTarget?'add':expanded?'player':view?'detail':openPlaylist?'playlist':''}
+        layer={layer}
         navigate={id=>{setView(null);setOpenPlaylist(null);setTab(id);}}
-        back={()=>{
-          if(menuTarget)setMenuTarget(null);
-          else if(addTarget)setAddTarget(null);
-          else if(showQueue)setShowQueue(false);
-          else if(showImport)setShowImport(false);
-          else if(selecting)clearSelection();
-          else if(expanded)setExpanded(false);
-          else if(view)setView(null);
-          else if(openPlaylist)setOpenPlaylist(null);
-          else if(tab!=='home')setTab('home');
-          else if(parked)setParked(false);
-          else return false;
-          return true;
-        }}
+        back={back}
         expand={events.expand} queue={events.queue} drive={()=>setParked(false)}>
         {Content}
       </ScreenShell>
@@ -931,7 +936,7 @@ export default function App() {
     </div>
   );
 
-  if (screen) return (
+  if (screen==='car') return (
     <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
       {audioEl}{updateBanner}
       <Display key={screen} onPark={()=>{setExpanded(false);setParked(true);}} receiver={remote} mode={screen} player={playerProps} play={events.play} hydrateTracks={events.hydrateTracks}
@@ -944,12 +949,12 @@ export default function App() {
   // ───────────── DESKTOP ─────────────
   if (wide) {
     return (
-      <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
+      <div className="velocity-shell" data-screen={tv?'tv':undefined} data-color-mode={mode} style={shellStyle}>
         {audioEl}{updateBanner}
         <div style={{ flex:1, display:'flex', overflow:'hidden', minWidth:0, minHeight:0, position:'relative', zIndex:1 }}>
           <Sidebar tab={tab} setTab={setTab} nav={NAV} T={T} playlists={playlists} setOpenPlaylist={setOpenPlaylist} setView={setView} />
           <main role="main" aria-label="Aplicación" style={{ flex:1, minWidth:0, overflowY:'auto', overflowX:'hidden' }}>
-            <div style={{ maxWidth:1080, height:'100%', width:'100%', minWidth:0, margin:'0 auto', paddingInline:'var(--pad-page)', '--panel-spacing':'clamp(16px, 2vw + 8px, 30px) clamp(24px, 3vw + 8px, 40px)', paddingBlock:view?'var(--panel-spacing)':0 }}>{Content}</div>
+            <div style={{ maxWidth:view?1080:undefined, height:'100%', width:'100%', minWidth:0, margin:'0 auto', paddingInline:view?'var(--pad-page)':0, '--panel-inline':'calc(var(--pad-page) + max(0px, (100% - 1080px) / 2))', '--panel-spacing':'clamp(16px, 2vw + 8px, 30px) clamp(24px, 3vw + 8px, 40px)', paddingBlock:view?'var(--panel-spacing)':0 }}>{Content}</div>
           </main>
         </div>
         <DevicePanel remote={remote} guest={isGuest}/>
@@ -962,10 +967,10 @@ export default function App() {
 
   // ───────────── MÓVIL ─────────────
   return (
-    <div className="velocity-shell" data-color-mode={mode} style={shellStyle}>
+    <div className="velocity-shell" data-screen={tv?'tv':undefined} data-color-mode={mode} style={shellStyle}>
       {audioEl}{updateBanner}
       <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0, minHeight:0, paddingTop:'calc(env(safe-area-inset-top, 12px) + 8px)', position:'relative', zIndex:1 }}>
-        <main role="main" aria-label="Aplicación" style={{ flex:1, minHeight:0, overflowY:'auto', overflowX:'hidden', padding:'4px var(--pad-page) 0', width:'100%', minWidth:0, boxSizing:'border-box' }}>{Content}</main>
+        <main role="main" aria-label="Aplicación" style={{ flex:1, minHeight:0, overflowY:'auto', overflowX:'hidden', padding:view?'4px var(--pad-page) 0':'4px 0 0', '--panel-inline':'var(--pad-page)', width:'100%', minWidth:0, boxSizing:'border-box' }}>{Content}</main>
 
         <DevicePanel remote={remote} guest={isGuest}/>
         {shownTrack && (
@@ -974,18 +979,18 @@ export default function App() {
           </div>
         )}
 
-        <div className="glass" style={{ flexShrink:0, display:'flex', justifyContent:'space-around', padding:'10px 0 calc(env(safe-area-inset-bottom, 14px) + 14px)', borderTop:'1px solid var(--line-soft)', background:'var(--vm-glass)', userSelect:'none' }}>
+        <nav aria-label="Secciones" className="glass" style={{ flexShrink:0, display:'flex', justifyContent:'space-around', padding:'10px 0 calc(env(safe-area-inset-bottom, 14px) + 14px)', borderTop:'1px solid var(--line-soft)', background:'var(--vm-glass)', userSelect:'none' }}>
           {NAV.map(({ id, label, I }) => {
             const act = navigation.shown === id;
             return (
-              <button key={id} aria-label={label} {...navigation.button(id)} className="press" style={{ touchAction:'manipulation', background:'none', border:'none', cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:5, padding:'4px clamp(8px, 2vw, 14px)', flex:1, minWidth:0, position:'relative' }}>
+              <button key={id} aria-label={label} aria-current={act?'page':undefined} {...navigation.button(id)} className="press" style={{ touchAction:'manipulation', background:'none', border:'none', cursor:'pointer', display:'flex', flexDirection:'column', alignItems:'center', gap:5, padding:'4px clamp(8px, 2vw, 14px)', flex:1, minWidth:0, position:'relative' }}>
                 {act && <div style={{ position:'absolute', top:-10, width:5, height:5, borderRadius:'50%', background:T.accent, boxShadow:`0 0 8px ${T.accent}` }} />}
                 <I c={act ? T.accent : 'var(--txt-3)'} sz={22} />
                 <span style={{ fontSize:10, fontWeight:700, color: act ? T.accent : 'var(--txt-3)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:'100%' }}>{label}</span>
               </button>
             );
           })}
-        </div>
+        </nav>
       </div>
       {expandedPlayer}{addModal}{trackMenu}{queuePanel}{selectionBar}{offlineBanner}{importModal}{importBanner}{importResultModal}
       <Toast msg={toast} T={T} />

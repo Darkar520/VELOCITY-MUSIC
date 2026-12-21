@@ -1,5 +1,5 @@
 import {artistGenres, artistIdentity, genreArtists} from './tasteProfile.js';
-import {MIX_MIN, fullSelection, uniqueSongs, titleKey} from './seededMix.js';
+import {MIX_MIN, fullSelection, spaceArtists, uniqueSongs, titleKey} from './seededMix.js';
 import {prepareMix} from './deepMixes.js';
 
 export const librarySections = new Set(['Tus playlists','De tus Me gusta','Escuchado recientemente','Listas para offline']);
@@ -34,7 +34,7 @@ export async function fillStation({seed, prefs, pool, request, signal, known, mo
       : mode==='familiar' ? options.filter(seen) : [];
     const ranked = [...rotate(preferred,turn*5),...rotate(options,turn*7)];
     if(mode==='discover' && preferred.length>=MIX_MIN) return fullSelection(ranked);
-    if(mode==='familiar' && preferred.length>=MIX_MIN) return preferred.slice(0,MIX_MIN);
+    if(mode==='familiar' && preferred.length>=MIX_MIN) return fullSelection(preferred);
     return fullSelection(ranked,seed);
   };
   let tracks = select();
@@ -100,7 +100,7 @@ export function homeProgram({rows, stations=[], history, favorites, mode, turn=0
   const familiar = clean([...library,...stock.filter(t=>artists.has(identity(t)))]);
   const other = suggestions.filter(t=>!artists.has(identity(t)));
   const main = [...originals,...mixes].find(m=>clean(m.tracks).length>=MIX_MIN);
-  const featured = main && {...main,tracks:clean(main.tracks).slice(0,MIX_MIN)};
+  const featured = main && {...main,tracks:fullSelection(clean(main.tracks))};
   const labels=new Set(), sets=[];
   const remember=mix=>{
     labels.add(artistIdentity(mix.label));
@@ -108,7 +108,8 @@ export function homeProgram({rows, stations=[], history, favorites, mode, turn=0
   };
   const add = (items,label,reason,tracks,seed) => {
     if(labels.has(artistIdentity(label)))return;
-    const songs = clean(tracks).slice(0,MIX_MIN);
+    const eligible=clean(tracks);
+    const songs = fullSelection(eligible,seed && eligible[0]?.id===seed.id ? seed : null);
     if(songs.length!==MIX_MIN)return;
     const keys=songs.map(recording);
     if(sets.some(ids=>keys.filter(key=>ids.has(key)).length>=40))return;
@@ -170,5 +171,5 @@ export function homeProgram({rows, stations=[], history, favorites, mode, turn=0
   }
   if(mode==='balanced')groups.push(...saved);
   const songs = mode==='discover'? [...other,...suggestions] : mode==='familiar'?familiar:[...suggestions,...library];
-  return {hero,groups,songs:rotate(clean(songs),turn*5).slice(0,72)};
+  return {hero,groups,songs:spaceArtists(rotate(clean(songs),turn*5).slice(0,72))};
 }

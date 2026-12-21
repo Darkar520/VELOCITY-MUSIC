@@ -864,7 +864,9 @@ async function artistHits(client, artist) {
   if (!endpoint?.browseId) return [];
   const list = await client.constructRequest('browse', {browseId:endpoint.browseId, params:endpoint.params});
   const songs = mapArtistTopSongs(artistTopSongsItems(list), artist.artistId, artist.title);
-  return rankArtistSongs(songs).slice(0, 30).map(t => ({
+  // Reuse the ranked result for the complete 50-song mix, leaving some
+  // headroom for duplicate recordings without a second artist lookup.
+  return rankArtistSongs(songs).slice(0, 60).map(t => ({
     ...t, type:'song', durationSeconds:parseDuration(t.durationSeconds),
   }));
 }

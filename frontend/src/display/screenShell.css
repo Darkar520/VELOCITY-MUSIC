@@ -1,10 +1,10 @@
 /* The remote scrolls the rail and the page independently. */
-.vm-full [data-tab="home"] :is(.discovery-song-grid,.discovery-mixes,.personal-shelf-rail){scroll-snap-type:none}
-.vm-full [data-tab="home"] [data-feed-item]{scroll-margin-block:12px}
-.vm-full [data-feed-primary]:focus{position:relative;outline-offset:-3px!important;border-radius:12px;background-color:var(--vm-halo)}
-.vm-full [data-feed-primary]:focus::before{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 4px var(--vm-accent),inset 0 0 0 6px #0009}
-.vm-full .discovery-song-main:focus::before{inset:-3px}
-.vm-full .discovery-mix-art>[data-feed-primary]:focus{border-radius:inherit}
+:is(.vm-full,.velocity-shell[data-screen="tv"]) [data-tab="home"] :is(.discovery-song-grid,.discovery-mixes,.personal-shelf-rail){scroll-snap-type:none}
+:is(.vm-full,.velocity-shell[data-screen="tv"]) [data-tab="home"] [data-feed-item]{scroll-margin-block:12px}
+:is(.vm-full,.velocity-shell[data-screen="tv"]) [data-feed-primary]:focus{position:relative;outline-offset:-3px!important;border-radius:12px;background-color:var(--vm-halo)}
+:is(.vm-full,.velocity-shell[data-screen="tv"]) [data-feed-primary]:focus::before{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 4px var(--vm-accent),inset 0 0 0 6px #0009}
+:is(.vm-full,.velocity-shell[data-screen="tv"]) .discovery-song-main:focus::before{inset:-3px}
+:is(.vm-full,.velocity-shell[data-screen="tv"]) .discovery-mix-art>[data-feed-primary]:focus{border-radius:inherit}
 .vm-full{flex:1;min-height:0;display:flex;flex-direction:column;color:var(--txt-0);--edge:clamp(20px,4vw,85px);--fs-card:clamp(14px,1.14vw,22px);--touch-min:clamp(44px,3.6vw,68px)}
 .vm-full>header,.vm-full nav,.vm-dock,.vm-full>header button,.vm-dock button{display:flex;align-items:center;gap:clamp(6px,.85vw,20px)}
 .vm-full>header,.vm-dock{flex-shrink:0;justify-content:space-between;padding:clamp(9px,1.7vh,25px) var(--edge);background:var(--vm-glass);border-bottom:1px solid var(--line-soft)}

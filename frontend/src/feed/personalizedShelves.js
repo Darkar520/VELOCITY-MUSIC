@@ -1,7 +1,7 @@
 import {artistIdentity, genreArtists} from './tasteProfile.js';
 import {balancedMix} from './deepMixes.js';
 import {dedupeByTitle} from '../helpers.js';
-import {MIX_MIN, fullSelection} from './seededMix.js';
+import {MIX_MIN, fullSelection, spaceArtists} from './seededMix.js';
 
 export const recentQueries = searches => [...new Map((searches || [])
   .filter(q => typeof q === 'string' && q.trim().length >= 2)
@@ -22,7 +22,7 @@ export function personalizedShelves({pool = [], prefs, recentTracks = [], favori
   const selectedKeys = new Set(selected.map(a => artistIdentity(a.name)));
   const rank = t => favoriteArtists.has(artistKeys.get(t)) ? 0 : selectedKeys.has(artistKeys.get(t)) ? 1 : 2;
   const ranked = [...catalog].sort((a, b) => Number(seen.has(a.id))-Number(seen.has(b.id)) || rank(a) - rank(b));
-  const make = (id, label, reason, tracks, tag) => ({id, label, reason, tag, tracks: usable(tracks).slice(0, 50)});
+  const make = (id, label, reason, tracks, tag) => ({id, label, reason, tag, tracks: spaceArtists(usable(tracks).slice(0, MIX_MIN),true)});
 
   for (const query of recentQueries(searches)) {
     const selection = searchResults[query];

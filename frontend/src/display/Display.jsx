@@ -5,7 +5,7 @@ import { trackById } from '../catalog.js';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { useConnectionStore } from '../store/connectionStore.js';
-import { selectScreen, useRemote } from './screen.js';
+import { readChoice, selectScreen, useRemote } from './screen.js';
 import { openUpdates, installedVersion } from '../androidUpdates.js';
 import { APP_VERSION } from '../../../shared/version.js';
 import { ANDROID_APK } from '../../../shared/androidRelease.js';
@@ -26,10 +26,8 @@ function Brand() {
 }
 
 export function ScreenPicker() {
-  const [choice,setChoice]=useState(()=>{
-    try{return localStorage.getItem('velocity.screen')||'auto';}catch{return 'auto';}
-  });
-  return <div className="vm-picker">{[['tv','Televisor'],['car','Automóvil'],['standard','Móvil'],['auto','Automática']].map(([value,label])=>
+  const [choice,setChoice]=useState(readChoice);
+  return <div className="vm-picker">{[['auto','Automática'],['standard','Móvil'],['car','Automóvil']].map(([value,label])=>
     <button key={value} aria-pressed={choice===value} onClick={()=>{setChoice(value);selectScreen(value);}}>{label}</button>)}</div>;
 }
 

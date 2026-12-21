@@ -1,13 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { normalizeTrack } from '../../catalog.js';
-import { mergeRadioTail } from '../../radioNext.js';
-import { selectSearchSeed, uniqueSongs } from '../../feed/seededMix.js';
+import { buildArtistMix, buildSeedMix, MIX_MIN, selectSearchSeed } from '../../feed/seededMix.js';
 import { isEffectivelyOffline } from '../../store/connectionStore.js';
 import { CoverImg } from '../../components.jsx';
 import { Icon } from '../../Icons.jsx';
-
-const key = value => String(value || '').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 
 export function SearchMix({query, top, hits, songs, goMix}) {
   const item = top.entity;
@@ -20,34 +17,36 @@ export function SearchMix({query, top, hits, songs, goMix}) {
   const identity = artist ? 'artist:' + seedId : 'song:' + seedId;
   const ready = result?.identity === identity;
   useEffect(() => {
-    if (!seedId || hits.length || isEffectivelyOffline()) return;
+    if (!seedId || isEffectivelyOffline()) return;
     const controller = new AbortController();
     const {signal} = controller;
+    let disposed=false;
     async function generate() {
-      if (artist) return (await api.artist(seedId,signal)).topSongs;
-      const direct = await api.upNext(seedId,signal).catch(()=>[]);
-      if (signal.aborted || isEffectivelyOffline()) return [];
-      return direct.length ? direct : api.radio(seedId,40,signal);
+      if (artist) return buildArtistMix(item,[...hits,...(top.items || []),...songs],{
+        artist:api.artist,album:api.album,signal,
+      });
+      const mix=await buildSeedMix(seed,{
+        pool:songs,signal,radio:api.radio,artist:api.artist,search:(q,s)=>api.search(q,s),
+      });
+      return mix.tracks;
     }
+    const timer=setTimeout(()=>controller.abort(),30000);
     generate().catch(()=>[]).then(rows=>{
-      if (signal.aborted || isEffectivelyOffline()) return;
-      const tracks = (rows || []).filter(t=>t?.id && t.artist && t.title).slice(0,40).map(normalizeTrack);
+      clearTimeout(timer);
+      if (disposed || isEffectivelyOffline()) return;
+      const tracks = signal.aborted ? [] : rows.map(normalizeTrack);
       setResult({identity,tracks});
     });
-    return () => controller.abort();
-  }, [identity, seedId, artist, hits.length, attempt]);
+    return () => {disposed=true;clearTimeout(timer);controller.abort();};
+  }, [identity, seedId, artist, item, top.items, hits, songs, seed, attempt]);
 
   if (!seedId) return null;
-  const local = artist ? [...(top.items || []), ...songs].filter(t=>t.id &&
-    (t.artistId ? t.artistId === item.artistId : key(t.artist) === key(item.title))) : [];
-  const related = hits.length ? hits : ready ? result.tracks : [];
-  const tracks = artist ? uniqueSongs([...related,...local]).slice(0,30)
-    : [seed,...mergeRadioTail([seed],related).slice(0,29)];
-  if (tracks.length < 2) {
+  const tracks = ready ? result.tracks : [];
+  if (tracks.length < MIX_MIN) {
     if (!ready) return <small className="vm-mix-status" role="status">Preparando tu lista…</small>;
     return <button type="button" className="vm-action-link vm-mix-status" onClick={()=>{
       setResult(null); retry(n=>n+1);
-    }}>Reintentar crear lista</button>;
+    }}>No se reunieron {MIX_MIN} canciones {artist?'del artista':'relacionadas'}. Reintentar</button>;
   }
   const label = artist ? 'Esenciales de ' + item.title : 'Mix de ' + query;
   const cover = tracks[0].cover;
