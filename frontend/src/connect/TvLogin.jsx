@@ -26,7 +26,14 @@ export function clearPendingTv(){
   if(/^\/vincular\/?$/.test(location.pathname)) history.replaceState(null,'','/');
 }
 
-export function TvLogin({onAuthed,close}){
+const SCREEN_LABELS = {
+  tv: { badge:'TV', dialog:'Vincular televisor', confirm:'Entrar en esta TV' },
+  car: { badge:'AUTO', dialog:'Vincular automóvil', confirm:'Entrar en este auto' },
+  device: { badge:'PANTALLA', dialog:'Vincular pantalla', confirm:'Entrar en esta pantalla' },
+};
+
+export function TvLogin({onAuthed,close,mode='tv'}){
+  const labels = SCREEN_LABELS[mode] || SCREEN_LABELS.tv;
   const [attempt,retry]=useState(0);
   const current=useRef(null);
   const [code,setCode]=useState('');
@@ -76,17 +83,17 @@ export function TvLogin({onAuthed,close}){
       if(proof && !done)api.tvLogin('cancel',proof).catch(()=>{});
     };
   },[attempt,onAuthed]);
-  return <main className="tv-link" role="dialog" aria-modal="true" aria-label="Vincular televisor">
+  return <main className="tv-link" role="dialog" aria-modal="true" aria-label={labels.dialog}>
     <div className="tv-card">
-      <small>VELOCITY MUSIC · TV</small>
+      <small>VELOCITY MUSIC · {labels.badge}</small>
       {error?<><p role="alert">{error}</p><button onClick={()=>{setError('');setCode('');setHint('');retry(n=>n+1);}}>Nuevo código</button></>:
         hint?<><h1>¿Es tu cuenta?</h1><strong>{hint}</strong>
           <p>Confirma solo si tú autorizaste esta cuenta en tu celular.</p>
-          <button autoFocus disabled={busy} onClick={()=>current.current()}>{busy?'Conectando…':'Entrar en esta TV'}</button></>:
+          <button autoFocus disabled={busy} onClick={()=>current.current()}>{busy?'Conectando…':labels.confirm}</button></>:
         <><h1>Inicia sesión con tu celular</h1>
           {code?<div className="tv-code">
             <QRCodeSVG value={'https://velocitymusic.uk/vincular#'+code} size={180} marginSize={4} title="Abrir Velocity en el celular"/>
-            <div><p>Escanea el QR y continúa con Google. También puedes abrir <b>velocitymusic.uk/vincular</b> o elegir <b>Este dispositivo → Vincular TV</b> en la app.</p>
+            <div><p>Escanea el QR y continúa con Google. También puedes abrir <b>velocitymusic.uk/vincular</b> o elegir <b>Este dispositivo → Vincular TV o auto</b> en la app.</p>
               <strong>{spaced(code)}</strong><p>Válido durante 5 minutos</p></div>
           </div>:<p role="status">Generando código…</p>}</>}
       <button aria-label="Cerrar" className="tv-back" onClick={close}>Cancelar</button>
@@ -117,18 +124,18 @@ export function ApproveTv({initial,close,guest}){
     try{
       await api.tvLogin('approve',{code,confirm:true});
       finish(true);
-    }catch(e){setError(e.status===410?'Código incorrecto, vencido o ya utilizado.':'No se pudo vincular la TV. Revisa tu conexión.');}
+    }catch(e){setError(e.status===410?'Código incorrecto, vencido o ya utilizado.':'No se pudo vincular la pantalla. Revisa tu conexión.');}
     finally{setBusy(false);}
   }
-  return <dialog ref={ref} className="tv-card tv-approve" aria-label="Vincular TV" onCancel={close}>
-    <small>VELOCITY MUSIC · TV</small>
-    {approved?<><h2>Confirma en el televisor</h2><p>Selecciona «Entrar en esta TV». Luego podrás elegirla desde Este dispositivo.</p></>:
+  return <dialog ref={ref} className="tv-card tv-approve" aria-label="Vincular TV o auto" onCancel={close}>
+    <small>VELOCITY MUSIC · VINCULAR</small>
+    {approved?<><h2>Confirma en la otra pantalla</h2><p>Selecciona el botón de confirmación en tu televisor o automóvil. Luego podrás elegirlo desde Este dispositivo.</p></>:
       guest?<p>Estás como invitado. Inicia sesión con tu cuenta personal y vuelve a escanear el QR.</p>:
-      <><h2>Vincular TV</h2><label>Código que aparece en tu televisor
-        <input aria-label="Código de TV" value={code} onChange={e=>change(clean(e.target.value))} placeholder="XXXXXXXX" autoComplete="off" autoCapitalize="characters"/></label>
-        <p>Esta TV tendrá acceso a tu cuenta de Velocity <b>{email}</b>. Autoriza solo si ves el mismo código en tu propia pantalla.</p>
+      <><h2>Vincular TV o auto</h2><label>Código que aparece en tu televisor o automóvil
+        <input aria-label="Código de vinculación" value={code} onChange={e=>change(clean(e.target.value))} placeholder="XXXXXXXX" autoComplete="off" autoCapitalize="characters"/></label>
+        <p>Esta pantalla tendrá acceso a tu cuenta de Velocity <b>{email}</b>. Autoriza solo si ves el mismo código en tu propia pantalla.</p>
         {error&&<p role="alert">{error}</p>}
-        <button disabled={busy || !email || code.length!==8} onClick={approve}>{busy?'Vinculando…':'Autorizar mi TV'}</button></>}
+        <button disabled={busy || !email || code.length!==8} onClick={approve}>{busy?'Vinculando…':'Autorizar pantalla'}</button></>}
     <button className="tv-back" onClick={close}>{approved?'Listo':'Cancelar'}</button>
   </dialog>;
 }

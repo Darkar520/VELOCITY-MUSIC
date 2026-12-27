@@ -167,7 +167,8 @@ export function homeProgram({rows, stations=[], history, favorites, mode, turn=0
         add(items,mix.label,mix.reason,[...fresh,...tracks]);
       }else add(items,mix.label,mix.reason,tracks);
     }
-    group(nextPage?'Más por descubrir · '+row.section.split(' ').at(-1):row.section,items,'collection');
+    const sectionParts = row.section.split(' ');
+    group(nextPage?'Más por descubrir · '+sectionParts[sectionParts.length - 1]:row.section,items,'collection');
   }
   if(mode==='balanced')groups.push(...saved);
   const songs = mode==='discover'? [...other,...suggestions] : mode==='familiar'?familiar:[...suggestions,...library];

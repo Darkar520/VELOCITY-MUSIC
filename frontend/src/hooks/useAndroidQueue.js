@@ -91,7 +91,7 @@ export function useAndroidQueue({audioRef, trackId, queue, playing, autoplay, re
         apply();
         dispatchAudio({type:'NATIVE_ADOPT',from,track:{...tracks[index],url:event.url},
           paused:audio.paused,buffering:audio.readyState < 3,position:audio.currentTime,duration:audio.duration});
-      }, !repeat && tracks.length === queue.length && tracks.at(-1)?.id === trackId);
+      }, !repeat && tracks.length === queue.length && tracks[tracks.length - 1]?.id === trackId);
       // Use the same square thumbnail as the visible player. Send each in a
       // separate bounded packet, never as a single multi-megabyte message.
       for (const t of tracks.slice(0,4)) {

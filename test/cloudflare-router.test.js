@@ -137,3 +137,28 @@ test('Cloudflare: los assets estáticos siguen en Pages', async (t) => {
   assert.equal(forwarded.url, 'https://velocity-music.pages.dev/assets/app.js');
   assert.equal(await response.text(), 'asset');
 });
+
+test('Cloudflare: redirige http://velocitymusic.uk a https:// conservando ruta y método', async (t) => {
+  const origin = t.mock.method(globalThis, 'fetch', async () => new Response('should-not-hit'));
+  const getResp = await router.fetch(new Request('http://velocitymusic.uk/auto?from=car'), {});
+  assert.equal(getResp.status, 301);
+  assert.equal(getResp.headers.get('location'), 'https://velocitymusic.uk/auto?from=car');
+  const postResp = await router.fetch(new Request('http://velocitymusic.uk/api/auth/login', { method: 'POST' }), {});
+  assert.equal(postResp.status, 308);
+  assert.equal(postResp.headers.get('location'), 'https://velocitymusic.uk/api/auth/login');
+  assert.equal(origin.mock.callCount(), 0);
+});
+
+test('Cloudflare: /api/auth/config reintenta un 503 HTML transitorio del túnel', async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return calls === 1
+      ? new Response('<html>503</html>', { status: 503, headers: { 'content-type': 'text/html' } })
+      : Response.json({ googleClientId: 'cid-123', spotifyClientId: '' });
+  });
+  const response = await router.fetch(new Request('https://velocitymusic.uk/api/auth/config'), {});
+  assert.equal(calls, 2);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { googleClientId: 'cid-123', spotifyClientId: '' });
+});

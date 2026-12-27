@@ -831,7 +831,7 @@ export default function App() {
 
   if (!authed) {
     const loginMode = screen || screenFor(navigator.userAgent,'auto');
-    const login = <AuthScreen onAuthed={handleAuthed} T={T} tv={loginMode==='tv'} />;
+    const login = <AuthScreen onAuthed={handleAuthed} T={T} tv={loginMode==='tv'} car={loginMode==='car'} />;
     return loginMode ? <ScreenLogin mode={loginMode} install={installEvt && events.installApp}>{login}</ScreenLogin> : login;
   }
 

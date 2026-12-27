@@ -80,7 +80,7 @@ export function spaceArtists(tracks, keepFirst=false) {
   const remaining=g=>g.items.length-g.used;
   const due=g=>(g.used+.5)/g.items.length;
   while(out.length<tracks.length){
-    const last=out.length?artist(out.at(-1)):null;
+    const last=out.length?artist(out[out.length - 1]):null;
     const left=tracks.length-out.length;
     let choice,largest;
     for(const g of buckets){

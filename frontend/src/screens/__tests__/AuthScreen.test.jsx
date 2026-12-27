@@ -136,4 +136,20 @@ describe('AuthScreen', () => {
     await waitFor(() => expect(apiMock.authConfig).toHaveBeenCalled());
     expect(screen.getByPlaceholderText('Correo electrónico')).toBeTruthy();
   });
+
+  it('conserva el botón de Google cargado y detiene el sondeo cuando el servidor responde', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      apiMock.authConfig.mockResolvedValue({ googleClientId: 'cid-ok' });
+      apiMock.pingBackend.mockResolvedValue(true);
+      setup();
+      expect(await screen.findByText('Continuar con Google')).toBeTruthy();
+      expect(apiMock.authConfig).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(25000);
+      expect(apiMock.authConfig).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Continuar con Google')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

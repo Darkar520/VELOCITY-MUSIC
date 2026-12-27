@@ -8,9 +8,10 @@ import { EQViz, Spinner, ProgressRing, DownloadAllButton, CoverImg, SectionHeade
 
 import {TvLogin,pendingTv,rememberTv} from '../connect/TvLogin.jsx';
 
-export function AuthScreen({ onAuthed, T, tv=false }) {
+export function AuthScreen({ onAuthed, T, tv=false, car=false }) {
+  const screenPair = tv || car;
   const [linking,link]=useState(false);
-  const [pairingPhone]=useState(()=>!tv && pendingTv()!=null);
+  const [pairingPhone]=useState(()=>!screenPair && pendingTv()!=null);
   useEffect(()=>{if(pairingPhone)rememberTv();},[pairingPhone]);
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
@@ -21,23 +22,42 @@ export function AuthScreen({ onAuthed, T, tv=false }) {
   const [okMsg, setOkMsg] = useState('');
   const [googleClientId, setGoogleClientId] = useState('');
   const [backendDown, setBackendDown] = useState(false);
+  const googleClientIdRef = useRef('');
   useEffect(() => {
     let cancelled = false;
+    let timer = null;
     const refresh = async () => {
-      try {
-        const cfg = await api.authConfig();
-        if (!cancelled) setGoogleClientId((cfg && cfg.googleClientId) || '');
-      } catch { if (!cancelled) setGoogleClientId(''); }
+      let hasGoogle = Boolean(googleClientIdRef.current);
+      if (!hasGoogle) {
+        try {
+          const cfg = await api.authConfig();
+          const cid = (cfg && cfg.googleClientId) || '';
+          if (!cancelled && cid) {
+            googleClientIdRef.current = cid;
+            setGoogleClientId(cid);
+            hasGoogle = true;
+          }
+        } catch { /* conservar valor conocido y reintentar si falta */ }
+      }
+      let down = false;
       try {
         const ok = await api.pingBackend();
-        if (!cancelled) setBackendDown(!ok);
-      } catch { if (!cancelled) setBackendDown(true); }
+        down = !ok;
+      } catch { down = true; }
+      if (!cancelled) {
+        setBackendDown(down);
+        // Solo volver a sondear mientras el servidor no responda o falte la
+        // configuración de Google; evitar consumo innecesario en bucle infinito.
+        if (down || !hasGoogle) timer = setTimeout(refresh, 8000);
+      }
+    };
+    const onOnline = () => {
+      clearTimeout(timer);
+      refresh();
     };
     refresh();
-    // Reintentar: si el backend se cae y vuelve, login/Google reaparecen solos.
-    const iv = setInterval(refresh, 8000);
-    window.addEventListener('online', refresh);
-    return () => { cancelled = true; clearInterval(iv); window.removeEventListener('online', refresh); };
+    window.addEventListener('online', onOnline);
+    return () => { cancelled = true; clearTimeout(timer); window.removeEventListener('online', onOnline); };
   }, []);
   const onSuccess = useRef(onAuthed);
   onSuccess.current = onAuthed;
@@ -52,7 +72,7 @@ export function AuthScreen({ onAuthed, T, tv=false }) {
   }), []);
 
   const googleLogin = async () => {
-    if(tv){link(true);return;}
+    if(screenPair){link(true);return;}
     if (!googleClientId) return;
     setBusy(true); setErr(''); setOkMsg('');
     // Flujo de redirect completo (no popup). Google redirige a
@@ -62,7 +82,10 @@ export function AuthScreen({ onAuthed, T, tv=false }) {
     // redirect_uri SIN barra final: debe coincidir EXACTO con Google Cloud
     // Console. El callback carga callback.js por ruta ABSOLUTA para que no
     // falle cuando la URL no termina en / (bug "Conectando…" eterno).
-    const redirect = window.location.origin + '/auth/google/callback';
+    const origin = window.location.protocol === 'http:' && window.location.hostname === 'velocitymusic.uk'
+      ? 'https://velocitymusic.uk'
+      : window.location.origin;
+    const redirect = origin + '/auth/google/callback';
     try {
       const native = installPlatform() === 'native';
       if (native && /VelocityAndroid\/3\.45\.0\b/.test(navigator.userAgent)) {
@@ -120,7 +143,7 @@ export function AuthScreen({ onAuthed, T, tv=false }) {
 
   const input = { width:'100%', background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'13px 15px', fontSize:14, color:'var(--txt-0)', outline:'none', fontFamily:'Inter,sans-serif', marginBottom:12 };
 
-  if(linking) return <TvLogin onAuthed={onSuccess} close={()=>link(false)}/>;
+  if(linking) return <TvLogin mode={car?'car':tv?'tv':'device'} onAuthed={onSuccess} close={()=>link(false)}/>;
   return (
     <div style={{ minHeight:'100dvh', background:`radial-gradient(circle at 30% 0%, #0d1320, #04060a 60%)`, display:'flex', alignItems:'center', justifyContent:'center', padding:20, fontFamily:'Inter,sans-serif' }}>
       <main role="main" aria-label="Inicio de sesión" className="fade-up" style={{ width:'min(420px, 100%)', background:'var(--surf-0)', border:'1px solid var(--line)', borderRadius:28, padding:'34px 28px', boxShadow:`0 30px 90px #000c, 0 0 40px ${hex2rgba(T.accent,.1)}` }}>
@@ -135,8 +158,8 @@ export function AuthScreen({ onAuthed, T, tv=false }) {
         <div style={{ fontSize:22, fontWeight:900, color:'var(--txt-0)', marginBottom:4 }}>{mode==='login'?'Inicia sesión':'Crea tu cuenta'}</div>
         <div style={{ fontSize:12.5, color:'var(--txt-2)', marginBottom:22 }}>{mode==='login'?'Entra para acceder a tu música.':'Regístrate para guardar tu biblioteca.'}</div>
 
-        {pairingPhone&&<p style={{color:T.accent}}>Inicia sesión para autorizar tu televisor. Comprueba el código antes de vincularlo.</p>}
-        {tv&&<button className="tv-entry" type="button" data-first="" onClick={googleLogin} disabled={busy}>
+        {pairingPhone&&<p style={{color:T.accent}}>Inicia sesión para autorizar tu televisor o automóvil. Comprueba el código antes de vincularlo.</p>}
+        {screenPair&&<button className="tv-entry" type="button" data-first="" onClick={googleLogin} disabled={busy}>
           Continuar con Google <small>Usa tu celular · QR o código</small>
         </button>}
         <form onSubmit={submit}>
@@ -151,13 +174,19 @@ export function AuthScreen({ onAuthed, T, tv=false }) {
           </button>
         </form>
 
-        {!tv && googleClientId && (<>
+        {!screenPair && googleClientId && (<>
           <div style={{ display:'flex', alignItems:'center', gap:10, margin:'18px 0 16px' }}><div style={{ flex:1, height:1, background:'var(--line)' }} /><span style={{ fontSize:11, color:'var(--txt-2)', fontWeight:700 }}>o</span><div style={{ flex:1, height:1, background:'var(--line)' }} /></div>
           <button onClick={googleLogin} disabled={busy} className="btn-tap" style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:10, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'12px 0', cursor:'pointer', opacity: busy?.7:1 }}>
             <svg width="18" height="18" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A10.99 10.99 0 0012 23z" fill="#34A853"/><path d="M5.84 14.09a6.6 6.6 0 010-4.18V7.07H2.18a10.99 10.99 0 000 9.86l3.66-2.84z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15A10.98 10.98 0 0012 1 10.99 10.99 0 002.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
             <span style={{ fontSize:13, fontWeight:700, color:'var(--txt-0)' }}>Continuar con Google</span>
           </button>
         </>)}
+
+        {!screenPair && !pairingPhone && (
+          <button type="button" onClick={() => link(true)} disabled={busy} className="btn-tap" style={{ width:'100%', marginTop:10, display:'flex', alignItems:'center', justifyContent:'center', gap:8, background:'var(--surf-1)', border:'1px solid var(--line)', borderRadius:14, padding:'11px 0', cursor:'pointer', color:'var(--txt-1)', fontSize:12.5, fontWeight:700, opacity: busy?.7:1 }}>
+            Vincular con tu celular (QR o código)
+          </button>
+        )}
 
         <button onClick={guestLogin} disabled={busy} className="btn-tap" style={{ width:'100%', marginTop:10, display:'flex', alignItems:'center', justifyContent:'center', gap:9, background:'transparent', border:'1px dashed var(--line)', borderRadius:14, padding:'12px 0', cursor:'pointer', color:'var(--txt-1)', fontSize:13, fontWeight:700, opacity: busy?.7:1 }}>
           <Icon.User c="var(--txt-1)" sz={17} /> Entrar como invitado
