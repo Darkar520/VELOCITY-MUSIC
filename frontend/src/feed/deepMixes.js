@@ -79,7 +79,7 @@ export function balancedMix(pool,seed,variant=0,preferredIds=new Set()){
     for(const track of out){const key=artistIdentity(track.artist);if(!remaining.has(key))remaining.set(key,[]);remaining.get(key).push(track);}
     const ordered=[];
     while(ordered.length<out.length){
-      const last=artistIdentity(ordered.at(-1)?.artist);
+      const last=artistIdentity(ordered[ordered.length - 1]?.artist);
       const candidates=[...remaining].filter(([key,tracks])=>key!==last&&tracks.length).sort((a,b)=>b[1].length-a[1].length);
       if(!candidates.length)break;
       ordered.push(candidates[0][1].shift());

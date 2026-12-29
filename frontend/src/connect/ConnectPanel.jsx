@@ -78,7 +78,7 @@ export function DevicePanel({remote:r,guest}) {
       {!r.devices.length&&<p>{guest?'Inicia sesión con la misma cuenta en ambas pantallas. Los perfiles de invitado son independientes.':
         'Abre Velocity con esta cuenta en el televisor o el automóvil y deja la aplicación visible.'}</p>}
       <small>velocitymusic.uk/tv · velocitymusic.uk/auto</small>
-      <button type="button" className="vc-link" onClick={()=>{close();showPair('');}}>Vincular TV</button></>}
+      <button type="button" className="vc-link" onClick={()=>{close();showPair('');}}>Vincular TV o auto</button></>}
       {r.selected?<button className="vc-link" type="button" disabled={r.busy} onClick={r.detach}>Dejar sonando en la pantalla y conservar aquí en pausa</button>:
         <LocalOutputs close={close}/>}
     </div>}

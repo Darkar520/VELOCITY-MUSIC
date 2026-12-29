@@ -181,7 +181,9 @@ export function useLibraryActions({ authed, email = '', showToast } = {}) {
 
   const createPlaylist = useCallback(async (name) => {
     const store = useLibraryStore.getState();
-    const id = 'local-' + crypto.randomUUID();
+    const id = 'local-' + (globalThis.crypto?.randomUUID
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
     store.createPlaylistLocal(id, name);
     enqueueEdit(pendingScope, 'createPlaylist', [name, id]).catch(() => showToast?.('Playlist pendiente de sincronización'));
     return id;

@@ -14,7 +14,7 @@ export function homeLayout(raw) {
   const savedOrder = Array.isArray(raw?.order) ? raw.order : [];
   const order = [...new Set([...savedOrder.filter(k => keys.includes(k)), ...keys])];
   const hidden = keys.filter(k => Array.isArray(raw?.hidden) && raw.hidden.includes(k));
-  const mode = typeof raw?.mode==='string' && Object.hasOwn(HOME_MODES,raw.mode) ? raw.mode : 'balanced';
+  const mode = typeof raw?.mode==='string' && Object.prototype.hasOwnProperty.call(HOME_MODES,raw.mode) ? raw.mode : 'balanced';
   return {order, hidden: hidden.length === keys.length ? [] : hidden, mode};
 }
 

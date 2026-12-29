@@ -45,7 +45,7 @@ export function orderDjStation(tracks, { recent = [], favorites = [], previous =
   const remaining = tracks.map((track, index) => ({ track, index, score: 20 - index * .15 + (favoritesSet.has(track.id) ? 6 : 0) + (preferred.has(artistIdentity(track.artist)) ? 4 : 0) - (recentSet.has(track.id) ? 10 : 0) - (previousSet.has(track.id) ? 12 : 0) }));
   const out = [], counts = new Map();
   while (remaining.length) {
-    const last = artistIdentity(out.at(-1)?.artist);
+    const last = artistIdentity(out[out.length - 1]?.artist);
     remaining.sort((a, b) => {
       const score = item => item.score - (counts.get(artistIdentity(item.track.artist)) || 0) * 4 - (last && artistIdentity(item.track.artist) === last ? 30 : 0);
       return score(b) - score(a) || a.index - b.index;

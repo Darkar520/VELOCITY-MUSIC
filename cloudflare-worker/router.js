@@ -25,7 +25,7 @@ const BACKEND_EXACT = ['/img'];
 
 // Default to one origin call. In particular /api/playback/prepare,
 // /api/resolve and signed streams must never amplify extractor work.
-const CHEAP_READS = new Set(['/img', '/api/status', '/api/health', '/api/search',
+const CHEAP_READS = new Set(['/img', '/api/status', '/api/health', '/api/auth/config', '/api/search',
   '/api/search/ytm', '/api/search/all', '/api/search/more', '/api/artist', '/api/album', '/api/tracks']);
 const isTunnelStatus = status => status === 502 || status === 503 || status === 504 ||
   (status >= 520 && status <= 529);
@@ -35,6 +35,13 @@ const isJson = response => /^application\/(?:[\w.-]+\+)?json(?:\s*;|$)/i
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Navegadores de automóvil/TV suelen abrir http:// si no se escribe el esquema.
+    // Redirigir a HTTPS evita fallos de Google OAuth (redirect_uri_mismatch) y
+    // mantiene disponible el contexto seguro (Service Worker, Web Crypto).
+    if (url.protocol === 'http:' && url.hostname === 'velocitymusic.uk') {
+      url.protocol = 'https:';
+      return Response.redirect(url.toString(), ['GET', 'HEAD'].includes(request.method) ? 301 : 308);
+    }
     const path = url.pathname;
 
     // ── Rutas de backend ──────────────────────────────────────

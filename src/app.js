@@ -232,6 +232,17 @@ export function createApp(deps = {}) {
   // Admin endpoints: límite más estricto (30 req/min) para mitigar brute-force
   // de ADMIN_KEY aunque la comparación sea timing-safe.
   const adminLimiter = createRateLimiter({ windowMs: 60_000, max: 30, message: 'Demasiadas peticiones admin. Espera un minuto.' });
+  // Configuración pública de auth (solo lectura): registrada antes de authLimiter
+  // para que el polling de AuthScreen o múltiples dispositivos en la misma IP no
+  // agoten la cuota anti-fuerza-bruta de /api/auth/login|register|guest|google.
+  app.get('/api/auth/config', apiLimiter, (_req, res) => {
+    res.json({
+      googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+      // Client ID de Spotify (público en apps OAuth Implicit/PKCE). Sin secret.
+      // El operador lo configura UNA vez en .env; el usuario final solo pega el enlace.
+      spotifyClientId: process.env.SPOTIFY_CLIENT_ID || '',
+    });
+  });
   app.use('/api/auth', authLimiter);
   for (const p of ['/api/search', '/api/search/all', '/api/playlist', '/api/resolve', '/api/radio', '/api/artist', '/api/album', '/api/lyrics']) {
     app.use(p, apiLimiter);
@@ -1124,16 +1135,6 @@ export function createApp(deps = {}) {
         .status(500)
         .json({ error: 'Fallo durante la instalación.', detail: String(err.message || err) });
     }
-  });
-
-  // ---- Configuración pública de auth (la consume el frontend) ----
-  app.get('/api/auth/config', (req, res) => {
-    res.json({
-      googleClientId: process.env.GOOGLE_CLIENT_ID || '',
-      // Client ID de Spotify (público en apps OAuth Implicit/PKCE). Sin secret.
-      // El operador lo configura UNA vez en .env; el usuario final solo pega el enlace.
-      spotifyClientId: process.env.SPOTIFY_CLIENT_ID || '',
-    });
   });
 
   // ---- Autenticación ----

@@ -93,7 +93,7 @@ export function useHomeFeed({authed,downloaded,recentSearches=[],onboardPrefs,of
       else row.mixes.push({...mix,tracks,pending:!['Tus playlists','Escuchado recientemente','De tus Me gusta','Listas para offline'].includes(section)});
       // Publish a complete collection as soon as one style is ready.
       // Pending fragments remain artwork previews only.
-      const entry=existing||row.mixes.at(-1);
+      const entry=existing||row.mixes[row.mixes.length - 1];
       if(entry.pending && entry.tracks.length>=MIX_TARGET && uniqueSongs(entry.tracks).length>=MIX_TARGET){
         entry.pending=false;
       }
