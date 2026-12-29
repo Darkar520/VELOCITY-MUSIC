@@ -1,6 +1,8 @@
 package uk.velocitymusic.app;
 
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +18,8 @@ final class StreamUrl {
     static final int MAX_ARTWORK_LENGTH = 2048;
     private static final Pattern VALUE = Pattern.compile("[?&](exp|sig|id|_r|purpose)=([^&#]*)");
     private static final Pattern ARTWORK_HOST = Pattern.compile("(^|\\.)(googleusercontent\\.com|ggpht\\.com|ytimg\\.com|mzstatic\\.com)$");
+    private static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
+    private static final Pattern YT_VI = Pattern.compile("^/vi/([A-Za-z0-9_-]{11})/(.+)$");
 
     private StreamUrl() { }
 
@@ -39,6 +43,77 @@ final class StreamUrl {
             return url.startsWith(origin + "/");
         }
         return false;
+    }
+
+    /** Only an 11-char YouTube recording id can derive a thumbnail. */
+    static boolean isVideoId(String id) {
+        return id != null && VIDEO_ID.matcher(id).matches();
+    }
+
+    /** Deterministic YouTube thumbnail for a recording id, or "". */
+    static String hqFallback(String id) {
+        return isVideoId(id) ? "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg" : "";
+    }
+
+    /**
+     * Normalize a cover to a native-safe artwork URL: extract the allowlisted
+     * inner URL from a /img?u= proxy, keep an allowlisted direct URL, and
+     * otherwise fall back to hqdefault for a real 11-char id. Never forwards
+     * data:/blob:/foreign hosts.
+     */
+    static String normalizeArtwork(String cover, String id, String origin) {
+        if (cover != null && !cover.isEmpty() && cover.startsWith("/img?")) {
+            try {
+                for (String pair : cover.substring(5).split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0 && "u".equals(pair.substring(0, eq))) {
+                        String inner = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                        if (artworkAllowed(inner, origin)) return inner;
+                        break;
+                    }
+                }
+            } catch (Exception ignored) { /* fall through to hq fallback */ }
+            String fallback = hqFallback(id);
+            return fallback.isEmpty() ? "" : fallback;
+        }
+        if (artworkAllowed(cover, origin)) return cover;
+        return hqFallback(id);
+    }
+
+    /**
+     * Fallback for a failed remote artwork load: only when the URI itself is
+     * an i.ytimg.com /vi/<11>/... URL that is not already hqdefault.jpg.
+     * Returns "" when the id cannot be derived from the URI.
+     */
+    static String artworkFallbackForUri(String uri) {
+        if (uri == null || uri.isEmpty()) return "";
+        try {
+            URI parsed = new URI(uri);
+            if (!"https".equalsIgnoreCase(parsed.getScheme()) || !"i.ytimg.com".equalsIgnoreCase(parsed.getHost())) return "";
+            Matcher m = YT_VI.matcher(parsed.getPath() == null ? "" : parsed.getPath());
+            if (!m.matches() || "hqdefault.jpg".equals(m.group(2))) return "";
+            return "https://i.ytimg.com/vi/" + m.group(1) + "/hqdefault.jpg";
+        } catch (Exception invalid) {
+            return "";
+        }
+    }
+
+    /**
+     * Fallback extraction for a failed metadata artwork load: derive
+     * hqdefault from an i.ytimg.com /vi/<11>/ URI first; otherwise use a
+     * stored extras fallback only when it is an allowlisted
+     * https://i.ytimg.com/vi/<11>/hqdefault.jpg URL.
+     */
+    static String fallbackArtworkFrom(String uri, String extra) {
+        String derived = artworkFallbackForUri(uri);
+        if (!derived.isEmpty()) return derived;
+        if (extra != null && artworkAllowed(extra, null)
+                && extra.startsWith("https://i.ytimg.com/vi/") && extra.endsWith("/hqdefault.jpg")) {
+            String id = extra.substring("https://i.ytimg.com/vi/".length(),
+                    extra.length() - "/hqdefault.jpg".length());
+            if (isVideoId(id)) return extra;
+        }
+        return "";
     }
 
     /** Same origin, exact proxy path, bounded length. */

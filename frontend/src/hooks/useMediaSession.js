@@ -1,7 +1,7 @@
 import { request as networkRequest, useConnectionStore } from '../store/connectionStore.js';
 /** OS controls and artwork have their own lifecycle, independent of audio URLs. */
-import { useEffect, useRef } from 'react';
-import { bestCoverFor } from '../catalog.js';
+import { useEffect, useRef, useState } from 'react';
+import { bestCoverFor, subscribeTrack } from '../catalog.js';
 import { hiResCover } from '../helpers.js';
 import { mediaSessionPlaybackState } from '../audioContinuity.js';
 import { usePlayerStore } from '../store/playerStore.js';
@@ -15,6 +15,14 @@ export function useMediaSession({
   const manual = useConnectionStore(s => s.manualOffline);
   const latest = useRef(null);
   latest.current = { track, vol, audioRef, ctlRef, nextTrackActionRef, prevTrackActionRef };
+  const [coverTick, setCoverTick] = useState(0);
+  // Catalog may learn/correct a cover after playback started, without changing
+  // track.cover (e.g. a derived hqdefault). Recompute and re-emit instead of
+  // keeping the first attempt. Audio state is untouched.
+  useEffect(() => {
+    if (!track?.id) return;
+    return subscribeTrack(track.id, () => setCoverTick(t => t + 1));
+  }, [track?.id]);
   const cover = bestCoverFor(track?.id, track?.cover);
 
   const setMediaSessionState = (state, positionHint) => {
@@ -97,7 +105,18 @@ export function useMediaSession({
         apply([{ src: src.href }]); // no invented JPEG MIME or dimensions
         image = new Image();
         image.onload = () => { clearTimeout(timer); };
-        image.onerror = () => { clearTimeout(timer); apply(appArt); };
+        // Primary failed: try the proxy hqdefault for a real 11-char YouTube
+        // id (not SoundCloud) before falling back to the app icon.
+        const fallback = track?.id && /^[A-Za-z0-9_-]{11}$/.test(String(track.id)) && track.source !== 'soundcloud'
+          ? new URL('/img?' + new URLSearchParams({ u: `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`, id: String(track.id) }), location.href).href
+          : null;
+        image.onerror = () => {
+          if (fallback && fallback !== src.href) {
+            image.onload = () => { clearTimeout(timer); apply([{ src: fallback }]); };
+            image.onerror = () => { clearTimeout(timer); apply(appArt); };
+            image.src = fallback;
+          } else { clearTimeout(timer); apply(appArt); }
+        };
         timer = setTimeout(() => { image.onload = null; image.onerror = null; }, 8000);
         image.src = src.href;
       } catch { apply(appArt); }
@@ -109,6 +128,9 @@ export function useMediaSession({
       if (image) { image.onload = null; image.onerror = null; }
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
+  // coverTick only forces a re-render so `cover` is recomputed; it must not
+  // re-run this effect (that would abort the in-flight image load). The
+  // effect re-runs only when cover itself actually changes.
   }, [track?.id, track?.title, track?.artist, track?.album, cover, manual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

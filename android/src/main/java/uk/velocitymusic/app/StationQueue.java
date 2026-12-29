@@ -28,7 +28,12 @@ final class StationQueue {
         shuffle = plan.optBoolean("shuffle");
         items = plan.has("logical") ? plan.getJSONArray("logical") : plan.getJSONArray("items");
         local = plan.optJSONArray("local");
-        for (int i=0; i<items.length(); i++) items.getJSONObject(i).remove("url");
+        for (int i=0; i<items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            item.remove("url");
+            String cover = item.optString("artwork", item.optString("cover", ""));
+            if (!cover.isEmpty()) item.put("artwork", StreamUrl.normalizeArtwork(cover, item.optString("id", ""), null));
+        }
     }
 
     int index(String current) {
@@ -116,7 +121,7 @@ final class StationQueue {
             added.put(new JSONObject().put("id",key).put("title",t.getString("title"))
                     .put("artist",t.getString("artist")).put("artistId",t.optString("artistId"))
                     .put("album",t.optString("album")).put("durationMs",Math.round(t.optDouble("durationSeconds",0)*1000))
-                    .put("artwork",t.optString("cover",t.optString("artworkUrl",""))));
+                    .put("artwork",StreamUrl.normalizeArtwork(t.optString("cover",t.optString("artworkUrl","")),key,origin)));
         }
         if (added.length()==0) return false;
         JSONArray merged=new JSONArray();

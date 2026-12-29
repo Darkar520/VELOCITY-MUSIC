@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { encodeArtwork, loadAndroidArtwork, nativeCoverSource } from '../androidArtwork.js';
+import { cacheTrack } from '../catalog.js';
+import { encodeArtwork, hqFallbackFor, loadAndroidArtwork, nativeCoverSource } from '../androidArtwork.js';
 
 it('sends only an image source from a supported provider for native recovery', () => {
   const url = 'https://yt3.googleusercontent.com/art=w900-h900';
@@ -63,6 +64,51 @@ it('ignores a stale cover after skip, supports inline art offline and tolerates 
   encode.mockImplementation(() => { throw Error('canvas blocked'); });
   expect(() => images[1].onload()).not.toThrow();
   expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('keeps direct Google artwork and falls back deterministically to hqdefault', () => {
+  const id = 'PkiIPzG37vQ';
+  expect(nativeCoverSource('https://lh3.googleusercontent.com/official.jpg')).toBe('https://lh3.googleusercontent.com/official.jpg');
+  expect(nativeCoverSource(`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`)).toBe(`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`);
+  expect(nativeCoverSource('', false, id)).toBe(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
+  expect(nativeCoverSource('https://lh3.googleusercontent.com/' + 'x'.repeat(2100), false, id)).toBe(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
+  expect(nativeCoverSource('https://evil.example/cover.jpg', false, id)).toBe('');
+  expect(nativeCoverSource('', false, 'short')).toBe('');
+  expect(nativeCoverSource('data:image/png;base64,abc', false, id)).toBe('');
+});
+
+it('falls back primary -> original -> hqdefault when the primary image fails', () => {
+  const id = 'PkiIPzG37vQ';
+  const images = [];
+  vi.stubGlobal('Image', class { constructor() { images.push(this); } removeAttribute() {} });
+  const cover = 'https://lh3.googleusercontent.com/art=w900-h900';
+  loadAndroidArtwork(cover, false, vi.fn(), id);
+  expect(images[0].src).toContain('w512-h512');
+  images[0].onerror();
+  expect(images[0].src).toBe(cover);
+  images[0].onerror();
+  expect(images[0].src).toBe(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
+});
+
+it('never derives hqdefault for a SoundCloud track with an 11-char id', () => {
+  const id = '12345678901';
+  cacheTrack({ id, source: 'soundcloud', title: 'SC', artist: 'Artist' });
+  expect(hqFallbackFor(id)).toBe('');
+  expect(nativeCoverSource('', false, id)).toBe('');
+  expect(nativeCoverSource('https://lh3.googleusercontent.com/sc.jpg', false, id)).toBe('https://lh3.googleusercontent.com/sc.jpg');
+  const images = [];
+  vi.stubGlobal('Image', class { constructor() { images.push(this); } removeAttribute() {} });
+  const publish = vi.fn();
+  loadAndroidArtwork('', false, publish, id);
+  expect(images).toHaveLength(0);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it('uses hqdefault directly when the cover is empty but the id is a recording', () => {
+  const images = [];
+  vi.stubGlobal('Image', class { constructor() { images.push(this); } removeAttribute() {} });
+  loadAndroidArtwork('', false, vi.fn(), 'PkiIPzG37vQ');
+  expect(images[0].src).toBe('https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg');
 });
 
 it('does not open remote images in manual offline mode on a cache miss', async () => {

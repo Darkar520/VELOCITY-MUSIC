@@ -35,6 +35,29 @@ public class StationQueueTest {
         assertFalse(snapshot.contains("privateGrant"));
         assertFalse(snapshot.contains("sig="));
     }
+    @Test public void appendedRadioItemsNormalizeProxyCoverAndFallbackById() throws Exception {
+        StationQueue q = create();
+        String inner = "https://lh3.googleusercontent.com/radio=w512";
+        JSONObject track = new JSONObject().put("id", "PkiIPzG37vQ").put("title", "Radio")
+                .put("artist", "Artist").put("url", "/api/stream-proxy?id=PkiIPzG37vQ&exp=9000000000&sig=qa")
+                .put("cover", "/img?u=" + java.net.URLEncoder.encode(inner, java.nio.charset.StandardCharsets.UTF_8) + "&id=PkiIPzG37vQ");
+        JSONObject response = new JSONObject().put("station", "s").put("batch", "radio")
+                .put("tracks", new JSONArray().put(track));
+        assertTrue(q.append("a", response, ORIGIN, new HashMap<>()));
+        assertEquals(inner, q.items.getJSONObject(q.index("PkiIPzG37vQ")).optString("artwork"));
+    }
+
+    @Test public void appendedRadioItemWithoutCoverFallsBackToHqdefault() throws Exception {
+        StationQueue q = create();
+        JSONObject track = new JSONObject().put("id", "PkiIPzG37vQ").put("title", "Radio")
+                .put("artist", "Artist").put("url", "/api/stream-proxy?id=PkiIPzG37vQ&exp=9000000000&sig=qa");
+        JSONObject response = new JSONObject().put("station", "s").put("batch", "nocover")
+                .put("tracks", new JSONArray().put(track));
+        assertTrue(q.append("a", response, ORIGIN, new HashMap<>()));
+        assertEquals("https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg",
+                q.items.getJSONObject(q.index("PkiIPzG37vQ")).optString("artwork"));
+    }
+
     @Test public void lateWebViewWindowCannotUndoNativeRefill() throws Exception {
         StationQueue q=create();
         StationQueue previous=create();

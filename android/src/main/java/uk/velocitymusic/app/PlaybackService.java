@@ -2,6 +2,7 @@ package uk.velocitymusic.app;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
@@ -19,6 +20,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.util.BitmapLoader;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSourceBitmapLoader;
@@ -38,6 +40,7 @@ import androidx.media3.session.SessionResult;
 
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.SettableFuture;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -52,6 +55,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -318,7 +322,7 @@ public final class PlaybackService extends MediaSessionService {
         player.addListener(listener);
         session = new MediaSession.Builder(this, player)
                 .setSessionActivity(sessionActivity())
-                .setBitmapLoader(new CacheBitmapLoader(new DataSourceBitmapLoader(this)))
+                .setBitmapLoader(new CacheBitmapLoader(new HqFallbackBitmapLoader(new DataSourceBitmapLoader(this))))
                 .setCallback(callback)
                 .build();
         setMediaNotificationProvider(new DefaultMediaNotificationProvider.Builder(this)
@@ -465,13 +469,19 @@ public final class PlaybackService extends MediaSessionService {
         if (!"image/jpeg".equals(bounds.outMimeType) || bounds.outWidth != bounds.outHeight
                 || bounds.outWidth < 1 || bounds.outWidth > ART_MAX_PX) return;
         synchronized (artwork) { artwork.put(id, bytes); }
-        MediaItem current = player.getCurrentMediaItem();
-        if (current != null && id.equals(current.mediaId)) {
-            MediaMetadata updated = current.mediaMetadata.buildUpon()
-                    .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    .build();
-            player.replaceMediaItem(player.getCurrentMediaItemIndex(),
-                    current.buildUpon().setMediaMetadata(updated).build());
+        if (player == null) return;
+        // Update every timeline entry with this id (not only the current one):
+        // pre-sent art must already be on the item the lock screen advances
+        // to, without touching position or playback.
+        int count = player.getMediaItemCount();
+        for (int i = 0; i < count; i++) {
+            MediaItem item = player.getMediaItemAt(i);
+            if (item != null && id.equals(item.mediaId)) {
+                MediaMetadata updated = item.mediaMetadata.buildUpon()
+                        .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                        .build();
+                player.replaceMediaItem(i, item.buildUpon().setMediaMetadata(updated).build());
+            }
         }
     }
 
@@ -577,6 +587,12 @@ public final class PlaybackService extends MediaSessionService {
         if (item.durationMs > 0) meta.setDurationMs(item.durationMs);
         if (!item.artwork.isEmpty() && StreamUrl.artworkAllowed(item.artwork, origin)) {
             meta.setArtworkUri(Uri.parse(item.artwork));
+            String fallback = StreamUrl.hqFallback(item.id);
+            if (!fallback.isEmpty() && !fallback.equals(item.artwork)) {
+                Bundle extras = new Bundle();
+                extras.putString("velocity.fallbackArtwork", fallback);
+                meta.setExtras(extras);
+            }
         }
         byte[] jpeg;
         synchronized (artwork) { jpeg = artwork.get(item.id); }
@@ -619,6 +635,61 @@ public final class PlaybackService extends MediaSessionService {
         }
         main.removeCallbacks(tick);
         if (state.scheduleTick()) main.postDelayed(tick, TICK_MS);
+    }
+
+    /**
+     * Thin wrapper over DataSourceBitmapLoader: if a remote artwork load
+     * fails and the URI itself is an i.ytimg.com /vi/<11>/... URL that is
+     * not already hqdefault.jpg, retry once with hqdefault.jpg. The
+     * StreamUrl.artworkAllowed boundary is unchanged.
+     */
+    private static final class HqFallbackBitmapLoader implements BitmapLoader {
+        private static final Executor DIRECT = r -> r.run();
+        private final BitmapLoader delegate;
+
+        HqFallbackBitmapLoader(BitmapLoader delegate) { this.delegate = delegate; }
+
+        @Override public boolean supportsMimeType(String mimeType) { return delegate.supportsMimeType(mimeType); }
+
+        @Override public ListenableFuture<Bitmap> decodeBitmap(byte[] bytes) { return delegate.decodeBitmap(bytes); }
+
+        @Override public ListenableFuture<Bitmap> loadBitmap(Uri uri) {
+            String fallback = StreamUrl.artworkFallbackForUri(uri == null ? null : uri.toString());
+            if (fallback.isEmpty()) return delegate.loadBitmap(uri);
+            return withFallback(delegate.loadBitmap(uri), () -> delegate.loadBitmap(Uri.parse(fallback)));
+        }
+
+        @Override public ListenableFuture<Bitmap> loadBitmapFromMetadata(MediaMetadata metadata) {
+            if (metadata != null && metadata.artworkData != null) {
+                return delegate.loadBitmapFromMetadata(metadata);
+            }
+            Uri uri = metadata == null ? null : metadata.artworkUri;
+            String extra = metadata != null && metadata.extras != null
+                    ? metadata.extras.getString("velocity.fallbackArtwork") : null;
+            String fallback = StreamUrl.fallbackArtworkFrom(uri == null ? null : uri.toString(), extra);
+            if (fallback.isEmpty()) return delegate.loadBitmapFromMetadata(metadata);
+            return withFallback(delegate.loadBitmapFromMetadata(metadata),
+                    () -> delegate.loadBitmap(Uri.parse(fallback)));
+        }
+
+        private ListenableFuture<Bitmap> withFallback(ListenableFuture<Bitmap> primary,
+                java.util.function.Supplier<ListenableFuture<Bitmap>> retry) {
+            SettableFuture<Bitmap> result = SettableFuture.create();
+            primary.addListener(() -> {
+                try {
+                    result.set(primary.get());
+                } catch (Exception failed) {
+                    try {
+                        ListenableFuture<Bitmap> second = retry.get();
+                        second.addListener(() -> {
+                            try { result.set(second.get()); }
+                            catch (Exception secondFailed) { result.setException(secondFailed); }
+                        }, DIRECT);
+                    } catch (Exception retryFailed) { result.setException(retryFailed); }
+                }
+            }, DIRECT);
+            return result;
+        }
     }
 
     private final class ExoPlayerPort implements PlaybackCoordinator.MediaPlayerPort {
