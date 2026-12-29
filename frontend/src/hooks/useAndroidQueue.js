@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { trackById, bestCoverFor } from '../catalog.js';
+import { trackById, bestCoverFor, subscribeTrack } from '../catalog.js';
 import { canStartPlayback } from '../audio/audioMachine.js';
 import { bumpAudioEpoch } from '../audio/runAudioEffects.js';
 import { isEffectivelyOffline, isManualOffline } from '../store/connectionStore.js';
 import { installedVersion } from '../androidUpdates.js';
 import { androidCode } from '../../../shared/androidUpdates.js';
 import { loadAndroidArtwork, nativeCoverSource } from '../androidArtwork.js';
+import { sendToPlayer } from '../androidPlayback.js';
 import { usesMedia3 } from '../installPlatform.js';
 import { nativeMeta, nativeTrack } from '../audio/nativeTrack.js';
 
@@ -16,7 +17,7 @@ export function queueEntries(tracks, urls) {
   // valid playback plan over PlaybackService's 140000-character limit.
   let available = 139000 - JSON.stringify(entries).length;
   entries.forEach((entry, i) => {
-    const artSource = nativeCoverSource(bestCoverFor(entry.id, tracks[i].cover));
+    const artSource = nativeCoverSource(bestCoverFor(entry.id, tracks[i].cover), false, entry.id);
     const size = JSON.stringify({artSource}).length;
     if (artSource && size <= available) {
       entry.artSource = artSource;
@@ -99,7 +100,7 @@ export function useAndroidQueue({audioRef, trackId, queue, playing, autoplay, re
         if (!cover) continue;
         covers.push(loadAndroidArtwork(cover,false,art => {
           if (!abort.signal.aborted && audio === audioRef.current) audio.planCover(t.id,art);
-        }));
+        }, t.id));
       }
     }).catch(() => { /* Keep the normal foreground transition available. */ });
     return () => {
@@ -108,6 +109,26 @@ export function useAndroidQueue({audioRef, trackId, queue, playing, autoplay, re
     };
   }, [audioRef, trackId, queue, playing, autoplay, repeat, shuffle, quality, downloaded,
     backendDown, account, selectNext, streamParamsFor, dispatchAudio, getMachine, effectCtxRef]);
+  // Catalog learning a cover for the next items must re-send JPEG bytes to the
+  // already-planned legacy queue, without re-signing or touching audio state.
+  useEffect(() => {
+    if (usesMedia3() || androidCode(installedVersion()) < androidCode('3.46.1')) return;
+    const audio = audioRef.current;
+    if (!audio?.planCover || !trackId || !Array.isArray(queue)) return;
+    const start = Math.max(0, queue.indexOf(trackId));
+    const cancels = [], unsubs = [];
+    for (const id of queue.slice(start, start + 4)) {
+      unsubs.push(subscribeTrack(id, () => {
+        const cover = bestCoverFor(id, trackById(id)?.cover);
+        if (cover && audio === audioRef.current) {
+          cancels.push(loadAndroidArtwork(cover, false, art => {
+            if (audio === audioRef.current) audio.planCover(id, art);
+          }, id));
+        }
+      }));
+    }
+    return () => { unsubs.forEach(u => u()); cancels.forEach(c => c()); };
+  }, [audioRef, trackId, queue]);
 }
 
 const WINDOW = 500;
@@ -155,6 +176,51 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
   latest.current = { quality, streamParamsFor, backendDown, downloaded };
   const lastPlan = useRef(null);
   const [readyCount, setReadyCount] = useState(0);
+  const [coverTick, setCoverTick] = useState(0);
+  const coverValuesRef = useRef(new Map());
+  // A cover learned after the plan was published must republish only if the
+  // plan text actually changes (sentRef dedup); audio state is untouched.
+  // Bump coverTick only when the native cover value actually changes, so
+  // metadata-only catalog updates never abort an in-flight api.signQueue.
+  useEffect(() => {
+    if (!trackId || !Array.isArray(queue)) return;
+    const start = Math.max(0, queue.indexOf(trackId));
+    const ids = queue.slice(start, start + 4);
+    const unsubs = ids.map(id => subscribeTrack(id, () => {
+      const value = nativeCoverSource(bestCoverFor(id, trackById(id)?.cover), false, id);
+      if (coverValuesRef.current.get(id) !== value) {
+        coverValuesRef.current.set(id, value);
+        setCoverTick(t => t + 1);
+      }
+    }));
+    ids.forEach(id => coverValuesRef.current.set(id, nativeCoverSource(bestCoverFor(id, trackById(id)?.cover), false, id)));
+    return () => unsubs.forEach(u => u());
+  }, [trackId, queue]);
+
+  const preSentRef = useRef(new Map());
+  // Pre-send JPEG art for the next 4 items so PlaybackService's LRU cache
+  // already holds them when the WebView is suspended and the lock screen /
+  // notification advances. Dedup by id+cover: an unchanged cover is never
+  // re-encoded or re-sent.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio?.native || !trackId || !account || !Array.isArray(queue)) return;
+    const start = Math.max(0, queue.indexOf(trackId));
+    const cancels = [];
+    for (const id of queue.slice(start + 1, start + 5)) {
+      const cover = bestCoverFor(id, trackById(id)?.cover);
+      if (!cover && !nativeCoverSource('', false, id)) continue;
+      if (preSentRef.current.get(id) === cover) continue;
+      cancels.push(loadAndroidArtwork(cover, isManualOffline(), art => {
+        if (audio === audioRef.current) {
+          if (typeof audio.sendArtwork === 'function') audio.sendArtwork(id, art);
+          else sendToPlayer({ op: 'art', id: String(id), ...art });
+          preSentRef.current.set(id, cover);
+        }
+      }, id));
+    }
+    return () => cancels.forEach(c => c());
+  }, [audioRef, trackId, queue, account, coverTick]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -163,6 +229,7 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
     const onReady = () => {
       sentRef.current = '';
       lastPlan.current = null;
+      preSentRef.current.clear();
       setReadyCount(n => n + 1);
     };
     // One repair per published plan. Never resend a large timeline on each tick.
@@ -311,7 +378,7 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
       .finally(() => { if (!published) publish(); });
     return () => abort.abort();
   }, [audioRef, trackId, queue, playing, autoplay, repeat, shuffle, quality, downloaded,
-    backendDown, account, streamParamsFor, readyCount, nativeRadio?.station, nativeRadio?.grant, nativeRadio?.manualOffline]);
+    backendDown, account, streamParamsFor, readyCount, coverTick, nativeRadio?.station, nativeRadio?.grant, nativeRadio?.manualOffline]);
 
   // At startup migrate the library even with no selected recording. Changing
   // the cursor reorders future jobs without cancelling an in-flight copy.

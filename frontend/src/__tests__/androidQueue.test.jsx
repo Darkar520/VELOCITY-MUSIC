@@ -8,6 +8,7 @@ import { AndroidAudio } from '../audio/AndroidAudio.js';
 import { Media3Audio } from '../audio/Media3Audio.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { makeTrack, resetStores, seedCatalog } from './uiFixtures.js';
+import { cacheTrack } from '../catalog.js';
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); usePlayerStore.getState().patchMachine(initialState()); resetStores(); });
 
@@ -172,6 +173,55 @@ it('signs and publishes the Media3 queue once, renews on need-urls and prunes th
   audio.dispatchEvent(new CustomEvent('needurls', { detail: ['t2'] }));
   await waitFor(() => expect(audio.sendUrls).toHaveBeenCalledWith({ t2: '/api/stream-proxy?exp=9999999999&sig=fresh' }));
   expect(audio.sendQueue).toHaveBeenCalledTimes(1);
+});
+
+it('republishes Media3 artwork when catalog corrects a cover after the plan was sent', async () => {
+  const first = makeTrack({ id: 'rc1', cover: '' });
+  const second = makeTrack({ id: 'rc2', cover: '' });
+  seedCatalog([first, second]);
+  usePlayerStore.setState({ track: first, queue: ['rc1', 'rc2'] });
+  const audio = Object.assign(new EventTarget(), { native: true, opened: true,
+    sendQueue: vi.fn(() => true), sendUrls: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set()), deleteOffline: vi.fn(() => true),
+    storeOffline: vi.fn(() => Promise.resolve()) });
+  const streamParamsFor = t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' });
+  queueApi.signQueue.mockResolvedValueOnce([
+    '/api/stream-proxy?exp=9999999999&sig=a', '/api/stream-proxy?exp=9999999999&sig=b']);
+  renderHook(p => useMedia3Queue(p), { initialProps: {
+    audioRef: { current: audio }, trackId: 'rc1', queue: ['rc1', 'rc2'], playing: true,
+    autoplay: true, repeat: false, shuffle: false, quality: 'high', downloaded: new Set(),
+    backendDown: false, account: { name: 'tester' }, streamParamsFor } });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
+  expect(audio.sendQueue.mock.calls[0][0].items[0].artwork).toBe('');
+  await act(async () => { cacheTrack({ id: 'rc1', cover: 'https://lh3.googleusercontent.com/fixed=w900-h900' }); });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(2));
+  expect(audio.sendQueue.mock.calls[1][0].items[0].artwork).toContain('w512-h512');
+});
+
+it('pre-sends art for the next item once and dedups on re-render', async () => {
+  const images = [];
+  vi.stubGlobal('Image', class { constructor() { images.push(this); } removeAttribute() {} });
+  const first = makeTrack({ id: 'pre1' });
+  const second = makeTrack({ id: 'pre2', title: 'Next' });
+  seedCatalog([first, second]);
+  const audio = Object.assign(new EventTarget(), { native: true, opened: true,
+    sendQueue: vi.fn(() => true), sendUrls: vi.fn(() => true), sendArtwork: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set()), deleteOffline: vi.fn(() => true),
+    storeOffline: vi.fn(() => Promise.resolve()) });
+  queueApi.signQueue.mockResolvedValueOnce([
+    '/api/stream-proxy?exp=9999999999&sig=a', '/api/stream-proxy?exp=9999999999&sig=b']);
+  const props = { audioRef: { current: audio }, trackId: 'pre1', queue: ['pre1', 'pre2'], playing: true,
+    autoplay: true, repeat: false, shuffle: false, quality: 'high', downloaded: new Set(), backendDown: false,
+    account: { name: 'tester' }, streamParamsFor: t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' }) };
+  const { rerender } = renderHook(p => useMedia3Queue(p), { initialProps: props });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
+  expect(images).toHaveLength(1);
+  expect(images[0].src).toContain('w512-h512');
+  rerender({ ...props, queue: ['pre1', 'pre2'] });
+  await Promise.resolve();
+  // Not yet sent: preSentRef only marks after the art is actually sent,
+  // so an in-flight load is retried instead of being lost.
+  expect(images).toHaveLength(2);
 });
 
 it('publishes immediately when cursor is cached/downloaded, streams pages via sendUrls and retries on ready', async () => {

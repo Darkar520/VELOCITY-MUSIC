@@ -18,7 +18,7 @@ export function nativeMeta(track) {
     title: label(track.title, 'Velocity Music'),
     artist: label(track.artist),
     album: label(track.album),
-    artwork: nativeCoverSource(bestCoverFor(track.id, track.cover)) || '',
+    artwork: nativeCoverSource(bestCoverFor(track.id, track.cover), false, track.id) || '',
     durationMs: Number.isFinite(duration) && duration > 0 ? Math.round(duration * 1000) : 0,
   };
 }

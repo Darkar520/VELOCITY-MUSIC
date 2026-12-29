@@ -16,7 +16,7 @@ function bindMedia3Artwork(id, cover, manual) {
     if (key !== generation) return;
     media3Art = { id: String(id), ...art };
     sendToPlayer({ op: 'art', ...media3Art });
-  });
+  }, id);
   return () => {
     cancel();
     if (key === generation && media3Art?.id === String(id)) media3Art = null;
@@ -27,14 +27,14 @@ export function bindAndroidArtwork(id, cover, manual) {
   if (usesMedia3()) return bindMedia3Artwork(id, cover, manual);
   if (androidCode(installedVersion()) < androidCode('3.46.0')) return null;
   const key = ++generation;
-  artwork = { id, key, source: nativeCoverSource(cover, manual) };
+  artwork = { id, key, source: nativeCoverSource(cover, manual, id) };
   // Wait until the playback observer for this track replaces the old snapshot.
   if (id) queueMicrotask(() => { if (artwork?.key === key) send(); });
   const cancel = loadAndroidArtwork(cover, manual, art => {
     if (artwork?.key !== key) return;
     artwork.image = art;
     send();
-  });
+  }, id);
   return () => {
     cancel();
     if (artwork?.key === key) artwork = null;

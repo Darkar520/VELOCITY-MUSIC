@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { cacheTrack, bestCoverFor, cacheTracks, normalizeTrack, trackById, allCached, saveMeta, loadMeta } from '../catalog.js';
+import { cacheTrack, bestCoverFor, cacheTracks, normalizeTrack, trackById, allCached, saveMeta, loadMeta, subscribeTrack } from '../catalog.js';
 
 // Usar IDs únicos por test para evitar interferencias del Map module-scoped.
 const uid = (n) => `cat-test-${n}`;
@@ -90,6 +90,19 @@ describe('normalizeTrack', () => {
     // normalizeTrack puede no propagar stream en 025b3ad; verificar que no rompe
     expect(t).toBeDefined();
     expect(t.id).toBe('n3');
+  });
+});
+
+describe('subscribeTrack re-emission', () => {
+  it('notifies when catalog learns a cover after playback started', () => {
+    const id = uid('late-cover');
+    cacheTrack({ id, title: 'Tema', artist: 'A', cover: '' });
+    const seen = [];
+    const off = subscribeTrack(id, t => seen.push(t.cover));
+    cacheTrack({ id, cover: 'https://lh3.googleusercontent.com/late.jpg' });
+    off();
+    expect(seen).toContain('https://lh3.googleusercontent.com/late.jpg');
+    expect(bestCoverFor(id)).toBe('https://lh3.googleusercontent.com/late.jpg');
   });
 });
 

@@ -59,6 +59,46 @@ public class StreamUrlTest {
         assertFalse(StreamUrl.artworkAllowed("http://i.ytimg.com/a.jpg", qa));
     }
 
+    @Test public void artworkNormalizationExtractsProxyAndFallsBackById() {
+        String inner = "https://lh3.googleusercontent.com/cover=w512";
+        assertEquals(inner, StreamUrl.normalizeArtwork(
+                "/img?u=" + java.net.URLEncoder.encode(inner, java.nio.charset.StandardCharsets.UTF_8) + "&id=PkiIPzG37vQ",
+                "PkiIPzG37vQ", ORIGIN));
+        assertEquals("https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg",
+                StreamUrl.normalizeArtwork("", "PkiIPzG37vQ", ORIGIN));
+        assertEquals("https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg",
+                StreamUrl.normalizeArtwork("https://evil.example/cover.jpg", "PkiIPzG37vQ", ORIGIN));
+        assertEquals("", StreamUrl.normalizeArtwork("https://evil.example/cover.jpg", "short", ORIGIN));
+        assertEquals("", StreamUrl.normalizeArtwork("data:image/png;base64,abc", "short", ORIGIN));
+        assertTrue(StreamUrl.isVideoId("PkiIPzG37vQ"));
+        assertFalse(StreamUrl.isVideoId("short"));
+    }
+
+    @Test public void artworkFallbackForUriOnlyDerivesFromViPaths() {
+        assertEquals("https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg",
+                StreamUrl.artworkFallbackForUri("https://i.ytimg.com/vi/PkiIPzG37vQ/maxresdefault.jpg"));
+        assertEquals("", StreamUrl.artworkFallbackForUri("https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg"));
+        assertEquals("", StreamUrl.artworkFallbackForUri("https://lh3.googleusercontent.com/cover"));
+        assertEquals("", StreamUrl.artworkFallbackForUri("https://i.ytimg.com/vi/short/hqdefault.jpg"));
+        assertEquals("", StreamUrl.artworkFallbackForUri(null));
+    }
+
+    @Test public void fallbackArtworkFromUsesStoredHqForDeadGoogleHosts() {
+        String hq = "https://i.ytimg.com/vi/PkiIPzG37vQ/hqdefault.jpg";
+        assertEquals(hq, StreamUrl.fallbackArtworkFrom(
+                "https://yt3.googleusercontent.com/dead.jpg", hq));
+        assertEquals(hq, StreamUrl.fallbackArtworkFrom(
+                "https://lh3.googleusercontent.com/dead.jpg", hq));
+        assertEquals(hq, StreamUrl.fallbackArtworkFrom(
+                "https://i.ytimg.com/vi/PkiIPzG37vQ/maxresdefault.jpg", null));
+        assertEquals("", StreamUrl.fallbackArtworkFrom(
+                "https://yt3.googleusercontent.com/dead.jpg", "https://evil.example/hqdefault.jpg"));
+        assertEquals("", StreamUrl.fallbackArtworkFrom(
+                "https://yt3.googleusercontent.com/dead.jpg", "https://i.ytimg.com/vi/short/hqdefault.jpg"));
+        assertEquals("", StreamUrl.fallbackArtworkFrom(
+                "https://yt3.googleusercontent.com/dead.jpg", null));
+    }
+
     private static int count(String url, String needle) {
         int n = 0;
         for (int i = url.indexOf(needle); i >= 0; i = url.indexOf(needle, i + needle.length())) n++;

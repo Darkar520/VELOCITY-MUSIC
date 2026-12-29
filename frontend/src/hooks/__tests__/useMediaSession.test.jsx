@@ -110,6 +110,31 @@ it('falls back for a broken image and ignores an old image failure after changin
   expect(session.metadata.artwork[0].src).toContain('/icon-512.png');
 });
 
+it('tries the proxy hqdefault before the app icon when the primary fails, and skips it for SoundCloud', () => {
+  const images = [];
+  vi.stubGlobal('Image', class { constructor() { images.push(this); } });
+  const id = 'PkiIPzG37vQ';
+  const { props } = setup({ id, title: 'Song', artist: 'Artist',
+    cover: '/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/primary.jpg') + '&id=' + id });
+  images[0].onerror();
+  const fallback = new URL(images[0].src);
+  expect(fallback.pathname).toBe('/img');
+  expect(fallback.searchParams.get('u')).toBe(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
+  expect(fallback.searchParams.get('id')).toBe(id);
+  images[0].onload();
+  expect(session.metadata.artwork[0].src).toContain('hqdefault.jpg');
+  images[0].onerror();
+  expect(session.metadata.artwork[0].src).toContain('/icon-512.png');
+  cleanup();
+  vi.unstubAllGlobals();
+  const scImages = [];
+  vi.stubGlobal('Image', class { constructor() { scImages.push(this); } });
+  setup({ id: '12345678901', title: 'SC', artist: 'Artist', source: 'soundcloud',
+    cover: '/img?u=' + encodeURIComponent('https://lh3.googleusercontent.com/sc.jpg') + '&id=12345678901' });
+  scImages[0].onerror();
+  expect(session.metadata.artwork[0].src).toContain('/icon-512.png');
+});
+
 it('retains offline blob artwork through pause/play and releases it on unmount', async () => {
   const revoke = vi.spyOn(URL, 'revokeObjectURL');
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:offline-cover');

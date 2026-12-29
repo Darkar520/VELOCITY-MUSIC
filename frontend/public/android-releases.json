@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "3.53.2",
+      "size": 1293398,
+      "sha256": "796faffb0ac2384f452af5fdd43bc64a108384bc56f24b13073d6d27cfdcd0c2",
+      "native": "9e5bb01f1ca6c59be297a08fc769b102db8f2c537367cbca93060533ea39e65c",
+      "notes": [
+        "Corrige la visualización de carátulas en la barra de notificaciones, segundo plano y pantalla bloqueada.",
+        "Añade actualización reactiva de portadas en MediaSession/Media3 y respaldo automático ante portadas caducadas."
+      ]
+    },
+    {
       "version": "3.53.1",
       "size": 1293398,
       "sha256": "61fe244820f35b05fc2d4f7db5159feeb7605d6b9fa64b9d3e048b56f0b9024c",
