@@ -4,7 +4,7 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {ScreenShell} from './ScreenShell.jsx';
 import {Icon} from '../Icons.jsx';
 import { Display, ScreenPicker } from './Display.jsx';
-import { screenFor, neighbor, useScreen, screenLink } from './screen.js';
+import { screenFor, neighbor, useScreen, screenLink, deviceDescriptorFor, isCarAudioLabel } from './screen.js';
 import { useLibraryStore } from '../store/libraryStore.js';
 import { usePlayerStore } from '../store/playerStore.js';
 import { cacheTrack } from '../catalog.js';
@@ -34,6 +34,44 @@ it('selects only TV or vehicle environments by default and accepts explicit over
   expect(screenLink('/auto/')).toBe('car');
   expect(screenLink('/tv')).toBe('tv');
   expect(screenLink('/auth/finish')).toBe('');
+});
+it('recognizes automotive headunits by default but not under standard choice',()=>{
+  for(const ua of ['BYDAuto','Polestar','Rivian','CarPlay','VolvoCars','MBOS','CrKey Auto']) expect(screenFor(ua)).toBe('car');
+  for(const ua of ['BYDAuto','Polestar','Rivian','CarPlay','VolvoCars','MBOS','CrKey Auto']) expect(screenFor(ua,'standard')).toBe('');
+  for(const ua of ['Android 15 Mobile','iPad','Windows','VelocityAndroid/3.50.0']) {
+    expect(screenFor(ua)).toBe('');
+    expect(screenFor(ua,'standard')).toBe('');
+  }
+});
+it('describes devices by kind and display name',()=>{
+  expect(deviceDescriptorFor('VelocityTV')).toEqual({kind:'tv',name:'TV Android'});
+  expect(deviceDescriptorFor('Tizen 7.0 TV')).toEqual({kind:'tv',name:'Samsung TV'});
+  expect(deviceDescriptorFor('LG Web0S TV')).toEqual({kind:'tv',name:'LG TV'});
+  expect(deviceDescriptorFor('FireTV AFTMM')).toEqual({kind:'tv',name:'Fire TV'});
+  expect(deviceDescriptorFor('Android TV')).toEqual({kind:'tv',name:'Televisor'});
+  expect(deviceDescriptorFor('Windows','tv')).toEqual({kind:'tv',name:'Televisor'});
+  expect(deviceDescriptorFor('Tesla/2025.2')).toEqual({kind:'car',name:'Tesla'});
+  expect(deviceDescriptorFor('Android Automotive')).toEqual({kind:'car',name:'Automóvil Android'});
+  expect(deviceDescriptorFor('VelocityCar')).toEqual({kind:'car',name:'Automóvil Android'});
+  expect(deviceDescriptorFor('Android 15 Mobile','car')).toEqual({kind:'car',name:'Automóvil'});
+  expect(deviceDescriptorFor('iPad')).toEqual({kind:'tablet',name:'iPad'});
+  expect(deviceDescriptorFor('SM-T970')).toEqual({kind:'tablet',name:'Tablet'});
+  expect(deviceDescriptorFor('Lenovo Tab')).toEqual({kind:'tablet',name:'Tablet'});
+  expect(deviceDescriptorFor('iPhone')).toEqual({kind:'mobile',name:'iPhone'});
+  expect(deviceDescriptorFor('VelocityAndroid/3.50.0')).toEqual({kind:'mobile',name:'Android App'});
+  expect(deviceDescriptorFor('Android 15 Mobile')).toEqual({kind:'mobile',name:'Teléfono'});
+  expect(deviceDescriptorFor('Windows NT 10.0')).toEqual({kind:'desktop',name:'PC Windows'});
+  expect(deviceDescriptorFor('Macintosh')).toEqual({kind:'desktop',name:'Mac'});
+  expect(deviceDescriptorFor('Linux')).toEqual({kind:'desktop',name:'Computadora'});
+  expect(deviceDescriptorFor('')).toEqual({kind:'device',name:'Dispositivo'});
+  expect(deviceDescriptorFor()).toEqual({kind:'device',name:'Dispositivo'});
+});
+it('detects car Bluetooth audio labels without matching generic speakers',()=>{
+  for(const label of ['Toyota HandsFree','FORD SYNC','Car Audio BT','Kia Motors','Audi MMI','BMW Bluetooth','BYD Audio']) expect(isCarAudioLabel(label)).toBe(true);
+  for(const label of ['AirPods Pro','Altavoz del dispositivo','JBL Flip 6','','Realtek High Definition Audio','USB Audio','Nokia Buds']) expect(isCarAudioLabel(label)).toBe(false);
+  expect(isCarAudioLabel(null)).toBe(false);
+  expect(isCarAudioLabel(undefined)).toBe(false);
+  expect(isCarAudioLabel(42)).toBe(false);
 });
 it('migrates an old TV preference to mobile and only offers the three current layouts',()=>{
   function Subject(){const mode=useScreen();return <><span>{mode||'standard'}</span><ScreenPicker/></>;}

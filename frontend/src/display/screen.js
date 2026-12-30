@@ -4,13 +4,47 @@ import {feedAnchor,feedTarget,focusFeed,moveInRail,restoreFeed,secondaryAction} 
 const preference = 'velocity.screen';
 const modes = ['auto','standard','car'];
 
+const tvPattern = /VelocityTV|Android TV|Google ?TV|Smart[- ]?TV|HbbTV|Tizen.+TV|Web0S|WebOS.+TV|\bAFT\w+|\bBRAVIA\b|\bSHIELD Android TV\b/i;
+const carPattern = /VelocityCar|Android Automotive|Tesla\/|CarPlay|CrKey.*Auto|BYDAuto|Polestar|Rivian|VolvoCars|MBOS/i;
+
 export function screenFor(agent, choice) {
   if (choice === 'car') return 'car';
   // A TV is still a receiver (pairing and remote keys), even in the mobile UI.
   if (choice === 'tv') return 'tv';
-  if (/VelocityTV|Android TV|Google ?TV|Smart[- ]?TV|HbbTV|Tizen.+TV|Web0S|WebOS.+TV|\bAFT\w+|\bBRAVIA\b|\bSHIELD Android TV\b/i.test(agent)) return 'tv';
-  if (choice !== 'standard' && /VelocityCar|Android Automotive|Tesla\//i.test(agent)) return 'car';
+  if (tvPattern.test(agent)) return 'tv';
+  if (choice !== 'standard' && carPattern.test(agent)) return 'car';
   return '';
+}
+
+export function deviceDescriptorFor(agent = '', screen = '') {
+  const ua = agent || '';
+  if (screen === 'tv' || tvPattern.test(ua)) {
+    return {
+      kind: 'tv',
+      name: /VelocityTV/i.test(ua) ? 'TV Android' : /Tizen/i.test(ua) ? 'Samsung TV' : /Web0S|WebOS/i.test(ua) ? 'LG TV' : /\bAFT\w+/i.test(ua) ? 'Fire TV' : 'Televisor',
+    };
+  }
+  if (screen === 'car' || carPattern.test(ua)) {
+    return {
+      kind: 'car',
+      name: /Tesla\//i.test(ua) ? 'Tesla' : /Android Automotive|VelocityCar/i.test(ua) ? 'Automóvil Android' : 'Automóvil',
+    };
+  }
+  if (/iPad|Tablet|SM-T|Lenovo Tab/i.test(ua)) {
+    return {kind: 'tablet', name: /iPad/i.test(ua) ? 'iPad' : 'Tablet'};
+  }
+  if (/Mobile|iPhone|Android/i.test(ua)) {
+    return {kind: 'mobile', name: /iPhone/i.test(ua) ? 'iPhone' : /VelocityAndroid/i.test(ua) ? 'Android App' : 'Teléfono'};
+  }
+  if (/Windows|Macintosh|Linux|CrOS/i.test(ua)) {
+    return {kind: 'desktop', name: /Windows/i.test(ua) ? 'PC Windows' : /Macintosh/i.test(ua) ? 'Mac' : 'Computadora'};
+  }
+  return {kind: 'device', name: 'Dispositivo'};
+}
+
+export function isCarAudioLabel(label) {
+  if (typeof label !== 'string' || !label.trim()) return false;
+  return /(\bcar\b|\bauto\b|automotive|hands[- ]?free|bt[- ]?audio|carplay|android auto|myford|ford sync|\bsync\b|uconnect|toyota|hyundai|kia motors|honda|mazda|volkswagen|\bvw\b|\bbmw\b|\baudi\b|mercedes|chevrolet|nissan|subaru|\bbyd\b|suzuki|mitsubishi|chery|geely|\bkia\s)/i.test(label);
 }
 
 export function screenLink(path) {
