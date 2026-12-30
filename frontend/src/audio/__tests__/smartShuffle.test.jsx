@@ -197,4 +197,72 @@ describe('smartShuffle', () => {
     expect(out).not.toContain('t0');
     expect(elapsed).toBeLessThan(50);
   });
+
+  it('11: ft/feat y roster & sin género explícito — Daft Punk no se parte', () => {
+    const tracks = [
+      track('cur', 'Daft Punk', '', 'Current Song'),
+      track('k', 'Kraftwerk', 'Electrónica', 'Kraftwerk Song'),
+      track('ts', 'Taylor Swift', 'Pop', 'Taylor Song'),
+      track('ft', 'Daft Punk ft. Pharrell Williams', '', 'Feat Song'),
+    ];
+    const out = buildSmartShuffleOrder(['ts', 'ft', 'k'], 'cur', {
+      lookup: lookupFrom(tracks), now: NOW, rng: mulberry32(42),
+    });
+    expect(out).toHaveLength(3);
+    expect(out[0]).toBe('k');
+    expect(out[0]).not.toBe('ts');
+    expect(out[0]).not.toBe('ft');
+  });
+
+  it('12: pool grande > 150 ordenado por género — House no queda tras los primeros 150', () => {
+    const tracks = [track('cur', 'Cur Artist', 'House', 'Cur Song')];
+    const pool = [];
+    for (let i = 0; i < 180; i++) {
+      const id = `m${i}`;
+      pool.push(id);
+      tracks.push(track(id, `Metal ${i}`, 'Metal', `Metal ${i}`));
+    }
+    for (let i = 0; i < 40; i++) {
+      const id = `h${i}`;
+      pool.push(id);
+      tracks.push(track(id, `House ${i}`, 'House', `House ${i}`));
+    }
+    const out = buildSmartShuffleOrder(pool, 'cur', {
+      lookup: lookupFrom(tracks), now: NOW, rng: mulberry32(42),
+    });
+    expect(out).toHaveLength(220);
+    expect(new Set(out).size).toBe(220);
+    const houseInFirst5 = out.slice(0, 5).filter(id => id.startsWith('h')).length;
+    expect(houseInFirst5).toBeGreaterThanOrEqual(3);
+  });
+
+  it('13: nuevo ciclo variado sin sesgo viejo y age < 0 sin penalización -3.0', () => {
+    const tracks = Array.from({ length: 30 }, (_, i) => track(`id${i}`, `Artist ${i}`, 'House', `Song ${i}`));
+    const allIds = Array.from({ length: 30 }, (_, i) => `id${i}`);
+    const history = [...allIds];
+    const a = buildNextShuffleCycle(allIds, 'id29', { lookup: lookupFrom(tracks), shuffleHistory: history, now: NOW, rng: mulberry32(1) });
+    const b = buildNextShuffleCycle(allIds, 'id29', { lookup: lookupFrom(tracks), shuffleHistory: history, now: NOW, rng: mulberry32(2) });
+    expect(new Set(a).size).toBe(30);
+    expect(new Set(b).size).toBe(30);
+    expect(a).not.toEqual(b);
+    expect(a.slice(0, 3)).not.toContain('id29');
+    expect(a.slice(0, 3)).not.toContain('id27');
+    expect(a.slice(0, 3)).not.toContain('id28');
+    expect(b.slice(0, 3)).not.toContain('id29');
+    expect(b.slice(0, 3)).not.toContain('id27');
+    expect(b.slice(0, 3)).not.toContain('id28');
+    expect(a[a.length - 1]).toBe('id29');
+    expect(b[b.length - 1]).toBe('id29');
+
+    const pairTracks = [
+      track('cur', 'Cur Artist', 'House', 'Cur Song'),
+      track('future', 'Future Artist', 'House', 'Future Song'),
+      track('fresh', 'Fresh Artist', 'House', 'Fresh Song'),
+    ];
+    const out = buildSmartShuffleOrder(['future', 'fresh'], 'cur', {
+      lookup: lookupFrom(pairTracks), now: NOW, rng: mulberry32(2),
+      playStats: { future: { last: NOW + 60_000, count: 0 } },
+    });
+    expect(out[0]).toBe('future');
+  });
 });

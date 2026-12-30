@@ -23,8 +23,8 @@ function normCtx(ctx = {}) {
 function parseArtists(artist) {
   const raw = String(artist || '');
   if (!raw.trim()) return { primary: '', tokens: new Set() };
-  const parts = raw.split(/\s*(?:feat\.?|ft\.?|,\s*|&\s*|\s+x\s+|\s+and\s+)/i)
-    .map(s => s.trim()).filter(Boolean);
+  const parts = raw.split(/\s*,\s*|\s*&\s*|\s*\(\s*(?:feat|ft)\b\.?\s*|\s+(?:feat|ft)\b\.?\s+|\s+(?:x|and)\s+/i)
+    .map(s => s.replace(/^\(|\)$/g, '').trim()).filter(Boolean);
   const primary = parts[0] || '';
   const tokens = new Set();
   for (let i = 1; i < parts.length; i++) {
@@ -39,13 +39,12 @@ function makePrecomputer(ctx) {
   const genresFor = (primary) => {
     const key = artistIdentity(primary);
     if (!key) return [];
-    const cacheKey = ctx.prefs ? `${key}::${JSON.stringify(ctx.prefs)}` : key;
-    if (genreCache.has(cacheKey)) return genreCache.get(cacheKey);
+    if (genreCache.has(key)) return genreCache.get(key);
     let result = [];
     try {
       result = artistGenres(primary, ctx.prefs).map(g => String(g?.label || g).toLowerCase()).filter(Boolean);
     } catch { result = []; }
-    genreCache.set(cacheKey, result);
+    genreCache.set(key, result);
     return result;
   };
 
@@ -56,7 +55,9 @@ function makePrecomputer(ctx) {
     const artistKey = primary ? artistIdentity(primary) : '';
     const genres = new Set();
     if (t.genre) genres.add(String(t.genre).toLowerCase());
-    for (const g of genresFor(primary)) genres.add(g);
+    let artistGenresList = genresFor(t.artist);
+    if (!artistGenresList.length) artistGenresList = genresFor(primary);
+    for (const g of artistGenresList) genres.add(g);
 
     let recencyPenalty = 0;
     const pos = ctx.recentIds.indexOf(id);
@@ -64,9 +65,11 @@ function makePrecomputer(ctx) {
     const stats = ctx.playStats[id] || {};
     if (Number.isFinite(stats.last)) {
       const age = ctx.now - stats.last;
-      if (age >= 0 && age < 30 * 60_000) recencyPenalty += -6.0;
-      else if (age < 4 * 3600_000) recencyPenalty += -3.0;
-      else if (age < 24 * 3600_000) recencyPenalty += -1.2;
+      if (age >= 0) {
+        if (age < 30 * 60_000) recencyPenalty += -6.0;
+        else if (age < 4 * 3600_000) recencyPenalty += -3.0;
+        else if (age < 24 * 3600_000) recencyPenalty += -1.2;
+      }
     }
     recencyPenalty += -Math.min(2.0, Math.log1p(Math.max(0, stats.count || 0)) * 0.45);
 
@@ -85,7 +88,7 @@ function makePrecomputer(ctx) {
   };
 }
 
-function scoreCandidate(c, anchor, origin, originId, currentId, history, distinctArtists) {
+function scoreCandidate(c, anchor, origin, history, distinctArtists) {
   let score = c.recencyPenalty + c.livePenalty;
   if (anchor) {
     if (c.genres.size && anchor.genres.size) {
@@ -134,8 +137,8 @@ function scoreCandidate(c, anchor, origin, originId, currentId, history, distinc
   return score;
 }
 
-function pickFromWindow(window, ctx, anchor, origin, originId, currentId, history, distinctArtists) {
-  const scored = window.map(info => ({ info, score: scoreCandidate(info, anchor, origin, originId, currentId, history, distinctArtists) }));
+function pickFromWindow(window, ctx, anchor, origin, history, distinctArtists) {
+  const scored = window.map(info => ({ info, score: scoreCandidate(info, anchor, origin, history, distinctArtists) }));
   scored.sort((a, b) => b.score - a.score);
   const K = Math.min(scored.length, Math.max(4, Math.min(10, Math.ceil(scored.length * 0.22))));
   const top = scored.slice(0, K);
@@ -170,7 +173,6 @@ export function buildSmartShuffleOrder(poolIds, currentId, ctx = {}) {
   const hasCurrentTrack = Boolean(currentId && c.lookup(currentId));
   const originId = c.stationSeeds[0] || null;
   const originInfo = originId ? precompute(originId) : (hasCurrentTrack ? currentInfo : null);
-  const originEffectiveId = originId || currentId;
 
   const distinctArtists = new Set(candidates.map(id => infoById.get(id).artistKey).filter(Boolean)).size;
 
@@ -190,7 +192,7 @@ export function buildSmartShuffleOrder(poolIds, currentId, ctx = {}) {
     while (remaining.length) {
       const windowIds = remaining.slice(0, WINDOW);
       const window = windowIds.map(id => infoById.get(id));
-      const picked = pickFromWindow(window, c, anchor, originInfo, originEffectiveId, currentId, history, distinctArtists);
+      const picked = pickFromWindow(window, c, anchor, originInfo, history, distinctArtists);
       const idx = remaining.indexOf(picked.id);
       if (idx >= 0) remaining.splice(idx, 1);
       result.push(picked.id);
@@ -199,7 +201,12 @@ export function buildSmartShuffleOrder(poolIds, currentId, ctx = {}) {
     }
   };
 
-  runPhase(unplayed);
+  const shuffledUnplayed = [...unplayed];
+  for (let i = shuffledUnplayed.length - 1; i > 0; i--) {
+    const j = Math.floor(c.rng() * (i + 1));
+    [shuffledUnplayed[i], shuffledUnplayed[j]] = [shuffledUnplayed[j], shuffledUnplayed[i]];
+  }
+  runPhase(shuffledUnplayed);
   runPhase(recycled);
   return result;
 }
@@ -239,8 +246,9 @@ export function buildNextShuffleCycle(allIds, lastPlayedId, ctx = {}) {
   for (const id of c.shuffleHistory.slice(-K)) forbidden.add(id);
   const safeIds = unique.filter(id => id !== lastPlayedId && !forbidden.has(id));
   const riskyIds = unique.filter(id => id !== lastPlayedId && forbidden.has(id));
-  const safeOrder = buildSmartShuffleOrder(safeIds, lastPlayedId, ctx);
-  const riskyOrder = buildSmartShuffleOrder(riskyIds, lastPlayedId, ctx);
+  const safeOrder = buildSmartShuffleOrder(safeIds, lastPlayedId, { ...c, shuffleHistory: [] });
+  const riskyAnchor = safeOrder.length ? safeOrder[safeOrder.length - 1] : lastPlayedId;
+  const riskyOrder = buildSmartShuffleOrder(riskyIds, riskyAnchor, { ...c, shuffleHistory: [] });
   const order = [...safeOrder, ...riskyOrder];
   if (lastPlayedId && seen.has(lastPlayedId)) order.push(lastPlayedId);
   return order;
