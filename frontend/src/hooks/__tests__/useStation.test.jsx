@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api.js';
 import { cacheTrack } from '../../catalog.js';
 import { usePlayerStore as store } from '../../store/playerStore.js';
@@ -144,4 +144,65 @@ it('never resumes a deferred song after the user pauses',async()=>{
   });
   await act(async()=>hook.rerender(false));
   expect(resume).not.toHaveBeenCalled();
+});
+
+describe('Smart Shuffle station integration', () => {
+  afterEach(() => {
+    store.setState({ shuffle: false, manualQueue: [], shuffleHistory: [], linearQueue: null });
+  });
+
+  it('adopt consumes manualQueue up to currentId and records shuffleHistory',()=>{
+  const {station,args}=setup();
+  store.setState({manualQueue:['gone','second','later'],shuffleHistory:['root']});
+  renderHook(()=>useStation({...args,playing:false,queue:store(s=>s.queue)}));
+  act(()=>args.audioRef.current.dispatchEvent(new CustomEvent('stationqueue',{detail:{
+    station:{...station,account:'profile'},currentId:'second',
+    items:[{id:'root'},{id:'second',title:'Next',artist:'Singer'},{id:'later',title:'Later',artist:'Singer'}]}})));
+  expect(store.getState().queue).toEqual(['root','second','later']);
+  expect(store.getState().manualQueue).toEqual(['later']);
+  expect(store.getState().shuffleHistory).toEqual(['root','second']);
+});
+
+async function refillPage(shuffle,shuffleHistory){
+  const {args,station}=setup();
+  store.setState({shuffle,shuffleHistory});
+  let release;
+  const request=vi.spyOn(api,'stationRequest').mockResolvedValueOnce({grant:'test'})
+    .mockImplementationOnce(()=>new Promise(resolve=>{ release=resolve; }))
+    .mockResolvedValue({station:station.station,tracks:[]});
+  renderHook(()=>useStation({...args,queue:store(s=>s.queue)}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+  await act(async()=>release({station:station.station,tracks:[
+    {id:'fresh',title:'Fresh',artist:'Fresh Artist'},
+    {id:'fresh2',title:'Fresh Two',artist:'Fresh Two Artist'}]}));
+  return request;
+}
+
+it('reposition includes shuffleHistory in history and preserves order when shuffle is off',async()=>{
+  const request=await refillPage(false,['hist1','root','fresh']);
+  expect(request.mock.calls[1][0].history).toEqual(['hist1','root','fresh']);
+  expect(store.getState().queue).toEqual(['root','fresh','fresh2']);
+});
+
+it('reposition applies Smart Shuffle tail only when shuffle is on',async()=>{
+  const request=await refillPage(true,['hist1','root','fresh']);
+  expect(request.mock.calls[1][0].history).toEqual(['hist1','root','fresh']);
+  expect(store.getState().queue).toEqual(['root','fresh2','fresh']);
+});
+
+it('reposition caps history at the last 200 ids',async()=>{
+  const {args}=setup();
+  store.setState({shuffleHistory:Array.from({length:210},(_,i)=>`h${i}`)});
+  let release;
+  const request=vi.spyOn(api,'stationRequest').mockResolvedValueOnce({grant:'test'})
+    .mockImplementationOnce(()=>new Promise(resolve=>{ release=resolve; }));
+  renderHook(()=>useStation({...args,queue:store(s=>s.queue)}));
+  await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+  const history=request.mock.calls[1][0].history;
+  expect(history).toHaveLength(200);
+  expect(history[0]).toBe('h11');
+  expect(history.at(-1)).toBe('root');
+  expect(history).not.toContain('h0');
+  expect(history).toContain('h209');
+});
 });
