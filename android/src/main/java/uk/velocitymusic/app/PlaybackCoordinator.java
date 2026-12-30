@@ -82,6 +82,7 @@ final class PlaybackCoordinator {
     String activeTrackId() { return player.getCurrentMediaId(); }
     boolean hostVisible() { return hostVisible; }
     void setHostVisible(boolean visible) { this.hostVisible = visible; }
+    boolean shouldPost(boolean forcePost) { return forcePost || hostVisible; }
     boolean manualEnded() { return manualEnded; }
     int consecutiveFailures() { return consecutiveFailures; }
     int itemRetries() { return itemRetries; }

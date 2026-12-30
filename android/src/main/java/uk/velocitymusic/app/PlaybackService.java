@@ -193,12 +193,12 @@ public final class PlaybackService extends MediaSessionService {
         @Override public void onPlaybackStateChanged(int state) {
             coordinator.onPlaybackStateChanged(state);
             if (state==Player.STATE_ENDED) station.schedule();
-            publish(false);
+            publish(true);
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
             coordinator.onIsPlayingChanged(playing);
-            publish(false);
+            publish(true);
         }
 
         @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
@@ -212,32 +212,32 @@ public final class PlaybackService extends MediaSessionService {
             }
             coordinator.onPlayWhenReadyChanged(ready, mapped);
             station.schedule();
-            publish(false);
+            publish(true);
         }
 
-        @Override public void onPlaybackSuppressionReasonChanged(int reason) { station.schedule(); publish(false); }
+        @Override public void onPlaybackSuppressionReasonChanged(int reason) { station.schedule(); publish(true); }
 
         @Override public void onMediaItemTransition(MediaItem item, int reason) {
             activeTrackId = item == null ? null : item.mediaId;
             coordinator.onMediaItemTransition();
             station.schedule();
-            publish(false);
+            publish(true);
         }
 
         @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
                 Player.PositionInfo newPosition, int reason) {
             coordinator.onPositionDiscontinuity();
-            publish(false);
+            publish(true);
         }
 
-        @Override public void onRepeatModeChanged(int mode) { publish(false); }
+        @Override public void onRepeatModeChanged(int mode) { publish(true); }
 
-        @Override public void onShuffleModeEnabledChanged(boolean enabled) { publish(false); }
+        @Override public void onShuffleModeEnabledChanged(boolean enabled) { publish(true); }
 
         @Override public void onPlayerError(PlaybackException error) {
             String name = PlaybackException.getErrorCodeName(error.errorCode);
             coordinator.onPlayerError(name, NoUrlException.causedBy(error));
-            publish(false);
+            publish(true);
         }
     };
 
@@ -386,7 +386,6 @@ public final class PlaybackService extends MediaSessionService {
     private void command(JSONObject msg) throws JSONException {
         String op = msg.optString("op");
         coordinator.trackSessionAndSeq(msg.optString("session"), msg.optInt("seq", 0));
-        boolean forcePublish = "sync".equals(op) || "hello".equals(op);
         switch (op) {
             case "open": {
                 String id = msg.optString("id");
@@ -439,7 +438,7 @@ public final class PlaybackService extends MediaSessionService {
             default:
                 break;
         }
-        publish(forcePublish);
+        publish(true);
     }
 
     private void urls(JSONObject msg) {
@@ -628,7 +627,7 @@ public final class PlaybackService extends MediaSessionService {
             return;
         }
         audioLive = state.audioLive();
-        if (forcePost || coordinator.hostVisible()) {
+        if (coordinator.shouldPost(forcePost)) {
             try { station.decorate(state.json(),forcePost); } catch (JSONException ignored) { }
             boolean delivered = MainActivity.postNow(state.json().toString());
             if (delivered && state.hasError()) coordinator.acknowledgeError(state.errorId());
