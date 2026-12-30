@@ -61,6 +61,7 @@ const apiMock = vi.hoisted(() => ({
   sessionEnd: vi.fn(async () => {}),
   addFavorite: vi.fn(async () => {}),
   removeFavorite: vi.fn(async () => {}),
+  connect: vi.fn((body) => (body?.action === 'listen' ? new Promise(() => {}) : Promise.resolve({}))),
 }));
 
 vi.mock('../api.js', () => ({
