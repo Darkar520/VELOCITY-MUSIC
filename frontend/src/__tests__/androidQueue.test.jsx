@@ -410,3 +410,29 @@ it('mirrors more than 8 downloaded items and stops when active queue item is evi
   expect(mirrored.length).toBeGreaterThan(8);
   expect(mirrored.length).toBeLessThan(12);
 });
+
+it('useMedia3Queue publica shuffle:false aunque reciba shuffle:true, preservando [current, manual1, manual2, smartNext]', async () => {
+  const current = makeTrack({ id: 'cur' });
+  const manual1 = makeTrack({ id: 'manual1', title: 'Manual 1' });
+  const manual2 = makeTrack({ id: 'manual2', title: 'Manual 2' });
+  const smartNext = makeTrack({ id: 'smartNext', title: 'Smart Next' });
+  seedCatalog([current, manual1, manual2, smartNext]);
+  usePlayerStore.setState({ track: current, queue: ['cur', 'manual1', 'manual2', 'smartNext'] });
+  const audio = Object.assign(new EventTarget(), { native: true, opened: true,
+    sendQueue: vi.fn(() => true), sendUrls: vi.fn(() => true),
+    offlineIndex: vi.fn(async () => new Set()),
+    deleteOffline: vi.fn(() => true), storeOffline: vi.fn(() => Promise.resolve()) });
+  const streamParamsFor = t => ({ artist: t.artist, title: t.title, id: t.id, quality: 'high' });
+  queueApi.signQueue.mockResolvedValue([
+    '/api/stream-proxy?exp=9999999999&sig=a', '/api/stream-proxy?exp=9999999999&sig=b',
+    '/api/stream-proxy?exp=9999999999&sig=c', '/api/stream-proxy?exp=9999999999&sig=d']);
+  renderHook(p => useMedia3Queue(p), { initialProps: {
+    audioRef: { current: audio }, trackId: 'cur', queue: ['cur', 'manual1', 'manual2', 'smartNext'],
+    playing: true, autoplay: true, repeat: false, shuffle: true, quality: 'high',
+    downloaded: new Set(), backendDown: false, account: { name: 'tester' }, streamParamsFor,
+  } });
+  await waitFor(() => expect(audio.sendQueue).toHaveBeenCalledTimes(1));
+  const plan = audio.sendQueue.mock.calls[0][0];
+  expect(plan).toMatchObject({ currentId: 'cur', shuffle: false });
+  expect(plan.items.map(i => i.id)).toEqual(['cur', 'manual1', 'manual2', 'smartNext']);
+});

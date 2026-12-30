@@ -66,7 +66,7 @@ export function useAndroidQueue({audioRef, trackId, queue, playing, autoplay, re
     if (!account || backendDown || isManualOffline() || (!autoplay && !repeat)) { stop(); return; }
     if (!playing || !canStartPlayback(getMachine())) return;
     const selected = repeat ? trackId : selectNext(queue,trackId,null).id;
-    const ordered = nativeOrder(queue,trackId,selected,repeat,shuffle,downloaded);
+    const ordered = nativeOrder(queue,trackId,selected,repeat,false,downloaded);
     if (!ordered.length) { stop(); return; }
     const abort = new AbortController();
     const covers = [];
@@ -314,7 +314,7 @@ export function useMedia3Queue({audioRef, trackId, queue, playing, autoplay, rep
     const publish = () => {
       if (abort.signal.aborted || audio !== audioRef.current) return;
       published = true;
-      const plan = media3Plan({ tracks, urls, trackId, repeat, autoplay, shuffle, whole });
+      const plan = media3Plan({ tracks, urls, trackId, repeat, autoplay, shuffle: false, whole });
       if (nativeRadio) {
         // The bridge carries metadata only for entries outside Media3's signed window.
         // Sign those on demand in the service, without waiting for the WebView.
