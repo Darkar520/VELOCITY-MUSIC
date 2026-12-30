@@ -1,9 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import { connectState, connectCommand, connectTrack } from '../../shared/connect.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { connectState, connectCommand, connectTrack, CONNECT_KINDS, connectDeviceName } from '../../shared/connect.js';
+
+const deviceIdFor = (user, session, key) => createHash('sha256').update(user + '\0' + session + '\0' + key).digest('hex').slice(0, 32);
 
 // One in-memory registry per server, isolated by the authenticated account.
 // A pending poll receives a wake-up only. Taking a command authenticates again.
-export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=12000,deadline=7000}={}) {
+export function installConnect(app,auth,limiter,{now=Date.now,ttl=75000,wait=15000,deadline=10000}={}) {
   const rooms=new Map();
   const remove=d=>{
     d.wake?.();
@@ -29,7 +31,7 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
     for(const d of room?.values()||[]) if(d.until<=now()) remove(d);
     const devices=[...(room?.values()||[])];
     if(action==='list'){
-      return res.json({devices:devices.map(d=>({id:d.id,kind:d.kind,
+      return res.json({devices:devices.map(d=>({id:d.id,kind:d.kind,...(d.name?{name:d.name}:{}),
         state:d.id===target?{...d.state,age:Math.max(0,now()-d.updated)}:{track:d.state.track,playing:d.state.playing}}))});
     }
     if(action==='command'){
@@ -64,12 +66,16 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
     let d=devices.find(item=>item.key===key && item.session===req.jti);
     if(action==='listen'){
       const joined=!d;
-      if(!['tv','car'].includes(kind)) return fail(400,'Pantalla no válida.');
+      if(!CONNECT_KINDS.includes(kind)) return fail(400,'Pantalla no válida.');
+      const name=connectDeviceName(req.body?.name);
       if(!d){
         if(devices.length>=12) return fail(429,'Demasiadas pantallas.');
-        d={id:randomUUID(),key,user,kind,session:req.jti,state:connectState(state),updated:now(),rev:0};
+        d={id:deviceIdFor(user,req.jti,key),key,user,kind,name,session:req.jti,state:connectState(state),updated:now(),rev:0};
         if(!rooms.has(user)) rooms.set(user,new Map());
         rooms.get(user).set(d.id,d);
+      } else {
+        d.kind=kind;
+        if(name) d.name=name;
       }
       touch(d);
       d.wake?.();
@@ -90,12 +96,14 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=25000,wait=120
       remove(d);return res.json({ok:true});
     }
     if(action==='take'){
+      touch(d);
       if(!d.pending?.cmd) return res.json({});
       const command=d.pending.cmd;
       d.pending.cmd=null;
       return res.json({command,receipt:d.pending.receipt});
     }
     if(action==='publish'){
+      touch(d);
       const rev=req.body.revision;
       if(Number.isSafeInteger(rev)&&rev>d.rev) {
         d.rev=rev;

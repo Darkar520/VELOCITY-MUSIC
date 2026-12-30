@@ -2,6 +2,8 @@
 // local file, token, object URL or arbitrary player options cross the wire.
 const text = (value,max=220) => typeof value === 'string' ? value.replace(/\p{Cc}/gu,' ').trim().slice(0,max) : '';
 const number = (value,max=86400) => Number.isFinite(value) ? Math.max(0,Math.min(max,value)) : 0;
+export const CONNECT_KINDS = Object.freeze(['tv', 'car', 'desktop', 'tablet', 'mobile', 'device']);
+export function connectDeviceName(value) { return text(value, 48); }
 
 function coverUrl(input) {
   if (typeof input!=='string' || input.length>1050) return '';
@@ -45,5 +47,5 @@ export function connectCommand(cmd) {
   const tracks=cmd.tracks.map(connectTrack);
   if(tracks.some(t=>!t)||!tracks.some(t=>t.id===cmd.id)) return null;
   return {type,tracks,id:cmd.id,position:number(cmd.position),radio:cmd.radio===true,
-    mode:radioMode(cmd.mode),...(cmd.paused===true?{paused:true}:{}),...(cmd.seed?{seed:connectTrack(cmd.seed)}:{})};
+    mode:radioMode(cmd.mode),...(cmd.paused===true?{paused:true}:{}),...(cmd.preserveOrder===true?{preserveOrder:true}:{}),...(cmd.seed?{seed:connectTrack(cmd.seed)}:{})};
 }
