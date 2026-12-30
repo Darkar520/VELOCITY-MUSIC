@@ -39,6 +39,11 @@ export function hydratePlayerStoreOnce() {
   // A persisted remote URL is metadata, not a source decision. Mounting it
   // now bypasses IndexedDB on the first USER_PLAY after a cold online start.
   const queue = Array.isArray(s.queue) && s.queue.length ? s.queue : (track.id ? [track.id] : []);
+  const manualQueue = Array.isArray(s.manualQueue)
+    ? s.manualQueue.filter((id) => typeof id === 'string' && id && id !== track.id && queue.includes(id))
+    : [];
+  const linearQueue = Array.isArray(s.linearQueue) ? s.linearQueue : null;
+  const shuffleHistory = Array.isArray(s.shuffleHistory) ? s.shuffleHistory.slice(-200) : [];
 
   usePlayerStore.setState({
     track,
@@ -50,6 +55,9 @@ export function hydratePlayerStoreOnce() {
     repeat: s.repeat === true,
     duration: s.duration || track.durationSeconds || 0,
     queue,
+    manualQueue,
+    linearQueue,
+    shuffleHistory,
     playSrc: null,
     loadingAudio: false,
   });
@@ -80,6 +88,7 @@ export function usePlayerStoreBindings() {
   const shuffle = usePlayerStore((s) => s.shuffle);
   const repeat = usePlayerStore((s) => s.repeat);
   const queue = usePlayerStore((s) => s.queue);
+  const manualQueue = usePlayerStore((s) => s.manualQueue);
   const loadingAudio = usePlayerStore((s) => s.loadingAudio);
   const playSrc = usePlayerStore((s) => s.playSrc);
   const mediaInterrupted = usePlayerStore((s) => s.mediaInterrupted);
@@ -101,7 +110,7 @@ export function usePlayerStoreBindings() {
     }));
   }, []);
   const setExpanded = useCallback(makeSetter('expanded'), []);
-  const setShuffle = useCallback(makeSetter('shuffle'), []);
+  const setShuffle = useCallback((v) => usePlayerStore.getState().setShuffle(v), []);
   const setRepeat = useCallback(makeSetter('repeat'), []);
   const setQueue = useCallback(makeSetter('queue'), []);
   const setLoadingAudio = useCallback(makeSetter('loadingAudio'), []);
@@ -149,6 +158,7 @@ export function usePlayerStoreBindings() {
     shuffle, setShuffle,
     repeat, setRepeat,
     queue, setQueue,
+    manualQueue,
     loadingAudio, setLoadingAudio,
     playSrc, setPlaySrc,
     mediaInterrupted, setMediaInterrupted,

@@ -8,7 +8,9 @@
  * cambiar la pista actual (simula next/prev) y verificar transiciones.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import { usePlayerStore } from '../playerStore.js';
+import { usePlayerStoreBindings } from '../../hooks/usePlayerStoreBindings.js';
 
 function reset() {
   usePlayerStore.setState({
@@ -28,6 +30,10 @@ function reset() {
     mediaInterrupted: false,
     downloaded: new Set(),
     downloading: new Set(),
+    station: null,
+    manualQueue: [],
+    linearQueue: null,
+    shuffleHistory: [],
   });
   // Resetear estado interno de la máquina vía hydrate con null.
   usePlayerStore.getState().hydrate({ trackId: null, position: 0, urlFresh: false });
@@ -169,5 +175,131 @@ describe('playerStore', () => {
     // después del mount, los effects pendientes se flushean
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.map((e) => e.type)).toContain('ensureStream');
+  });
+
+  it('setShuffle via bindings (updater y booleano) materializa, guarda linearQueue y restaura', () => {
+    const store = usePlayerStore.getState();
+    store.playTrack(T1, { intent: 'play' });
+    store.setQueue(['p1', 't1', 'f1', 'f2', 'f3']);
+    usePlayerStore.setState({ station: { version: 1, seeds: ['seed'], removed: [], skipped: [], revision: 5 } });
+    const { result } = renderHook(() => usePlayerStoreBindings());
+    act(() => result.current.setShuffle((s) => !s));
+    let s = usePlayerStore.getState();
+    expect(s.shuffle).toBe(true);
+    expect(s.linearQueue).toEqual(['p1', 't1', 'f1', 'f2', 'f3']);
+    expect(s.queue[0]).toBe('p1');
+    expect(s.queue[1]).toBe('t1');
+    expect([...s.queue].sort()).toEqual(['f1', 'f2', 'f3', 'p1', 't1']);
+    expect(new Set(s.queue).size).toBe(5);
+    expect(s.station.revision).toBe(6);
+    act(() => result.current.setShuffle(false));
+    s = usePlayerStore.getState();
+    expect(s.shuffle).toBe(false);
+    expect(s.queue).toEqual(['p1', 't1', 'f1', 'f2', 'f3']);
+    expect(s.linearQueue).toBeNull();
+    expect(s.station.revision).toBe(7);
+    act(() => result.current.setShuffle(false));
+    expect(usePlayerStore.getState().station.revision).toBe(7);
+  });
+
+  it('enqueueManualNext FIFO A luego B con Shuffle OFF y ON, sin duplicados', () => {
+    const store = usePlayerStore.getState();
+    store.playTrack({ id: 'cur', title: 'Cur', artist: 'X' }, { intent: 'play' });
+    store.setQueue(['played', 'cur', 'up1', 'up2']);
+    expect(store.enqueueManualNext('a')).toEqual({ status: 'added', queue: ['played', 'cur', 'a', 'up1', 'up2'] });
+    expect(store.enqueueManualNext('b')).toEqual({ status: 'added', queue: ['played', 'cur', 'a', 'b', 'up1', 'up2'] });
+    expect(usePlayerStore.getState().manualQueue).toEqual(['a', 'b']);
+    expect(store.enqueueManualNext('a')).toEqual({ status: 'exists' });
+    expect(store.enqueueManualNext('cur')).toEqual({ status: 'playing' });
+    expect(store.enqueueManualNext('')).toEqual({ status: 'invalid' });
+    expect(store.enqueueManualNext(123)).toEqual({ status: 'invalid' });
+    // A ya estaba en upcoming: no se duplica y pasa al bloque manual
+    store.setQueue(['played', 'cur', 'x', 'up1']);
+    usePlayerStore.setState({ manualQueue: [] });
+    expect(store.enqueueManualNext('x')).toEqual({ status: 'added', queue: ['played', 'cur', 'x', 'up1'] });
+    expect(new Set(usePlayerStore.getState().queue).size).toBe(usePlayerStore.getState().queue.length);
+  });
+
+  it('enqueueManualNext con estación quita de removed, suma revision y actualiza linearQueue', () => {
+    const store = usePlayerStore.getState();
+    store.playTrack({ id: 'cur', title: 'Cur', artist: 'X' }, { intent: 'play' });
+    store.setQueue(['cur', 'up1']);
+    usePlayerStore.setState({
+      station: { version: 1, seeds: ['seed'], removed: ['m1'], skipped: [], revision: 2 },
+      linearQueue: ['cur', 'up1'],
+    });
+    store.setShuffle(true);
+    expect(store.enqueueManualNext('m1')).toEqual({ status: 'added', queue: ['cur', 'm1', 'up1'] });
+    const s = usePlayerStore.getState();
+    expect(s.manualQueue).toEqual(['m1']);
+    expect(s.linearQueue).toEqual(['cur', 'up1', 'm1']);
+    expect(s.station.removed).toEqual([]);
+    expect(s.station.revision).toBe(4); // +1 shuffle, +1 enqueue
+  });
+
+  it('toggle ON → OFF conserva manualQueue y pistas añadidas durante Shuffle', () => {
+    const store = usePlayerStore.getState();
+    store.playTrack({ id: 'cur', title: 'Cur', artist: 'X' }, { intent: 'play' });
+    store.setQueue(['p1', 'cur', 'f1', 'f2']);
+    store.enqueueManualNext('m1');
+    store.setShuffle(true);
+    expect(usePlayerStore.getState().queue).toContain('m1');
+    // Pista nueva añadida durante shuffle vía setQueue (simula estación)
+    const shuffled = usePlayerStore.getState().queue;
+    store.setQueue([...shuffled, 'new1']);
+    store.setShuffle(false);
+    const s = usePlayerStore.getState();
+    expect(s.manualQueue).toEqual(['m1']);
+    expect(s.queue[1]).toBe('cur');
+    expect(s.queue[2]).toBe('m1');
+    expect(s.queue).toContain('new1');
+    expect(new Set(s.queue).size).toBe(s.queue.length);
+    expect(s.linearQueue).toBeNull();
+  });
+
+  it('consumeManualTrack y recordShufflePlayed con tope 200 y dedup', () => {
+    const store = usePlayerStore.getState();
+    store.enqueueManualNext('a');
+    store.enqueueManualNext('b');
+    store.consumeManualTrack('a');
+    let s = usePlayerStore.getState();
+    expect(s.manualQueue).toEqual(['b']);
+    expect(s.shuffleHistory).toEqual(['a']);
+    store.consumeManualTrack('a');
+    expect(usePlayerStore.getState().shuffleHistory).toEqual(['a']);
+    usePlayerStore.setState({ shuffleHistory: Array.from({ length: 200 }, (_, i) => 'h' + i) });
+    store.recordShufflePlayed('new');
+    s = usePlayerStore.getState();
+    expect(s.shuffleHistory).toHaveLength(200);
+    expect(s.shuffleHistory[s.shuffleHistory.length - 1]).toBe('new');
+    expect(s.shuffleHistory).not.toContain('h0');
+    store.recordShufflePlayed('');
+    expect(usePlayerStore.getState().shuffleHistory).toHaveLength(200);
+  });
+
+  it('removeFromQueue y reorderQueue sincronizan manualQueue y linearQueue', () => {
+    const store = usePlayerStore.getState();
+    store.playTrack({ id: 'cur', title: 'Cur', artist: 'X' }, { intent: 'play' });
+    store.setQueue(['cur', 'm1', 'm2', 'up1']);
+    usePlayerStore.setState({ manualQueue: ['m1', 'm2'], linearQueue: ['cur', 'm1', 'm2', 'up1'] });
+    store.removeFromQueue(1);
+    expect(usePlayerStore.getState().queue).toEqual(['cur', 'm2', 'up1']);
+    expect(usePlayerStore.getState().manualQueue).toEqual(['m2']);
+    expect(usePlayerStore.getState().linearQueue).toEqual(['cur', 'm2', 'up1']);
+    // reorder: mover m2 fuera del bloque manual (después de up1)
+    store.reorderQueue(1, 2);
+    expect(usePlayerStore.getState().queue).toEqual(['cur', 'up1', 'm2']);
+    expect(usePlayerStore.getState().manualQueue).toEqual([]);
+    // clearQueue
+    store.clearQueue();
+    expect(usePlayerStore.getState()).toMatchObject({ queue: [], manualQueue: [], linearQueue: null });
+  });
+
+  it('reorderQueue con manualQueue vacía mantiene comportamiento exacto', () => {
+    const store = usePlayerStore.getState();
+    store.setQueue(['a', 'b', 'c', 'd']);
+    store.reorderQueue(0, 2);
+    expect(usePlayerStore.getState().queue).toEqual(['b', 'c', 'a', 'd']);
+    expect(usePlayerStore.getState().manualQueue).toEqual([]);
   });
 });

@@ -20,6 +20,8 @@
 import { create } from 'zustand';
 import { reduce as audioReduce, initialState as initialMachineState } from '../audio/audioMachine.js';
 import { runAudioEffects } from '../audio/runAudioEffects.js';
+import { buildSmartShuffleOrder } from '../audio/smartShuffle.js';
+import { trackById } from '../catalog.js';
 
 // ─── Selectores finos (evitan re-renders innecesarios) ──────────────
 export const useTrack = () => (s) => s.track;
@@ -34,6 +36,7 @@ export const useExpanded = () => (s) => s.expanded;
 export const useLoadingAudio = () => (s) => s.loadingAudio;
 export const usePlaySrc = () => (s) => s.playSrc;
 export const useMediaInterrupted = () => (s) => s.mediaInterrupted;
+export const useManualQueue = () => (s) => s.manualQueue;
 
 /**
  * Store principal.
@@ -104,6 +107,27 @@ export const usePlayerStore = create((set, get) => {
     return { state: machineState, effects };
   }
 
+  function dedupIds(ids) {
+    const seen = new Set();
+    const out = [];
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id !== 'string' || !id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  }
+
+  function validManualQueue(s, curId) {
+    return dedupIds(s.manualQueue).filter((id) => id !== curId);
+  }
+
+  function appendHistory(history, id) {
+    const current = Array.isArray(history) ? history : [];
+    if (!id || current.includes(id)) return current;
+    return [...current, id].slice(-200);
+  }
+
   return {
     // ─── Estado React-facing ─────────────────────────────────
     track: null,
@@ -123,13 +147,59 @@ export const usePlayerStore = create((set, get) => {
     mediaInterrupted: false,
     downloaded: new Set(),
     downloading: new Set(),
+    manualQueue: [],
+    linearQueue: null,
+    shuffleHistory: [],
 
     // ─── Acciones directas (no pasan por el machine) ────────
     // Para estado que la máquina no modela (volume, expanded, queue mutation simple).
 
     setVolume: (v) => set({ volume: v }),
     setExpanded: (b) => set({ expanded: b }),
-    setShuffle: (b) => set({ shuffle: b }),
+    setShuffle: (valueOrUpdater, ctx = {}) => set((s) => {
+      const next = typeof valueOrUpdater === 'function' ? valueOrUpdater(s.shuffle) : valueOrUpdater;
+      if (next === s.shuffle) return s;
+      const patch = { shuffle: Boolean(next) };
+      if (s.station) patch.station = { ...s.station, revision: (s.station.revision ?? 0) + 1 };
+      const curId = s.track?.id;
+      if (!next) {
+        const base = Array.isArray(s.linearQueue) && s.linearQueue.length ? s.linearQueue : s.queue;
+        const manual = validManualQueue(s, curId);
+        const manualSet = new Set(manual);
+        const baseClean = dedupIds(base).filter((id) => !manualSet.has(id));
+        const baseCurIdx = curId ? baseClean.indexOf(curId) : -1;
+        const newIds = dedupIds(s.queue).filter((id) => !base.includes(id) && !manualSet.has(id) && id !== curId);
+        let queue;
+        if (baseCurIdx >= 0) {
+          queue = [...baseClean.slice(0, baseCurIdx + 1), ...manual, ...baseClean.slice(baseCurIdx + 1), ...newIds];
+        } else if (curId && s.queue.includes(curId)) {
+          queue = [curId, ...manual, ...baseClean, ...newIds];
+        } else {
+          queue = [...manual, ...baseClean, ...newIds];
+        }
+        patch.queue = dedupIds(queue);
+        patch.linearQueue = null;
+        return patch;
+      }
+      const linearQueue = Array.isArray(s.linearQueue) ? s.linearQueue : s.queue.slice();
+      patch.linearQueue = linearQueue;
+      const curIdx = curId ? s.queue.indexOf(curId) : -1;
+      if (curIdx >= 0) {
+        const manual = validManualQueue(s, curId);
+        const manualSet = new Set(manual);
+        const played = dedupIds(s.queue.slice(0, curIdx)).filter((id) => !manualSet.has(id) && id !== curId);
+        const playedSet = new Set(played);
+        const future = dedupIds(s.queue.slice(curIdx + 1)).filter((id) => id !== curId && !manualSet.has(id) && !playedSet.has(id));
+        const shuffledFuture = buildSmartShuffleOrder(future, curId, {
+          lookup: trackById,
+          shuffleHistory: s.shuffleHistory,
+          stationSeeds: s.station?.seeds || [],
+          ...ctx,
+        });
+        patch.queue = [...played, curId, ...manual, ...shuffledFuture];
+      }
+      return patch;
+    }),
     setRepeat: (b) => set({ repeat: b }),
     setOutputs: (arr) => set({ outputs: arr || [] }),
     setSinkId: (id) => set({ sinkId: id }),
@@ -199,18 +269,62 @@ export const usePlayerStore = create((set, get) => {
     // La cola vive en el store porque el machine no la modela (comentario
     // explícito en audioMachine.js:362 "next track lo decide App (cola)").
 
-    setQueue: (q) => set({ queue: Array.isArray(q) ? q : [] }),
+    setQueue: (q) => set({ queue: dedupIds(Array.isArray(q) ? q : []) }),
 
     pushToQueue: (trackIds) =>
       set((s) => ({
-        queue: [...s.queue, ...(Array.isArray(trackIds) ? trackIds : [trackIds])],
+        queue: dedupIds([...s.queue, ...(Array.isArray(trackIds) ? trackIds : [trackIds])]),
       })),
+
+    enqueueManualNext: (id) => {
+      if (!id || typeof id !== 'string') return { status: 'invalid' };
+      const s = get();
+      if (s.track?.id === id) return { status: 'playing' };
+      if (s.manualQueue.includes(id)) return { status: 'exists' };
+      const nextManual = [...s.manualQueue, id];
+      const manualSet = new Set(nextManual);
+      const base = dedupIds(s.queue).filter((q) => !manualSet.has(q));
+      const curId = s.track?.id;
+      const pos = curId && base.includes(curId) ? base.indexOf(curId) + 1 : 0;
+      const nextQueue = [...base.slice(0, pos), ...nextManual, ...base.slice(pos)];
+      const patch = { manualQueue: nextManual, queue: nextQueue };
+      if (Array.isArray(s.linearQueue) && !s.linearQueue.includes(id)) patch.linearQueue = [...s.linearQueue, id];
+      if (s.station) {
+        patch.station = {
+          ...s.station,
+          removed: Array.isArray(s.station.removed) ? s.station.removed.filter((r) => r !== id) : s.station.removed,
+          revision: (s.station.revision ?? 0) + 1,
+        };
+      }
+      set(patch);
+      return { status: 'added', queue: nextQueue };
+    },
+
+    consumeManualTrack: (id) => {
+      if (!id) return;
+      set((s) => ({
+        manualQueue: s.manualQueue.filter((q) => q !== id),
+        shuffleHistory: appendHistory(s.shuffleHistory, id),
+      }));
+    },
+
+    recordShufflePlayed: (id) => {
+      if (!id) return;
+      set((s) => ({ shuffleHistory: appendHistory(s.shuffleHistory, id) }));
+    },
 
     removeFromQueue: (idx) =>
       set((s) => {
+        const removedId = s.queue[idx];
+        if (removedId == null) return s;
         const q = [...s.queue];
         q.splice(idx, 1);
-        return { queue: q };
+        const patch = {
+          queue: q,
+          manualQueue: s.manualQueue.filter((qId) => qId !== removedId),
+        };
+        if (Array.isArray(s.linearQueue)) patch.linearQueue = s.linearQueue.filter((qId) => qId !== removedId);
+        return patch;
       }),
 
     reorderQueue: (from, to) =>
@@ -218,10 +332,19 @@ export const usePlayerStore = create((set, get) => {
         const q = [...s.queue];
         const [moved] = q.splice(from, 1);
         q.splice(to, 0, moved);
-        return { queue: q };
+        const patch = { queue: q };
+        const curId = s.track?.id;
+        if (s.manualQueue.length && curId && q.includes(curId)) {
+          const manualSet = new Set(s.manualQueue);
+          const curIdx = q.indexOf(curId);
+          const block = [];
+          for (let i = curIdx + 1; i < q.length && manualSet.has(q[i]); i++) block.push(q[i]);
+          patch.manualQueue = block;
+        }
+        return patch;
       }),
 
-    clearQueue: () => set({ queue: [] }),
+    clearQueue: () => set({ queue: [], manualQueue: [], linearQueue: null }),
 
     // ─── Descargas (relacionadas al player pero no al machine) ──
     // Aceptan un Set o una función updater (como los setters de useState). Sin
