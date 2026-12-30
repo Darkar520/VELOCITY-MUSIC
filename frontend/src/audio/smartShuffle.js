@@ -35,6 +35,12 @@ function parseArtists(artist) {
 }
 
 function makePrecomputer(ctx) {
+  const recentRank = new Map();
+  const recentLimit = Math.min(20, ctx.recentIds.length);
+  for (let i = 0; i < recentLimit; i++) {
+    if (!recentRank.has(ctx.recentIds[i])) recentRank.set(ctx.recentIds[i], i);
+  }
+  const artistCache = new Map();
   const genreCache = new Map();
   const genresFor = (primary) => {
     const key = artistIdentity(primary);
@@ -47,21 +53,32 @@ function makePrecomputer(ctx) {
     genreCache.set(key, result);
     return result;
   };
+  const emptyInfo = (id) => ({
+    id, artistKey: '', tokens: new Set(), tokensList: [], baseTitle: '',
+    genres: new Set(), genresList: [], album: '', durationSeconds: 0, radioScore: NaN, baseScore: 0.4,
+  });
 
   return (id) => {
     const t = ctx.lookup(id) || null;
-    if (!t) return { id, artistKey: '', tokens: new Set(), baseTitle: '', genres: new Set(), album: '', durationSeconds: 0, radioScore: NaN, recencyPenalty: 0, livePenalty: 0.4 };
-    const { primary, tokens } = parseArtists(t.artist);
-    const artistKey = primary ? artistIdentity(primary) : '';
-    const genres = new Set();
+    if (!t) return emptyInfo(id);
+    const rawArtist = String(t.artist || '');
+    let artistMeta = artistCache.get(rawArtist);
+    if (!artistMeta) {
+      const { primary, tokens } = parseArtists(rawArtist);
+      const artistKey = primary ? artistIdentity(primary) : '';
+      let artistGenresList = genresFor(rawArtist);
+      if (!artistGenresList.length) artistGenresList = genresFor(primary);
+      artistMeta = { artistKey, tokens, tokensList: [...tokens], artistGenresList };
+      artistCache.set(rawArtist, artistMeta);
+    }
+    const { artistKey, tokens, tokensList, artistGenresList } = artistMeta;
+    const genres = new Set(artistGenresList);
     if (t.genre) genres.add(String(t.genre).toLowerCase());
-    let artistGenresList = genresFor(t.artist);
-    if (!artistGenresList.length) artistGenresList = genresFor(primary);
-    for (const g of artistGenresList) genres.add(g);
+    const genresList = [...genres];
 
     let recencyPenalty = 0;
-    const pos = ctx.recentIds.indexOf(id);
-    if (pos >= 0 && pos < 20) recencyPenalty += -3.5 * (1 - pos / 20);
+    const pos = recentRank.get(id);
+    if (pos !== undefined) recencyPenalty += -3.5 * (1 - pos / 20);
     const stats = ctx.playStats[id] || {};
     if (Number.isFinite(stats.last)) {
       const age = ctx.now - stats.last;
@@ -71,28 +88,33 @@ function makePrecomputer(ctx) {
         else if (age < 24 * 3600_000) recencyPenalty += -1.2;
       }
     }
-    recencyPenalty += -Math.min(2.0, Math.log1p(Math.max(0, stats.count || 0)) * 0.45);
+    if (stats.count > 0) recencyPenalty += -Math.min(2.0, Math.log1p(stats.count) * 0.45);
 
+    const livePenalty = isLiveOrRemix(t.title) ? -0.8 : 0.4;
     return {
       id,
       artistKey,
       tokens,
+      tokensList,
       baseTitle: titleKey(t.title),
       genres,
+      genresList,
       album: String(t.album || ''),
       durationSeconds: Number.isFinite(t.durationSeconds) ? t.durationSeconds : 0,
       radioScore: Number.isFinite(t.radioScore) ? t.radioScore : NaN,
-      recencyPenalty,
-      livePenalty: isLiveOrRemix(t.title) ? -0.8 : 0.4,
+      baseScore: recencyPenalty + livePenalty,
     };
   };
 }
 
-function scoreCandidate(c, anchor, origin, history, distinctArtists) {
-  let score = c.recencyPenalty + c.livePenalty;
+function scoreCandidate(c, anchor, origin, artistPenalties, recentTitles) {
+  let score = c.baseScore;
+  const gList = c.genresList;
   if (anchor) {
-    if (c.genres.size && anchor.genres.size) {
-      for (const g of c.genres) if (anchor.genres.has(g)) { score += 3.0; break; }
+    if (gList.length && anchor.genres.size) {
+      for (let i = 0; i < gList.length; i++) {
+        if (anchor.genres.has(gList[i])) { score += 3.0; break; }
+      }
     }
     if (c.artistKey && anchor.artistKey && c.album && anchor.album && c.album !== 'Sencillo' && anchor.album !== 'Sencillo' && c.album === anchor.album) {
       score += 0.5;
@@ -100,59 +122,82 @@ function scoreCandidate(c, anchor, origin, history, distinctArtists) {
     if (Number.isFinite(c.radioScore)) score += 2.0 * Math.max(0, Math.min(1, c.radioScore / 100));
     if (c.durationSeconds > 45 && anchor.durationSeconds > 45 && Math.abs(c.durationSeconds - anchor.durationSeconds) <= 90) score += 0.3;
     // Collaborator in common, without being the same primary artist.
-    if (c.artistKey !== anchor.artistKey) {
+    if (c.artistKey !== anchor.artistKey && (c.tokensList.length || anchor.tokensList.length)) {
       let collab = false;
-      for (const tok of c.tokens) if (tok === anchor.artistKey || anchor.tokens.has(tok)) { collab = true; break; }
-      if (!collab) for (const tok of anchor.tokens) if (tok === c.artistKey || c.tokens.has(tok)) { collab = true; break; }
+      for (let i = 0; i < c.tokensList.length; i++) {
+        const tok = c.tokensList[i];
+        if (tok === anchor.artistKey || anchor.tokens.has(tok)) { collab = true; break; }
+      }
+      if (!collab) {
+        for (let i = 0; i < anchor.tokensList.length; i++) {
+          const tok = anchor.tokensList[i];
+          if (tok === c.artistKey || c.tokens.has(tok)) { collab = true; break; }
+        }
+      }
       if (collab) score += 1.8;
     }
   }
-  if (origin) {
-    if (c.genres.size && origin.genres.size) {
-      for (const g of c.genres) if (origin.genres.has(g)) { score += 1.5; break; }
+  if (origin && gList.length && origin.genres.size) {
+    for (let i = 0; i < gList.length; i++) {
+      if (origin.genres.has(gList[i])) { score += 1.5; break; }
     }
   }
-  // Anti-redundancy against the played history (last entry = gap 1).
-  const W = Math.min(4, Math.max(1, distinctArtists - 1));
-  if (c.artistKey && history.length) {
-    const last = history[history.length - 1];
-    if (last.artistKey && last.artistKey === c.artistKey) {
-      score += -100;
-    } else {
-      const limit = Math.min(W, history.length);
-      for (let i = 0; i < limit; i++) {
-        const gap = i + 1;
-        if (gap < 2) continue;
-        const h = history[history.length - 1 - i];
-        if (h.artistKey && h.artistKey === c.artistKey) { score += -12 / gap; break; }
-      }
-    }
+  if (c.artistKey && artistPenalties.size) {
+    const p = artistPenalties.get(c.artistKey);
+    if (p !== undefined) score += p;
   }
-  if (c.baseTitle) {
-    const limit = Math.min(15, history.length);
-    for (let i = history.length - limit; i < history.length; i++) {
-      if (history[i].baseTitle && history[i].baseTitle === c.baseTitle) { score += -50; break; }
-    }
-  }
+  if (c.baseTitle && recentTitles.has(c.baseTitle)) score += -50;
   return score;
 }
 
-function pickFromWindow(window, ctx, anchor, origin, history, distinctArtists) {
-  const scored = window.map(info => ({ info, score: scoreCandidate(info, anchor, origin, history, distinctArtists) }));
-  scored.sort((a, b) => b.score - a.score);
-  const K = Math.min(scored.length, Math.max(4, Math.min(10, Math.ceil(scored.length * 0.22))));
-  const top = scored.slice(0, K);
+function pickFromWindow(remaining, limit, ctx, anchor, origin, history, distinctArtists) {
+  const K = Math.min(limit, Math.max(4, Math.min(10, Math.ceil(limit * 0.22))));
+  // Precompute anti-redundancy lookups once per step instead of per candidate.
+  const artistPenalties = new Map();
+  if (history.length) {
+    const W = Math.min(4, Math.max(1, distinctArtists - 1));
+    const lastKey = history[history.length - 1].artistKey;
+    if (lastKey) artistPenalties.set(lastKey, -100);
+    const gapLimit = Math.min(W, history.length);
+    for (let i = 1; i < gapLimit; i++) {
+      const key = history[history.length - 1 - i].artistKey;
+      if (key && !artistPenalties.has(key)) artistPenalties.set(key, -12 / (i + 1));
+    }
+  }
+  const recentTitles = new Set();
+  const titleStart = Math.max(0, history.length - 15);
+  for (let i = titleStart; i < history.length; i++) {
+    if (history[i].baseTitle) recentTitles.add(history[i].baseTitle);
+  }
+
+  const top = [];
+  for (let i = 0; i < limit; i++) {
+    const info = remaining[i];
+    const score = scoreCandidate(info, anchor, origin, artistPenalties, recentTitles);
+    if (top.length === K && score <= top[K - 1].score) continue;
+    let j = top.length;
+    while (j > 0 && score > top[j - 1].score) j--;
+    if (j < K) {
+      top.splice(j, 0, { idx: i, info, score });
+      if (top.length > K) top.pop();
+    }
+  }
   const maxScore = top[0].score;
-  const weights = top.map(({ score }) => Math.exp((score - maxScore) / SOFTMAX_T));
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  if (!(total > 0) || !Number.isFinite(total)) return top[0].info;
+  let total = 0;
+  const weights = new Array(top.length);
+  for (let i = 0; i < top.length; i++) {
+    const w = Math.exp((top[i].score - maxScore) / SOFTMAX_T);
+    weights[i] = w;
+    total += w;
+  }
+  if (!(total > 0) || !Number.isFinite(total)) return top[0];
   const r = ctx.rng() * total;
   let acc = 0;
   for (let i = 0; i < top.length; i++) {
     acc += weights[i];
-    if (r < acc) return top[i].info;
+    if (r < acc) return top[i];
   }
-  return top[top.length - 1].info;
+  return top[top.length - 1];
 }
 
 export function buildSmartShuffleOrder(poolIds, currentId, ctx = {}) {
@@ -187,14 +232,17 @@ export function buildSmartShuffleOrder(poolIds, currentId, ctx = {}) {
   const history = hasCurrentTrack ? [currentInfo] : [];
   let anchor = hasCurrentTrack ? currentInfo : null;
 
-  const runPhase = (ids) => {
-    const remaining = [...ids];
+  const runPhase = (ids, preserveOrder) => {
+    const remaining = ids.map(id => infoById.get(id));
     while (remaining.length) {
-      const windowIds = remaining.slice(0, WINDOW);
-      const window = windowIds.map(id => infoById.get(id));
-      const picked = pickFromWindow(window, c, anchor, originInfo, history, distinctArtists);
-      const idx = remaining.indexOf(picked.id);
-      if (idx >= 0) remaining.splice(idx, 1);
+      const limit = Math.min(WINDOW, remaining.length);
+      const { idx, info: picked } = pickFromWindow(remaining, limit, c, anchor, originInfo, history, distinctArtists);
+      if (!preserveOrder) {
+        remaining[idx] = remaining[remaining.length - 1];
+        remaining.pop();
+      } else {
+        remaining.splice(idx, 1);
+      }
       result.push(picked.id);
       history.push(picked);
       anchor = picked;
@@ -206,8 +254,8 @@ export function buildSmartShuffleOrder(poolIds, currentId, ctx = {}) {
     const j = Math.floor(c.rng() * (i + 1));
     [shuffledUnplayed[i], shuffledUnplayed[j]] = [shuffledUnplayed[j], shuffledUnplayed[i]];
   }
-  runPhase(shuffledUnplayed);
-  runPhase(recycled);
+  runPhase(shuffledUnplayed, false);
+  runPhase(recycled, true);
   return result;
 }
 
