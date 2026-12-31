@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.53.3",
+      "size": 1301590,
+      "sha256": "d5f136afff73723858417d91d81d2611df18302b85ec71c4e2698a86a03c59c8",
+      "native": "a715e86d40a7af51a27b022655b3b8cc5073067aa6fb35e7b29dc36e321a7391",
+      "notes": [
+        "Mantiene sincronizada la reproducción y los comandos remotos en Android TV cuando el salvapantallas oculta la app.",
+        "Connect resiliente multidispositivo para tu cuenta personal (televisor, automóvil, computadora, tablet y móvil) con etiqueta Automóvil para audio Bluetooth.",
+        "Aleatorio Inteligente sin repeticiones por ciclo ni artistas consecutivos y cola manual FIFO (A continuación) compatible con deslizar a la derecha."
+      ]
+    },
+    {
       "version": "3.53.2",
       "size": 1293398,
       "sha256": "796faffb0ac2384f452af5fdd43bc64a108384bc56f24b13073d6d27cfdcd0c2",
