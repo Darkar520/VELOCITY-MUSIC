@@ -57,6 +57,7 @@ export class Media3Audio extends EventTarget {
     this.acks = new Map();
     this.uploads = [];
     this.uploading = null;
+    this.connectConfig = null;
     this.reset();
   }
 
@@ -123,6 +124,8 @@ export class Media3Audio extends EventTarget {
   }
 
   command(op, values = {}, transport = false) {
+    if (op === 'connect-config') this.connectConfig = { ...values };
+    else if (op === 'connect-stop' || op === 'station-signout') this.connectConfig = null;
     const seq = ++this.seq;
     let sent = false;
     // Keep `op` first so native BridgeJson can inspect it without parsing 700 KB payloads.
@@ -135,6 +138,7 @@ export class Media3Audio extends EventTarget {
 
   ready() {
     this.command('hello', { protocol: 2 });
+    if (this.connectConfig) this.command('connect-config', this.connectConfig);
     if (!this.paused && this.source && !this.opened) this.open();
     this.emit('ready');
   }
@@ -244,6 +248,13 @@ export class Media3Audio extends EventTarget {
       this.dispatchEvent(new CustomEvent('needurls', { detail: (packet.ids || []).map(String) }));
     } else if (packet.event === 'command-rejected') {
       this.dispatchEvent(new CustomEvent('commandrejected', { detail: packet }));
+    } else if (packet.event === 'connect-id') {
+      if (typeof window !== 'undefined') window.__velocityNativeConnect = Boolean(packet.active);
+      this.dispatchEvent(new CustomEvent('connectid', {
+        detail: { id: String(packet.id || ''), active: Boolean(packet.active) },
+      }));
+    } else if (packet.event === 'connect-command') {
+      this.dispatchEvent(new CustomEvent('connectcommand', { detail: packet }));
     }
   }
 

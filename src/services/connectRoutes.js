@@ -2,10 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { connectState, connectCommand, connectTrack, CONNECT_KINDS, connectDeviceName } from '../../shared/connect.js';
 
 const deviceIdFor = (user, session, key) => createHash('sha256').update(user + '\0' + session + '\0' + key).digest('hex').slice(0, 32);
+const INTERACTIVE_COMMANDS = new Set([
+  'play', 'pause', 'resume', 'next', 'previous', 'seek', 'volume',
+  'shuffle', 'repeat', 'jump', 'add', 'remove', 'move', 'transfer',
+]);
 
 // One in-memory registry per server, isolated by the authenticated account.
 // A pending poll receives a wake-up only. Taking a command authenticates again.
-export function installConnect(app,auth,limiter,{now=Date.now,ttl=75000,wait=15000,deadline=10000}={}) {
+export function installConnect(app,auth,limiter,{now=Date.now,ttl=90000,wait=12000,deadline=10000}={}) {
   const rooms=new Map();
   const remove=d=>{
     d.wake?.();
@@ -39,7 +43,10 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=75000,wait=150
       if(!d) return gone();
       const cmd=connectCommand(req.body.command);
       if(!cmd) return fail(400,'Orden no válida.');
-      if(d.pending) return fail(409,'La pantalla está procesando otra orden.');
+      if(d.pending){
+        if(d.pending.cmd?.type==='queue' && INTERACTIVE_COMMANDS.has(cmd.type)) d.finish?.(409);
+        else return fail(409,'La pantalla está procesando otra orden.');
+      }
       const pending={receipt:randomUUID(),cmd,session:req.jti,transfer:cmd.type==='transfer',inspect:['queue','move','remove'].includes(cmd.type)};
       d.pending=pending;
       const timeout=setTimeout(()=>finish(408),deadline);
@@ -78,17 +85,19 @@ export function installConnect(app,auth,limiter,{now=Date.now,ttl=75000,wait=150
         if(name) d.name=name;
       }
       touch(d);
-      d.wake?.();
-      const timeout=setTimeout(wake,wait);
-      function wake(){
+      d.wake?.(true);
+      const timeout=setTimeout(()=>wake(false),wait);
+      function wake(superseded=false){
         clearTimeout(timeout);
         if(d.wake!==wake) return;
         d.wake=null;
-        if(!res.destroyed && !res.writableEnded) res.json({id:d.id,ready:!!d.pending?.cmd});
+        if(!res.destroyed && !res.writableEnded){
+          res.json(superseded?{id:d.id,ready:false,superseded:true}:{id:d.id,ready:!!d.pending?.cmd});
+        }
       }
       d.wake=wake;
       res.once('close',()=>{if(d.wake===wake){clearTimeout(timeout);d.wake=null;}});
-      if(joined||d.pending?.cmd) wake();
+      if(joined||d.pending?.cmd) wake(false);
       return;
     }
     if(!d) return gone();

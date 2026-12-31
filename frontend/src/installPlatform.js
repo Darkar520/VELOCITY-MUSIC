@@ -2,6 +2,8 @@ import { androidCode } from '../../shared/androidUpdates.js';
 
 // First Android release whose PlaybackService is a Media3 MediaSessionService.
 export const MEDIA3_RELEASE = '3.48.0';
+// First Android release whose PlaybackService owns a native Connect receiver.
+export const NATIVE_CONNECT_RELEASE = '3.53.4';
 
 export function usesNativeAudio() {
   const ua = globalThis.navigator?.userAgent || '';
@@ -11,6 +13,11 @@ export function usesNativeAudio() {
 export function usesMedia3() {
   const version = /\bVelocityAndroid\/(\d+\.\d+\.\d+)\b/.exec(globalThis.navigator?.userAgent || '')?.[1];
   return usesNativeAudio() && androidCode(version) >= androidCode(MEDIA3_RELEASE);
+}
+
+export function usesNativeConnect() {
+  const version = /\bVelocityAndroid\/(\d+\.\d+\.\d+)\b/.exec(globalThis.navigator?.userAgent || '')?.[1];
+  return usesMedia3() && androidCode(version) >= androidCode(NATIVE_CONNECT_RELEASE);
 }
 
 export function installPlatform(device = globalThis.navigator) {

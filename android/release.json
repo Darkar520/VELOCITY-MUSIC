@@ -1,8 +1,8 @@
 {
-  "version": "3.53.3",
+  "version": "3.53.4",
   "notes": [
-    "Mantiene sincronizada la reproducción y los comandos remotos en Android TV cuando el salvapantallas oculta la app.",
-    "Connect resiliente multidispositivo para tu cuenta personal (televisor, automóvil, computadora, tablet y móvil) con etiqueta Automóvil para audio Bluetooth.",
-    "Aleatorio Inteligente sin repeticiones por ciclo ni artistas consecutivos y cola manual FIFO (A continuación) compatible con deslizar a la derecha."
+    "Receptor Connect nativo en PlaybackService para Android TV y Auto: los comandos remotos se ejecutan y responden aunque el salvapantallas oculte la app.",
+    "Cola latest-wins en comandos interactivos de Connect, prioridad sobre lecturas automáticas de cola y auto-rebind inequívoco ante rotación de dispositivo.",
+    "Identidad Connect aislada por pestaña (sessionStorage), backoff ante superseded y timeouts alineados (TTL 90 s, command 14 s, listen 20 s)."
   ]
 }

@@ -345,7 +345,7 @@ export default function App() {
   mediaCtlRef.current = { getMachine, dispatchAudio, seek };
   const detectedScreen = screen || screenFor(navigator.userAgent, 'auto');
   const localDevice = useMemo(() => deviceDescriptorFor(navigator.userAgent, detectedScreen), [detectedScreen]);
-  const remote = useConnect({screen: detectedScreen, device: localDevice, guest: isGuest, authed, backendDown, play, togglePlay, next, prev, seek, setVol, setShuffle, setRepeat, showQueue, removeFromQueue, removeFromQueueToast, reorderQueue, addToQueue, showToast});
+  const remote = useConnect({screen: detectedScreen, device: localDevice, guest: isGuest, authed, backendDown, audioRef, quality, play, togglePlay, next, prev, seek, setVol, setShuffle, setRepeat, showQueue, removeFromQueue, removeFromQueueToast, reorderQueue, addToQueue, showToast});
   const visiblePlayer = usePlayerView(remote,{track,playing,loadingAudio,vol,dur,shuffle,repeat,setShuffle,setRepeat,togglePlay,next,prev,seek,setVol,nextCover,prevCover});
   const shownTrack = visiblePlayer.track;
   // Web Audio para normalizar volumen (compresor de rango dinámico). Opt-in.
@@ -710,6 +710,7 @@ export default function App() {
   useSharedRoute({ authed, goAlbum, setExpanded, setView, setDetailData, setDetailLoading });
 
   const onLogout = () => {
+    audioRef.current?.command?.('connect-stop');
     audioRef.current?.command?.('station-signout');
     api.sessionEnd(); // fire-and-forget: cerrar sesión en PG antes de limpiar token
     api.logout();

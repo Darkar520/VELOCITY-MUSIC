@@ -3,7 +3,9 @@ import {api, getToken} from '../api.js';
 import {normalizeTrack, trackById} from '../catalog.js';
 import {usePlayerStore as player} from '../store/playerStore.js';
 import {isManualOffline, useConnectionStore} from '../store/connectionStore.js';
+import {usesNativeConnect} from '../installPlatform.js';
 import {connectTrack, connectState} from '../../../shared/connect.js';
+import {CONNECT_TIMEOUTS, findRebindCandidate} from './connectMatch.js';
 
 export function playCommand(t, ids, opts={}, position=0) {
   const list=ids?.length?ids:[t.id];
@@ -71,14 +73,14 @@ function identity(){
 }
 function persistentKey(){
   try{
-    const stored=localStorage.getItem('velocity.connect.key');
+    const stored=sessionStorage.getItem('velocity.connect.key');
     if(/^[a-f0-9]{32}$/.test(stored||'')) return stored;
   }catch{}
   const key=identity();
-  try{localStorage.setItem('velocity.connect.key',key);}catch{}
+  try{sessionStorage.setItem('velocity.connect.key',key);}catch{}
   return key;
 }
-async function request(body, signal, limit=10000) {
+async function request(body, signal, limit=CONNECT_TIMEOUTS.command) {
   const ctrl=new AbortController();
   const cancel=()=>ctrl.abort();
   if(signal.aborted) cancel();
@@ -88,12 +90,49 @@ async function request(body, signal, limit=10000) {
   finally {clearTimeout(timer);signal.removeEventListener('abort',cancel);}
 }
 
+function commandState(command, resume) {
+  const state=snapshot(command.type==='transfer'?499:12);
+  if(command.type==='transfer') state.resume=resume;
+  if(['queue','remove','move'].includes(command.type)){
+    const s=player.getState();
+    const start=Math.max(0,Math.min(s.queue.indexOf(s.track?.id),s.queue.length-500));
+    state.timeline=s.queue.slice(start,start+500).map(trackById).map(connectTrack).filter(Boolean);
+  }
+  return state;
+}
+
 function receive(kind, name, token, local, identify) {
   const key=persistentKey(), ctrl=new AbortController();
-  let revision=Date.now(), timer, ready=false, update, heartbeatTimer, waitingBackoff=false;
+  let revision=Date.now(), timer, rejoinTimer=null, ready=false, update, heartbeatTimer;
+  let waitingBackoff=false, supersededBackoff=false, pollGen=0, pollCtrl=null, lastRejoinAt=0;
   const alive=()=>!ctrl.signal.aborted && getToken()===token && !isManualOffline();
-  const send=(action,fields)=>request({action,key,...fields},ctrl.signal,20000);
-  const publish=fields=>send('publish',{state:snapshot(),revision:++revision,...fields});
+  const send=(action,fields,signal=ctrl.signal)=>request({action,key,...fields},signal,CONNECT_TIMEOUTS.poll);
+  function scheduleRejoin(){
+    ready=false;
+    if(!alive()) return;
+    const elapsed=Date.now()-lastRejoinAt;
+    if(elapsed>=CONNECT_TIMEOUTS.rejoinCooldown){
+      lastRejoinAt=Date.now();
+      clearTimeout(rejoinTimer);rejoinTimer=null;
+      clearTimeout(timer);
+      waitingBackoff=false;supersededBackoff=false;
+      timer=setTimeout(listen,0);
+    }else if(!rejoinTimer){
+      const wait=CONNECT_TIMEOUTS.rejoinCooldown-elapsed;
+      rejoinTimer=setTimeout(()=>{
+        rejoinTimer=null;
+        if(!alive()) return;
+        lastRejoinAt=Date.now();
+        clearTimeout(timer);
+        waitingBackoff=false;supersededBackoff=false;
+        listen();
+      },wait);
+    }
+  }
+  const publish=(fields,autoRejoin=true)=>send('publish',{state:snapshot(),revision:++revision,...fields}).catch(err=>{
+    if(autoRejoin && err?.status===404) scheduleRejoin();
+    throw err;
+  });
   function changed(s,prev) {
     if(!ready||!alive()||update) return;
     if(s.track===prev.track && s.playing===prev.playing && s.loadingAudio===prev.loadingAudio &&
@@ -105,44 +144,59 @@ function receive(kind, name, token, local, identify) {
     },130);
   }
   async function listen() {
+    const gen=++pollGen;
+    pollCtrl?.abort();
+    const myPollCtrl=new AbortController();
+    pollCtrl=myPollCtrl;
+    const onParentAbort=()=>myPollCtrl.abort();
+    if(ctrl.signal.aborted) myPollCtrl.abort();
+    ctrl.signal.addEventListener('abort',onParentAbort,{once:true});
     waitingBackoff=false;
-    if(!alive()) return;
+    supersededBackoff=false;
+    if(!alive()){
+      ctrl.signal.removeEventListener('abort',onParentAbort);
+      return;
+    }
     try {
-      const poll=send('listen',{kind,...(name?{name}:{}),state:snapshot()});
+      const poll=send('listen',{kind,...(name?{name}:{}),state:snapshot()},myPollCtrl.signal);
+      const {ready:available,id,superseded}=await poll;
+      if(gen!==pollGen||!alive()) return;
+      if(id) identify(id);
+      if(superseded){
+        ready=false;
+        supersededBackoff=true;
+        timer=setTimeout(()=>{supersededBackoff=false;listen();},CONNECT_TIMEOUTS.supersededBackoff);
+        return;
+      }
       ready=true;
-      const {ready:available,id}=await poll;
-      if(!alive()) return;
-      identify(id);
       if(available){
         const {command,receipt}=await send('take');
-        if(!alive()) return;
+        if(gen!==pollGen||!alive()) return;
         if(command){
           const before=player.getState();
           const resume=before.playing || before.getMachineState().intent==='play';
           let accepted=false;
           try {accepted=applyCommand(command,local.current);} catch { /* reject invalid playback */ }
-          const state=snapshot(command.type==='transfer'?499:12);
-          if(command.type==='transfer')state.resume=resume;
-          if(['queue','remove','move'].includes(command.type)){
-            const s=player.getState();
-            const start=Math.max(0,Math.min(s.queue.indexOf(s.track?.id),s.queue.length-500));
-            state.timeline=s.queue.slice(start,start+500).map(trackById).map(connectTrack).filter(Boolean);
-          }
-          await publish({receipt,accepted,state});
+          await publish({receipt,accepted,state:commandState(command,resume)},false);
         }
       }
-      if(alive()) timer=setTimeout(listen,0);
+      if(gen===pollGen&&alive()) timer=setTimeout(listen,0);
     }catch(err){
+      if(gen!==pollGen) return;
       ready=false;
-      if(alive()&&err.status!==401){
+      if(err?.status===404){
+        scheduleRejoin();
+      }else if(alive()&&err.status!==401&&!rejoinTimer){
         waitingBackoff=true;
         timer=setTimeout(()=>{waitingBackoff=false;listen();},3000);
       }
+    }finally{
+      ctrl.signal.removeEventListener('abort',onParentAbort);
     }
   }
   function onWake(){
     if(ready && alive()) publish().catch(()=>{});
-    if(waitingBackoff){
+    if(waitingBackoff && !supersededBackoff){
       clearTimeout(timer);
       waitingBackoff=false;
       listen();
@@ -163,7 +217,7 @@ function receive(kind, name, token, local, identify) {
   window.addEventListener('online',onWake);
   timer=setTimeout(listen,0);
   return ()=>{
-    ctrl.abort();unsubscribe();clearTimeout(heartbeatTimer);clearTimeout(timer);clearTimeout(update);
+    ctrl.abort();pollCtrl?.abort();unsubscribe();clearTimeout(heartbeatTimer);clearTimeout(timer);clearTimeout(rejoinTimer);clearTimeout(update);
     document.removeEventListener('visibilitychange',onVisible);
     window.removeEventListener('online',onWake);
     identify('');
@@ -182,7 +236,7 @@ function displayDevice(device,state=device.state){
   return {...device,name:device.name||'',state:view};
 }
 
-export function useConnect({screen,device,authed,guest=false,backendDown,showQueue,receiverKind:receiverKindProp, ...controls}) {
+export function useConnect({screen,device,authed,guest=false,backendDown,showQueue,receiverKind:receiverKindProp,audioRef,nativeReceiver:nativeReceiverProp,quality='medium', ...controls}) {
   const receiverKind=receiverKindProp||screen||device?.kind||'';
   const receiverName=device?.name||'';
   const token=authed?getToken():null;
@@ -198,21 +252,69 @@ export function useConnect({screen,device,authed,guest=false,backendDown,showQue
   const [error,setError]=useState('');
   const [receiverId,setReceiverId]=useState('');
   const receiverIdRef=useRef('');
-  function identify(id){receiverIdRef.current=id;setReceiverId(id);}
+  const identify=useCallback(id=>{receiverIdRef.current=id;setReceiverId(id);},[]);
+  const [nativeBridgeActive,setNativeBridgeActive]=useState(()=>typeof window!=='undefined'&&window.__velocityNativeConnect===true);
+  const nativeSupported=usesNativeConnect() && (receiverKind==='tv'||receiverKind==='car');
+  const nativeActive=nativeReceiverProp===true || (nativeReceiverProp!==false && (nativeBridgeActive||nativeSupported||(typeof window!=='undefined'&&window.__velocityNativeConnect===true)));
+  const nativeConfiguredRef=useRef(false);
   const [enabled,setEnabled]=useState(()=>{try{return localStorage.getItem('velocity.receiver')!=='off';}catch{return true;}});
   const session=useRef(null);
   const sequence=useRef(0);
   const locked=useRef(false);
+  const pendingCmd=useRef(null);
   const selectedRef=useRef(null);
   useEffect(()=>{
     const ctrl=new AbortController();
     session.current=ctrl;
+    if(pendingCmd.current){pendingCmd.current.resolve(false);pendingCmd.current=null;}
     setOpen(false);setDevices([]);select(null);setBusy(false);setError('');locked.current=false;
     receiverIdRef.current='';setReceiverId('');
-    return ()=>ctrl.abort();
+    return ()=>{
+      if(pendingCmd.current){pendingCmd.current.resolve(false);pendingCmd.current=null;}
+      ctrl.abort();
+    };
   },[token,receiverKind]);
   useEffect(()=>{
-    if(!online || !receiverKind || guest || !enabled) return;
+    if(!nativeActive) return;
+    const targetAudio=audioRef?.current;
+    if(!targetAudio?.addEventListener) return;
+    const onConnectId=e=>{
+      identify(e.detail?.id||'');
+      if(typeof e.detail?.active==='boolean') setNativeBridgeActive(e.detail.active);
+    };
+    const onConnectCommand=e=>{
+      const {command,receipt}=e.detail||{};
+      if(!command||!receipt) return;
+      const before=player.getState();
+      const resume=before.playing || before.getMachineState().intent==='play';
+      let accepted=false;
+      try {accepted=applyCommand(command,local.current);} catch { /* reject invalid playback */ }
+      targetAudio.command?.('connect-ack',{receipt,accepted,state:commandState(command,resume)});
+    };
+    targetAudio.addEventListener('connectid',onConnectId);
+    targetAudio.addEventListener('connectcommand',onConnectCommand);
+    return ()=>{
+      targetAudio.removeEventListener('connectid',onConnectId);
+      targetAudio.removeEventListener('connectcommand',onConnectCommand);
+    };
+  },[nativeActive,audioRef,identify]);
+  useEffect(()=>{
+    if(!nativeActive) return;
+    const targetAudio=audioRef?.current;
+    const shouldRun=!!token && !guest && enabled && !manual && (receiverKind==='tv'||receiverKind==='car');
+    if(shouldRun){
+      nativeConfiguredRef.current=true;
+      targetAudio?.command?.('connect-config',{
+        enabled:true,token,key:persistentKey(),kind:receiverKind,name:receiverName,quality,
+      });
+    }else if(nativeConfiguredRef.current){
+      nativeConfiguredRef.current=false;
+      targetAudio?.command?.('connect-stop');
+      identify('');
+    }
+  },[nativeActive,audioRef,token,guest,enabled,manual,receiverKind,receiverName,quality,identify]);
+  useEffect(()=>{
+    if(nativeActive || !online || !receiverKind || guest || !enabled) return;
     let stop;
     function start(){if(!stop) stop=receive(receiverKind,receiverName,token,local,identify);}
     function end(){stop?.();stop=null;receiverIdRef.current='';identify('');}
@@ -227,7 +329,7 @@ export function useConnect({screen,device,authed,guest=false,backendDown,showQue
       window.removeEventListener('pageshow',start);
       end();
     };
-  },[receiverKind,receiverName,token,enabled,online,guest]);
+  },[nativeActive,receiverKind,receiverName,token,enabled,online,guest,identify]);
   const target=selected?.id;
   selectedRef.current=selected;
   useEffect(()=>{
@@ -238,18 +340,23 @@ export function useConnect({screen,device,authed,guest=false,backendDown,showQue
     async function refresh(){
       const version=sequence.current;
       try{
-        const result=await request({action:'list',target},ctrl.signal,6500);
+        const result=await request({action:'list',target},ctrl.signal,CONNECT_TIMEOUTS.list);
         if(ctrl.signal.aborted || version!==sequence.current) return;
         listErrorCount=0;
         setDevices(result.devices.filter(d=>d.id!==receiverIdRef.current));
-        const device=result.devices.find(d=>d.id===target);
-        if(device){
-          missCount=0;
-          select(displayDevice(device));
-          setError('');
-        }else if(target){
-          missCount+=1;
-          setError(missCount===1?'Reconectando pantalla…':'Pantalla desconectada');
+        if(target){
+          const probe=selectedRef.current?.id===target?selectedRef.current:{id:target};
+          const {match,rebound}=findRebindCandidate(probe,result.devices,receiverIdRef.current);
+          if(match){
+            missCount=0;
+            const nextDev=displayDevice(match);
+            if(rebound) selectedRef.current=nextDev;
+            select(nextDev);
+            setError('');
+          }else{
+            missCount+=1;
+            setError(missCount===1?'Reconectando pantalla…':'Pantalla desconectada');
+          }
         }else{missCount=0;setError('');}
       }catch{
         if(!ctrl.signal.aborted){
@@ -265,28 +372,97 @@ export function useConnect({screen,device,authed,guest=false,backendDown,showQue
     return ()=>{ctrl.abort();clearTimeout(timer);};
   },[open,target,online,guest]);
 
-  const send=useCallback(async (device,command)=>{
-    const ctrl=session.current;
-    if(!device||!online||ctrl?.signal.aborted||locked.current) return false;
-    locked.current=true;setBusy(true);sequence.current++;
+  const executeOne=useCallback(async (device,command,ctrl)=>{
+    sequence.current++;
+    let activeDevice=device;
+    let targetId=device.id;
+    let rebound=false;
     try{
-      const {state,timeline:items}=await request({action:'command',target:device.id,command},ctrl.signal);
+      const {state,timeline:items}=await request({action:'command',target:targetId,command},ctrl.signal,CONNECT_TIMEOUTS.command);
       if(ctrl.signal.aborted || token!==getToken()) return false;
       sequence.current++;
       if(items) setTimeline(items.map(normalizeTrack));
-      select(displayDevice(device,state));setError('');
+      const nextDev=displayDevice(activeDevice,state);
+      selectedRef.current=nextDev;
+      select(nextDev);setError('');
       if(state.needsGesture)local.current.showToast('Pulsa OK en la pantalla para activar el sonido');
       return state;
     }catch(err){
-      if(!ctrl.signal.aborted) {
-        const msg=err.status===404?'Pantalla desconectada':'La pantalla no confirmó la orden';
-        setError(msg);local.current.showToast(msg);
+      if(ctrl.signal.aborted || token!==getToken()) return false;
+      if(command.type==='queue' && (err?.status===409 || pendingCmd.current)) return false;
+      let finalErr=err;
+      if(err?.status===404){
+        try{
+          const listed=await request({action:'list',target:targetId},ctrl.signal,CONNECT_TIMEOUTS.list);
+          if(ctrl.signal.aborted || token!==getToken()) return false;
+          const probe=selectedRef.current?.id===targetId?selectedRef.current:activeDevice;
+          const candidate=findRebindCandidate(probe,listed?.devices||[],receiverIdRef.current);
+          if(candidate.rebound && candidate.match && candidate.match.id!==targetId){
+            rebound=true;
+            activeDevice=candidate.match;
+            targetId=candidate.match.id;
+            const reboundDev=displayDevice(activeDevice);
+            selectedRef.current=reboundDev;
+            select(reboundDev);setError('');
+            const retryRes=await request({action:'command',target:targetId,command},ctrl.signal,CONNECT_TIMEOUTS.command);
+            if(ctrl.signal.aborted || token!==getToken()) return false;
+            sequence.current++;
+            if(retryRes.timeline) setTimeline(retryRes.timeline.map(normalizeTrack));
+            const nextDev=displayDevice(activeDevice,retryRes.state);
+            selectedRef.current=nextDev;
+            select(nextDev);setError('');
+            if(retryRes.state?.needsGesture)local.current.showToast('Pulsa OK en la pantalla para activar el sonido');
+            return retryRes.state;
+          }
+        }catch(retryErr){
+          if(ctrl.signal.aborted || token!==getToken()) return false;
+          finalErr=retryErr;
+        }
       }
+      const msg=(err?.status===404 || finalErr?.status===404 || rebound)?'Pantalla desconectada':'La pantalla no confirmó la orden';
+      setError(msg);local.current.showToast(msg);
       return false;
-    }finally{
-      if(!ctrl.signal.aborted){locked.current=false;setBusy(false);}
     }
-  },[online,token]);
+  },[token]);
+
+  const send=useCallback((device,command)=>{
+    const ctrl=session.current;
+    if(!device||!online||ctrl?.signal.aborted) return Promise.resolve(false);
+    const isQueue=command?.type==='queue';
+    if(locked.current){
+      if(isQueue) return Promise.resolve(false);
+      return new Promise(resolve=>{
+        if(pendingCmd.current) pendingCmd.current.resolve(false);
+        pendingCmd.current={
+          device,command,resolve,
+          previousSelectedId:selectedRef.current?.id||null,
+          boundToSelected:selectedRef.current?.id===device.id,
+        };
+      });
+    }
+    locked.current=true;setBusy(true);
+    return new Promise(resolveFirst=>{
+      (async ()=>{
+        let nextJob={device,command,resolve:resolveFirst,previousSelectedId:null,boundToSelected:false};
+        try{
+          while(nextJob){
+            const jobDevice=nextJob.boundToSelected && selectedRef.current?.id && selectedRef.current.id!==nextJob.previousSelectedId
+              ? selectedRef.current : nextJob.device;
+            const res=await executeOne(jobDevice,nextJob.command,ctrl);
+            nextJob.resolve(res);
+            if(ctrl.signal.aborted || token!==getToken()){
+              if(pendingCmd.current){pendingCmd.current.resolve(false);pendingCmd.current=null;}
+              break;
+            }
+            nextJob=pendingCmd.current;
+            pendingCmd.current=null;
+          }
+        }finally{
+          if(!ctrl.signal.aborted){locked.current=false;setBusy(false);}
+        }
+      })();
+    });
+  },[online,token,executeOne]);
 
   const kind=selected?.kind;
   const preview=selected?.state?.queue?.map(t=>t.id).join(',');
