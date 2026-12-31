@@ -13,7 +13,7 @@ vi.mock('./TvLogin.jsx', () => ({
   clearPendingTv: vi.fn(),
 }));
 
-import {DevicePanel} from './ConnectPanel.jsx';
+import {ConnectButton, ConnectContext, DevicePanel} from './ConnectPanel.jsx';
 
 function remote(overrides = {}) {
   return {
@@ -96,5 +96,38 @@ describe('ConnectPanel', () => {
     expect(screen.getByText('AirPods Pro')).toBeTruthy();
     expect(screen.getByText('Altavoz del dispositivo')).toBeTruthy();
     expect(screen.getAllByText('Automóvil').length).toBe(1);
+  });
+
+  it('ConnectButton reflects connected, reconnecting and disconnected states honestly', () => {
+    const tv = {id: 'abcd1234', kind: 'tv', name: 'Samsung TV', state: {}};
+    const {rerender, container} = render(
+      <ConnectContext.Provider value={remote({selected: tv, error: ''})}>
+        <ConnectButton />
+      </ConnectContext.Provider>,
+    );
+    let btn = screen.getByRole('button');
+    expect(btn.textContent).toContain('Samsung TV · ABCD · Conectado');
+    expect(btn.getAttribute('aria-label')).toContain('Conectado');
+    expect(container.querySelector('svg').getAttribute('stroke')).toBe('#87ecc7');
+
+    rerender(
+      <ConnectContext.Provider value={remote({selected: tv, error: 'Reconectando pantalla…'})}>
+        <ConnectButton />
+      </ConnectContext.Provider>,
+    );
+    btn = screen.getByRole('button');
+    expect(btn.textContent).toContain('Reconectando…');
+    expect(btn.getAttribute('aria-label')).toContain('Reconectando…');
+    expect(container.querySelector('svg').getAttribute('stroke')).toBe('#fbbf24');
+
+    rerender(
+      <ConnectContext.Provider value={remote({selected: tv, error: 'Pantalla desconectada'})}>
+        <ConnectButton />
+      </ConnectContext.Provider>,
+    );
+    btn = screen.getByRole('button');
+    expect(btn.textContent).toContain('Desconectado');
+    expect(btn.getAttribute('aria-label')).toContain('Desconectado');
+    expect(container.querySelector('svg').getAttribute('stroke')).toBe('#fb7185');
   });
 });

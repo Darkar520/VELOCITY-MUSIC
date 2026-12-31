@@ -17,10 +17,13 @@ it('sends the original personal radio seed to the receiver even when a different
 });
 afterEach(()=>{
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   player.setState({track:null,playing:false,queue:[]});
   setToken(null);
   localStorage.clear();
+  sessionStorage.clear();
+  delete window.__velocityNativeConnect;
 });
 
 it('sends only catalog fields and delegates playback to the receiving player',()=>{
@@ -130,7 +133,8 @@ it('receiver survives hidden state and reuses the persistent key',async()=>{
   await waitFor(()=>expect(connect).toHaveBeenCalled());
   const firstKey=connect.mock.calls.find(c=>c[0].action==='listen')[0].key;
   expect(firstKey).toMatch(/^[a-f0-9]{32}$/);
-  expect(localStorage.getItem('velocity.connect.key')).toBe(firstKey);
+  expect(sessionStorage.getItem('velocity.connect.key')).toBe(firstKey);
+  expect(localStorage.getItem('velocity.connect.key')).toBeNull();
   setVisibility('hidden');
   act(()=>document.dispatchEvent(new Event('visibilitychange')));
   expect(connect).not.toHaveBeenCalledWith(expect.objectContaining({action:'leave'}));
@@ -233,4 +237,221 @@ it('preserveOrder is preserved on transfer and omitted when not true',async()=>{
   await act(()=>result.current.choose(null));
   expect(play).toHaveBeenCalledWith(expect.objectContaining({id:b.id}),[b.id,a.id],
     expect.objectContaining({preserveOrder:true,resumeAt:76.3}));
+});
+
+it('queues rapid interactive commands latest-wins without dropping user taps or blocking on queue reads',async()=>{
+  setToken('test');
+  const sent=[];
+  const resolvers=[];
+  vi.spyOn(api,'connect').mockImplementation(body=>{
+    if(body.action==='list') return Promise.resolve({devices:[tv]});
+    sent.push(body.command.type);
+    return new Promise(resolve=>resolvers.push(resolve));
+  });
+  const {result}=renderHook(()=>useConnect({authed:true,play:vi.fn(),showToast:vi.fn()}));
+  await act(()=>result.current.choose(tv));
+  let p1,p2,p3;
+  act(()=>{
+    p1=result.current.command('next');
+    p2=result.current.command('previous');
+    p3=result.current.command('pause');
+    // Passive queue read arriving while interactive is locked must not overwrite p3
+    result.current.command('queue');
+  });
+  expect(sent).toEqual(['next']);
+  resolvers[0]({state:{track:b,time:1,playing:true,queue:[]}});
+  await act(async()=>{await p1;});
+  expect(sent).toEqual(['next','pause']);
+  resolvers[1]({state:{track:b,time:2,playing:false,queue:[]}});
+  await act(async()=>{
+    expect(await p2).toBe(false);
+    expect(await p3).toMatchObject({playing:false});
+  });
+  // An interactive command arriving while a queue read is in flight still executes right after
+  sent.length=0;resolvers.length=0;
+  let qDone,nextDone;
+  act(()=>{
+    qDone=result.current.command('queue');
+    nextDone=result.current.command('next');
+  });
+  expect(sent).toEqual(['queue']);
+  resolvers[0]({state:{track:b,time:2,playing:false,queue:[]},timeline:[b]});
+  await act(async()=>{await qDone;});
+  expect(sent).toEqual(['queue','next']);
+  resolvers[1]({state:{track:a,time:0,playing:true,queue:[]}});
+  await act(async()=>{expect(await nextDone).toMatchObject({playing:true});});
+});
+
+it('aborts command requests at 14000ms timeout',async()=>{
+  vi.useFakeTimers();
+  setToken('test');
+  const showToast=vi.fn();
+  let aborted=false;
+  vi.spyOn(api,'connect').mockImplementation((body,signal)=>{
+    if(body.action==='list') return Promise.resolve({devices:[tv]});
+    return new Promise((_resolve,reject)=>{
+      signal.addEventListener('abort',()=>{
+        aborted=true;
+        reject(Object.assign(new Error('Aborted'),{name:'AbortError'}));
+      });
+    });
+  });
+  const {result}=renderHook(()=>useConnect({authed:true,play:vi.fn(),showToast}));
+  await act(async()=>{await result.current.choose(tv);});
+  let cmdPromise;
+  act(()=>{cmdPromise=result.current.command('next');});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(13999);});
+  expect(aborted).toBe(false);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1);});
+  expect(aborted).toBe(true);
+  expect(await cmdPromise).toBe(false);
+  expect(showToast).toHaveBeenCalledWith('La pantalla no confirmó la orden');
+});
+
+it('waits for listen to resolve before setting ready and backs off 5000ms on superseded',async()=>{
+  vi.useFakeTimers();
+  setToken('test');
+  let listenCalls=0;
+  let publishCalls=0;
+  let resolveFirst;
+  vi.spyOn(api,'connect').mockImplementation(body=>{
+    if(body.action==='listen'){
+      listenCalls++;
+      if(listenCalls===1) return new Promise(r=>{resolveFirst=r;});
+      return Promise.resolve({id:'tv-1',ready:false,superseded:listenCalls===2});
+    }
+    if(body.action==='publish'){
+      publishCalls++;
+      return Promise.resolve({ok:true});
+    }
+    return Promise.resolve({});
+  });
+  renderHook(()=>useConnect({screen:'tv',authed:true}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(listenCalls).toBe(1);
+  // Before listen resolves, state changes must not publish
+  act(()=>player.setState({track:a,playing:true,time:1}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(300);});
+  expect(publishCalls).toBe(0);
+  // Resolve first poll as healthy -> listen #2 fires and returns superseded: true
+  resolveFirst({id:'tv-1',ready:false});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(listenCalls).toBe(2);
+  // During 5000ms superseded backoff, even online/visibility wake must not loop
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1000);});
+  act(()=>window.dispatchEvent(new Event('online')));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(3999);});
+  expect(listenCalls).toBe(2);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1);});
+  expect(listenCalls).toBe(3);
+});
+
+it('recovers receiver on publish 404 while respecting 1500ms rejoin cooldown',async()=>{
+  vi.useFakeTimers();
+  setToken('test');
+  let listenCalls=0;
+  let publishCalls=0;
+  vi.spyOn(api,'connect').mockImplementation((body,signal)=>{
+    if(body.action==='listen'){
+      listenCalls++;
+      if(listenCalls===1||listenCalls===3) return Promise.resolve({id:'tv-1',ready:false});
+      return new Promise((_r,reject)=>{
+        signal?.addEventListener('abort',()=>reject(Object.assign(new Error('abort'),{name:'AbortError'})));
+      });
+    }
+    if(body.action==='publish'){
+      publishCalls++;
+      return Promise.reject(Object.assign(new Error('gone'),{status:404}));
+    }
+    return Promise.resolve({});
+  });
+  player.setState({track:a,playing:true,time:0});
+  renderHook(()=>useConnect({screen:'tv',authed:true}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(10);});
+  expect(listenCalls).toBe(2);
+  // First publish 404 triggers rejoin immediately (listen #3 resolves, opening #4)
+  act(()=>player.setState({track:a,playing:true,time:5}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+  expect(publishCalls).toBe(1);
+  expect(listenCalls).toBe(4);
+  // Second publish 404 inside 1500ms cooldown waits until cooldown elapses
+  act(()=>window.dispatchEvent(new Event('online')));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(500);});
+  expect(publishCalls).toBe(2);
+  expect(listenCalls).toBe(4);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1100);});
+  expect(listenCalls).toBe(5);
+});
+
+it('auto-rebinds on list rotation and retries once on send 404 without playing locally',async()=>{
+  setToken('test');
+  const oldTv={kind:'tv',id:'tv-old',name:'TV Android',state:{track:a,playing:true,time:10,queue:[]}};
+  const newTv={kind:'tv',id:'tv-new',name:'TV Android',state:{track:a,playing:true,time:15,queue:[]}};
+  const play=vi.fn(),showToast=vi.fn();
+  const cmdTargets=[];
+  let phase='old';
+  vi.spyOn(api,'connect').mockImplementation(async body=>{
+    if(body.action==='list') return {devices:phase==='old'?[oldTv]:[newTv]};
+    cmdTargets.push(body.target);
+    if(body.target==='tv-old') throw Object.assign(new Error('gone'),{status:404});
+    return {state:{track:b,time:0,playing:true,queue:[]}};
+  });
+  const {result}=renderHook(()=>useConnect({authed:true,play,showToast}));
+  await act(()=>result.current.choose(oldTv));
+  phase='new';
+  let state;
+  await act(async()=>{state=await result.current.play(b,[b.id]);});
+  expect(cmdTargets).toEqual(['tv-old','tv-new']);
+  expect(state).toMatchObject({playing:true});
+  expect(result.current.selected?.id).toBe('tv-new');
+  expect(result.current.error).toBe('');
+  expect(play).not.toHaveBeenCalled();
+
+  // Ambiguous rotation: two matching TVs -> no rebind, stays disconnected, no local playback
+  const dupA={kind:'tv',id:'dup-1',name:'TV Android',state:{track:a,playing:true,time:0,queue:[]}};
+  const dupB={kind:'tv',id:'dup-2',name:'TV Android',state:{track:a,playing:true,time:0,queue:[]}};
+  cmdTargets.length=0;
+  api.connect.mockImplementation(async body=>{
+    if(body.action==='list') return {devices:[dupA,dupB]};
+    cmdTargets.push(body.target);
+    throw Object.assign(new Error('gone'),{status:404});
+  });
+  await act(async()=>{state=await result.current.command('pause');});
+  expect(state).toBe(false);
+  expect(cmdTargets).toEqual(['tv-new']);
+  expect(result.current.error).toBe('Pantalla desconectada');
+  expect(showToast).toHaveBeenCalledWith('Pantalla desconectada');
+  expect(play).not.toHaveBeenCalled();
+});
+
+it('auto-rebinds silently during list polling when device id rotates uniquely',async()=>{
+  setToken('test');
+  const oldTv={kind:'tv',id:'rot-1',name:'TV Sala',state:{track:a,playing:true,time:1,queue:[]}};
+  const newTv={kind:'tv',id:'rot-2',name:'TV Sala',state:{track:a,playing:true,time:5,queue:[]}};
+  let step=0;
+  vi.spyOn(api,'connect').mockImplementation(async body=>{
+    if(body.action==='list'){step++;return {devices:step<=1?[oldTv]:[newTv]};}
+    return {state:{track:a,time:5,playing:true,queue:[]}};
+  });
+  const {result}=renderHook(()=>useConnect({authed:true,play:vi.fn()}));
+  await act(()=>result.current.choose(oldTv));
+  await waitFor(()=>expect(result.current.selected?.id).toBe('rot-2'),{timeout:5000});
+  expect(result.current.error).toBe('');
+});
+
+it('skips JS receive when native Connect is active and forwards connect-config/connect-stop',async()=>{
+  setToken('test');
+  window.__velocityNativeConnect=true;
+  const connect=vi.spyOn(api,'connect').mockResolvedValue({});
+  const audio=Object.assign(new EventTarget(),{command:vi.fn()});
+  const {result}=renderHook(()=>useConnect({screen:'tv',device:{kind:'tv',name:'TV Android'},authed:true,audioRef:{current:audio},quality:'high'}));
+  await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  expect(connect).not.toHaveBeenCalled();
+  expect(audio.command).toHaveBeenCalledWith('connect-config',expect.objectContaining({
+    enabled:true,token:'test',kind:'tv',name:'TV Android',quality:'high',
+  }));
+  act(()=>audio.dispatchEvent(new CustomEvent('connectid',{detail:{id:'abcd1234',active:true}})));
+  expect(result.current.code).toBe('ABCD');
+  act(()=>result.current.toggleReceiver());
+  expect(audio.command).toHaveBeenCalledWith('connect-stop');
 });

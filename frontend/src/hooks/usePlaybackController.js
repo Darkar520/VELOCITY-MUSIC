@@ -978,7 +978,18 @@ export function usePlaybackController(deps) {
       device.adopt(packet);
     } else if (machine.trackId !== device.id) return;
     const store = usePlayerStore.getState();
-    const t = trackById(id) || (store.track?.id === id ? store.track : null) || { id, title: '', artist: '' };
+    let t = trackById(id) || (store.track?.id === id ? store.track : null);
+    if (!t && (packet.title || packet.artist)) {
+      t = cacheTrack({
+        id,
+        title: packet.title || '',
+        artist: packet.artist || '',
+        album: packet.album || '',
+        cover: packet.artwork || '',
+        durationSeconds: packet.durationMs > 0 ? packet.durationMs / 1000 : 0,
+      });
+    }
+    t = t || { id, title: '', artist: '' };
     const changed = machine.trackId !== id;
     if (changed) {
       bumpAudioEpoch(effectCtxRef.current);

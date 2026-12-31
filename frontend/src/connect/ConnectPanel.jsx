@@ -13,13 +13,24 @@ const label=d=>{
   return d.name && d.name!==KIND_LABEL[d.kind] ? `${d.name} · ${code}` : `${KIND_LABEL[d.kind]||'Dispositivo'} · ${code}`;
 };
 
+const statusOf=remote=>{
+  if(!remote.selected) return {color:'var(--vm-accent)',state:'',text:'Este dispositivo',status:'local'};
+  const base=label(remote.selected);
+  const err=String(remote.error||'');
+  if(/reconectando/i.test(err)) return {color:'#fbbf24',state:'Reconectando…',text:`${base} · Reconectando…`,status:'reconnecting'};
+  if(err) return {color:'#fb7185',state:'Desconectado',text:`${base} · Desconectado`,status:'disconnected'};
+  return {color:'#87ecc7',state:'Conectado',text:`${base} · Conectado`,status:'connected'};
+};
+
 export function ConnectButton({compact=false}) {
   const remote=useContext(ConnectContext);
   if(!remote) return null;
-  return <button type="button" className={'vc-trigger'+(compact?' vc-compact':'')} aria-label={(remote.selected?label(remote.selected):'Este dispositivo')+' · Elegir dónde escuchar'}
+  const info=statusOf(remote);
+  return <button type="button" className={'vc-trigger'+(compact?' vc-compact':'')} data-connect-status={info.status}
+    aria-label={info.text+' · Elegir dónde escuchar'}
     aria-haspopup="dialog" onClick={()=>remote.setOpen(true)}>
-    <Icon.Speaker c={remote.selected?'#87ecc7':'var(--vm-accent)'} sz={compact?20:16}/>
-    {!compact&&<span>{remote.selected?label(remote.selected):'Este dispositivo'}</span>}
+    <Icon.Speaker c={info.color} sz={compact?20:16}/>
+    {!compact&&<span>{info.text}</span>}
   </button>;
 }
 
