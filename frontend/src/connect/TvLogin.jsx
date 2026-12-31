@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {QRCodeSVG} from 'qrcode.react';
 import {api,getToken,setToken} from '../api.js';
+import {selectScreen} from '../display/screen.js';
 import './tvLogin.css';
 
 const storageKey='velocity.pendingTv';
@@ -34,6 +35,8 @@ const SCREEN_LABELS = {
 
 export function TvLogin({onAuthed,close,mode='tv'}){
   const labels = SCREEN_LABELS[mode] || SCREEN_LABELS.tv;
+  const modeRef=useRef(mode);
+  useEffect(()=>{modeRef.current=mode;},[mode]);
   const [attempt,retry]=useState(0);
   const current=useRef(null);
   const [code,setCode]=useState('');
@@ -73,6 +76,7 @@ export function TvLogin({onAuthed,close,mode='tv'}){
         if(ctrl.signal.aborted || getToken())return;
         if(!data.token || !data.email)throw new Error();
         setToken(data.token);
+        if (modeRef.current === 'car') selectScreen('car');
         done=true;
         onAuthed.current(data.email,data.displayName||'');
       }catch(e){fail(e);setBusy(false);}

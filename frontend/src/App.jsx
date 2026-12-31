@@ -2,7 +2,7 @@ import {useConnect} from './connect/useConnect.js';
 import {ConnectContext, DevicePanel} from './connect/ConnectPanel.jsx';
 import {usePlayerView} from './connect/usePlayerView.js';
 import {useEventHandlers} from './hooks/useEventHandlers.js';
-import {screenFor, useScreen, usePlayerRemote} from './display/screen.js';
+import {screenFor, deviceDescriptorFor, useScreen, usePlayerRemote} from './display/screen.js';
 import {ScreenShell} from './display/ScreenShell.jsx';
 import {Display, ScreenLogin} from './display/Display.jsx';
 import {TabHost} from './tabs/TabHost.jsx';
@@ -343,7 +343,9 @@ export default function App() {
   });
   // Publicar el controlador para las acciones de Media Session (ver arriba).
   mediaCtlRef.current = { getMachine, dispatchAudio, seek };
-  const remote = useConnect({screen:screen || screenFor(navigator.userAgent,'auto'), authed, backendDown, play, togglePlay, next, prev, seek, setVol, setShuffle, setRepeat, showQueue, removeFromQueue, removeFromQueueToast, reorderQueue, addToQueue, showToast});
+  const detectedScreen = screen || screenFor(navigator.userAgent, 'auto');
+  const localDevice = useMemo(() => deviceDescriptorFor(navigator.userAgent, detectedScreen), [detectedScreen]);
+  const remote = useConnect({screen: detectedScreen, device: localDevice, guest: isGuest, authed, backendDown, play, togglePlay, next, prev, seek, setVol, setShuffle, setRepeat, showQueue, removeFromQueue, removeFromQueueToast, reorderQueue, addToQueue, showToast});
   const visiblePlayer = usePlayerView(remote,{track,playing,loadingAudio,vol,dur,shuffle,repeat,setShuffle,setRepeat,togglePlay,next,prev,seek,setVol,nextCover,prevCover});
   const shownTrack = visiblePlayer.track;
   // Web Audio para normalizar volumen (compresor de rango dinámico). Opt-in.

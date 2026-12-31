@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import {once} from 'node:events';
 import {installConnect} from '../src/services/connectRoutes.js';
-import {connectCommand,connectState} from '../shared/connect.js';
+import {connectCommand,connectState,CONNECT_KINDS,connectDeviceName} from '../shared/connect.js';
 
 const key='a'.repeat(32);
 const tv={action:'listen',key,kind:'tv'};
@@ -91,7 +91,9 @@ test('expired orders cannot replay and expired screens disappear',async t=>{
   const {post,order}=await setup(t,{deadline:40,now:()=>clock});
   await order('next',408);
   assert.deepEqual(await post({action:'take',key}),{});
-  clock=26000;
+  clock=35000;
+  assert.equal((await post({action:'list'})).devices.length,1);
+  clock=76000;
   assert.deepEqual(await post({action:'list'}),{devices:[]});
   await order('next',404);
 });
@@ -127,4 +129,74 @@ test('only an explicit queue request returns a sanitized timeline for the same a
   assert.equal(connectCommand({type:'repeat',value:'true'}),null);
   assert.equal(connectCommand({type:'shuffle',value:2}),null);
   assert.deepEqual(connectCommand({type:'shuffle',value:false}),{type:'shuffle',value:false});
+});
+
+test('accepts every CONNECT_KIND, sanitizes name and rejects unknown kinds', async t => {
+  assert.deepEqual(CONNECT_KINDS,['tv','car','desktop','tablet','mobile','device']);
+  assert.equal(Object.isFrozen(CONNECT_KINDS),true);
+  assert.equal(connectDeviceName('Sala\r\n\tTV'),'Sala   TV');
+  assert.equal(connectDeviceName(123),'');
+  assert.equal(connectDeviceName(undefined),'');
+  assert.equal(connectDeviceName('x'.repeat(60)).length,48);
+  const {post,id}=await setup(t);
+  for(const kind of CONNECT_KINDS){
+    const got=await post({action:'listen',key,kind},`a/${kind}`);
+    assert.match(got.id,/^[a-f0-9]{32}$/);
+  }
+  const longName='  Sala\r\n\tTV  '+ 'x'.repeat(60);
+  const named=await post({action:'listen',key,kind:'desktop',name:longName},'a/name-test');
+  const devices=(await post({action:'list'})).devices;
+  const byId=Object.fromEntries(devices.map(d=>[d.id,d]));
+  assert.equal(byId[id].name,undefined);
+  assert.equal(byId[named.id].name,connectDeviceName(longName));
+  assert.equal(byId[named.id].name.length,48);
+  assert.doesNotMatch(byId[named.id].name,/[\r\n\t]/);
+  await post({action:'listen',key,kind:'phone'},'a/phone',400);
+  await post({action:'listen',key,kind:'unknown'},'a/unknown',400);
+});
+
+test('publish and take renew the TTL', async t => {
+  let clock=0;
+  const {post}=await setup(t,{now:()=>clock});
+  clock=50000;
+  await post({action:'publish',key,revision:1,state:{track}});
+  clock=100000;
+  assert.equal((await post({action:'list'})).devices.length,1);
+  clock=120000;
+  await post({action:'take',key});
+  clock=150000;
+  assert.equal((await post({action:'list'})).devices.length,1);
+  clock=200000;
+  assert.deepEqual(await post({action:'list'}),{devices:[]});
+});
+
+test('reconnecting after expiry restores the same device id', async t => {
+  let clock=0;
+  const {post,id}=await setup(t,{now:()=>clock});
+  clock=76000;
+  assert.deepEqual(await post({action:'list'}),{devices:[]});
+  const again=await post(tv);
+  assert.equal(again.id,id);
+  const other=await post(tv,'a/other');
+  assert.notEqual(other.id,id);
+  assert.match(other.id,/^[a-f0-9]{32}$/);
+});
+
+test('accounts are isolated: same key, other account gets another id and 404s', async t => {
+  const {post,id}=await setup(t);
+  assert.deepEqual(await post({action:'list'},'b/tv'),{devices:[]});
+  const {id:bId}=await post(tv,'b/tv');
+  assert.notEqual(bId,id);
+  assert.deepEqual((await post({action:'list'},'b/tv')).devices.map(d=>d.id),[bId]);
+  await post({action:'command',target:id,command:{type:'next'}},'b/tv',404);
+  await post({action:'take',key},'b/other',404);
+  await post({action:'leave',key},'b/other',404);
+});
+
+test('play keeps preserveOrder only when strictly true', () => {
+  const kept=connectCommand({type:'play',tracks:[track],id:track.id,preserveOrder:true});
+  assert.equal(kept.preserveOrder,true);
+  for(const value of [false,1,'true']){
+    assert.equal('preserveOrder' in connectCommand({type:'play',tracks:[track],id:track.id,preserveOrder:value}),false);
+  }
 });

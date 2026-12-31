@@ -117,3 +117,120 @@ it('does not apply a remote queue edit to a track missing from the receiver',()=
   expect(local.reorderQueue).toHaveBeenCalledExactlyOnceWith(1,0);
   expect(local.play).not.toHaveBeenCalled();
 });
+
+function setVisibility(state){
+  Object.defineProperty(document,'visibilityState',{configurable:true,value:state});
+}
+
+it('receiver survives hidden state and reuses the persistent key',async()=>{
+  setToken('test');
+  const connect=vi.spyOn(api,'connect').mockImplementation(body=>
+    body.action==='listen'?new Promise(()=>{}):Promise.resolve({}));
+  const first=renderHook(()=>useConnect({screen:'tv',authed:true}));
+  await waitFor(()=>expect(connect).toHaveBeenCalled());
+  const firstKey=connect.mock.calls.find(c=>c[0].action==='listen')[0].key;
+  expect(firstKey).toMatch(/^[a-f0-9]{32}$/);
+  expect(localStorage.getItem('velocity.connect.key')).toBe(firstKey);
+  setVisibility('hidden');
+  act(()=>document.dispatchEvent(new Event('visibilitychange')));
+  expect(connect).not.toHaveBeenCalledWith(expect.objectContaining({action:'leave'}));
+  setVisibility('visible');
+  act(()=>document.dispatchEvent(new Event('visibilitychange')));
+  expect(connect).not.toHaveBeenCalledWith(expect.objectContaining({action:'leave'}));
+  first.unmount();
+  const second=renderHook(()=>useConnect({screen:'tv',authed:true}));
+  await waitFor(()=>expect(connect.mock.calls.filter(c=>c[0].action==='listen')).toHaveLength(2));
+  const secondKey=connect.mock.calls.filter(c=>c[0].action==='listen')[1][0].key;
+  expect(secondKey).toBe(firstKey);
+  setVisibility('visible');
+});
+
+it('pagehide persisted false sends leave but persisted true does not',async()=>{
+  setToken('test');
+  const connect=vi.spyOn(api,'connect').mockImplementation(body=>
+    body.action==='listen'?new Promise(()=>{}):Promise.resolve({}));
+  renderHook(()=>useConnect({screen:'tv',authed:true}));
+  await waitFor(()=>expect(connect).toHaveBeenCalled());
+  const persistedEvent=persisted=>{
+    const e=new Event('pagehide');
+    Object.defineProperty(e,'persisted',{value:persisted});
+    return e;
+  };
+  act(()=>window.dispatchEvent(persistedEvent(true)));
+  expect(connect).not.toHaveBeenCalledWith(expect.objectContaining({action:'leave'}));
+  act(()=>window.dispatchEvent(persistedEvent(false)));
+  expect(connect).toHaveBeenCalledWith(expect.objectContaining({action:'leave'}));
+});
+
+it('guest never registers a receiver nor polls list',async()=>{
+  setToken('test');
+  const connect=vi.spyOn(api,'connect').mockImplementation(async()=>{});
+  const {result}=renderHook(()=>useConnect({guest:true,device:{kind:'desktop',name:'PC'},authed:true,play:vi.fn()}));
+  act(()=>result.current.setOpen(true));
+  await new Promise(r=>setTimeout(r,20));
+  expect(connect).not.toHaveBeenCalled();
+  expect(result.current.canReceive).toBe(false);
+});
+
+it('list hysteresis shows reconnecting then disconnected and recovers',async()=>{
+  setToken('test');
+  const responses=[{devices:[tv]},{devices:[]},{devices:[tv]},{devices:[]},{devices:[]}];
+  vi.spyOn(api,'connect').mockImplementation(async body=>{
+    if(body.action==='list') return responses.shift()||{devices:[tv]};
+    return {state:{track:a,time:12,playing:true,queue:[]}};
+  });
+  const {result}=renderHook(()=>useConnect({authed:true,play:vi.fn()}));
+  act(()=>result.current.setOpen(true));
+  await waitFor(()=>expect(result.current.devices).toHaveLength(1),{timeout:5000});
+  await act(()=>result.current.choose(tv));
+  await waitFor(()=>expect(result.current.error).toBe('Reconectando pantalla…'),{timeout:5000});
+  expect(result.current.selected?.id).toBe(tv.id);
+  await waitFor(()=>{expect(result.current.error).toBe('');expect(result.current.devices).toHaveLength(1);},{timeout:5000});
+  await waitFor(()=>expect(result.current.error).toBe('Reconectando pantalla…'),{timeout:5000});
+  await waitFor(()=>expect(result.current.error).toBe('Pantalla desconectada'),{timeout:5000});
+},15000);
+
+it('dual desktop registers kind+name, filters self and preserves name after queue',async()=>{
+  setToken('test');
+  let listenCount=0;
+  const own={kind:'desktop',id:'own-123',name:'Mi PC',state:{track:a,playing:true,time:12,queue:[]}};
+  const connect=vi.spyOn(api,'connect').mockImplementation(async body=>{
+    if(body.action==='listen'){
+      listenCount++;
+      return listenCount===1?{ready:false,id:'own-123'}:new Promise(()=>{});
+    }
+    if(body.action==='list') return {devices:[tv,own]};
+    return {state:{track:a,time:12,playing:true,queue:[]}};
+  });
+  const {result}=renderHook(()=>useConnect({device:{kind:'desktop',name:'Mi PC'},authed:true,guest:false,showQueue:true,play:vi.fn()}));
+  await waitFor(()=>expect(connect.mock.calls.find(c=>c[0].action==='listen')[0]).toMatchObject({kind:'desktop',name:'Mi PC'}));
+  act(()=>result.current.setOpen(true));
+  await waitFor(()=>expect(result.current.devices).toHaveLength(1),{timeout:5000});
+  expect(result.current.devices[0].id).toBe(tv.id);
+  expect(result.current.canReceive).toBe(true);
+  expect(result.current.receiverKind).toBe('desktop');
+  await act(()=>result.current.choose(own));
+  await waitFor(()=>expect(connect.mock.calls.some(c=>c[0].action==='command'&&c[0].target==='own-123'&&c[0].command.type==='queue')).toBe(true),{timeout:5000});
+  expect(result.current.selected?.name).toBe('Mi PC');
+},15000);
+
+it('preserveOrder is preserved on transfer and omitted when not true',async()=>{
+  const local={play:vi.fn()};
+  applyCommand({type:'play',tracks:[a],id:a.id,position:5,preserveOrder:true},local);
+  expect(local.play).toHaveBeenCalledWith(expect.objectContaining({id:a.id}),[a.id],
+    expect.objectContaining({preserveOrder:true,resumeAt:5}));
+  local.play.mockClear();
+  applyCommand({type:'play',tracks:[a],id:a.id,position:5},local);
+  expect('preserveOrder' in local.play.mock.calls[0][2]).toBe(false);
+  expect(playCommand(a,[a.id,b.id],{preserveOrder:true}).preserveOrder).toBe(true);
+  expect('preserveOrder' in playCommand(a,[a.id])).toBe(false);
+  setToken('test');
+  const play=vi.fn();
+  vi.spyOn(api,'connect').mockImplementation(async body=>
+    body.action==='list'?{devices:[tv]}:{state:{track:b,time:76.3,playing:false,resume:false,queue:[a],seed:a,mode:'discover'}});
+  const {result}=renderHook(()=>useConnect({authed:true,play}));
+  await act(()=>result.current.choose(tv));
+  await act(()=>result.current.choose(null));
+  expect(play).toHaveBeenCalledWith(expect.objectContaining({id:b.id}),[b.id,a.id],
+    expect.objectContaining({preserveOrder:true,resumeAt:76.3}));
+});

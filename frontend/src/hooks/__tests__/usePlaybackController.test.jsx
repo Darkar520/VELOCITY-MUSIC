@@ -350,3 +350,107 @@ describe('selecting the current track', () => {
     expect(usePlayerStore.getState().expanded).toBe(false);
   });
 });
+
+describe('Smart Shuffle and FIFO manualQueue', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMock.isDirectPlaybackUrl.mockReturnValue(false);
+    vi.useFakeTimers();
+    resetStores();
+  });
+  afterEach(() => {
+    cleanup();
+    useConnectionStore.getState().setManualOffline(false, false);
+    usePlayerStore.getState().setPolicyEffectCtx(null);
+    usePlayerStore.getState().patchMachine(initialState());
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('plays manualQueue FIFO then the next Smart Shuffle pick', () => {
+    const { result, track, other, ids, deps } = setup();
+    const a = makeTrack({ id: 'a', title: 'A', artist: 'Artist A', artistId: 'ART-A' });
+    const b = makeTrack({ id: 'b', title: 'B', artist: 'Artist B', artistId: 'ART-B' });
+    seedCatalog([a, b]);
+    act(() => usePlayerStore.setState({ shuffle: true }));
+    act(() => result.current.addToQueue('a'));
+    act(() => result.current.addToQueue('b'));
+    expect(usePlayerStore.getState().manualQueue).toEqual(['a', 'b']);
+    expect(usePlayerStore.getState().queue).toEqual([track.id, 'a', 'b', other.id]);
+    expect(deps.showToast).toHaveBeenCalledTimes(2);
+    expect(deps.showToast).toHaveBeenLastCalledWith('Se reproducirá a continuación');
+    act(() => result.current.next());
+    expect(result.current.getMachine().trackId).toBe('a');
+    expect(usePlayerStore.getState().manualQueue).toEqual(['b']);
+    expect(usePlayerStore.getState().shuffleHistory).toContain('a');
+    act(() => result.current.next());
+    expect(result.current.getMachine().trackId).toBe('b');
+    expect(usePlayerStore.getState().manualQueue).toEqual([]);
+    expect(usePlayerStore.getState().shuffleHistory).toContain('b');
+    act(() => result.current.next());
+    const picked = result.current.getMachine().trackId;
+    expect(picked).not.toBe('b');
+    expect(ids).toContain(picked);
+  });
+
+  it('does not duplicate the playing track or an already queued manual track', () => {
+    const { result, track, other, ids, deps } = setup();
+    act(() => usePlayerStore.setState({ shuffle: true }));
+    act(() => result.current.addToQueue(track.id));
+    expect(deps.showToast).toHaveBeenLastCalledWith('Ya se está reproduciendo');
+    expect(usePlayerStore.getState().queue).toEqual(ids);
+    expect(usePlayerStore.getState().manualQueue).toEqual([]);
+    act(() => result.current.addToQueue(other.id));
+    expect(deps.showToast).toHaveBeenLastCalledWith('Se reproducirá a continuación');
+    act(() => result.current.addToQueue(other.id));
+    expect(deps.showToast).toHaveBeenLastCalledWith('Ya está a continuación');
+    expect(usePlayerStore.getState().manualQueue).toEqual([other.id]);
+    expect(usePlayerStore.getState().queue).toEqual(ids);
+  });
+
+  it('keeps mergeRadioTail order when Shuffle is OFF', async () => {
+    const { result, track } = setup();
+    const low = makeTrack({ id: 'low', title: 'Low', artist: 'Low Artist', artistId: 'LOW' });
+    const high = makeTrack({ id: 'high', title: 'High', artist: 'High Artist', artistId: 'HIGH' });
+    apiMock.upNext.mockResolvedValueOnce([
+      { ...low, type: 'song', musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', radioScore: 10 },
+      { ...high, type: 'song', musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', radioScore: 90 },
+    ]);
+    await act(async () => result.current.play(track, [track.id], { radio: true, lightRadio: true, newRadio: true }));
+    expect(usePlayerStore.getState().shuffle).toBe(false);
+    expect(usePlayerStore.getState().queue).toEqual([track.id, 'low', 'high']);
+  });
+
+  it('reconcileNative consumes manualQueue and records shuffleHistory on track change', () => {
+    const { result, audio, other } = setup();
+    act(() => usePlayerStore.setState({ manualQueue: [other.id] }));
+    audio.adopt = vi.fn();
+    act(() => result.current.reconcileNative({
+      change: 'track',
+      packet: { trackId: other.id, durationMs: 200000, playWhenReady: true },
+      device: audio,
+    }));
+    expect(audio.adopt).toHaveBeenCalled();
+    expect(result.current.getMachine().trackId).toBe(other.id);
+    expect(usePlayerStore.getState().manualQueue).toEqual([]);
+    expect(usePlayerStore.getState().shuffleHistory).toContain(other.id);
+  });
+  it('prefetchNext and next pick the same new-cycle track at end of list', () => {
+    const { result, track, other } = setup();
+    const third = makeTrack({ id: 't3', title: 'Third', artist: 'Third Artist', artistId: 'ART3' });
+    seedCatalog([third]);
+    const ids = [track.id, other.id, third.id];
+    act(() => {
+      usePlayerStore.setState({ shuffle: true, track: third, queue: ids });
+      result.current.patchMachine({ ...initialState(), trackId: third.id, intent: 'play', srcStatus: 'ready' });
+    });
+    act(() => result.current.prefetchNext(third.id, [...ids], 'high'));
+    const candidate = apiMock.warmStreamUrl.mock.calls.at(-1)?.[0]?.id;
+    expect(candidate).toBeTruthy();
+    expect(candidate).not.toBe(third.id);
+    expect(ids).toContain(candidate);
+    act(() => result.current.next());
+    expect(result.current.getMachine().trackId).toBe(candidate);
+  });
+
+});

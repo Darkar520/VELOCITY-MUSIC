@@ -35,6 +35,9 @@ export function readSnapshot(storage = localStorage, other = restored) {
       const saved = JSON.parse(storage.getItem(queueKey(local.queueSlot)));
       local.queue = Array.isArray(saved) ? saved : saved?.queue;
       if (saved?.station) local.station = saved.station;
+      if (Array.isArray(saved?.manualQueue)) local.manualQueue = saved.manualQueue;
+      if (Array.isArray(saved?.linearQueue)) local.linearQueue = saved.linearQueue;
+      if (Array.isArray(saved?.shuffleHistory)) local.shuffleHistory = saved.shuffleHistory;
     }
   } catch { /* prefer a complete mirror if available */ }
   const useMirror = other?.track?.id && (!local?.track?.id || other.ts > (local.ts || 0)
@@ -67,12 +70,19 @@ function compactTrack(t) {
 
 let previousQueue;
 let previousStation;
+let previousManualQueue;
+let previousLinearQueue;
+let previousShuffleHistory;
 let slot;
-export function writeSnapshot({ track, queue, t, duration, station, shuffle, repeat }, storage = localStorage) {
+export function writeSnapshot({ track, queue, t, duration, station, shuffle, repeat, manualQueue, linearQueue, shuffleHistory }, storage = localStorage) {
   const ts = serial = Math.max(Date.now(), serial + 1);
   const payload = { track: compactTrack(track), t, duration, ts, shuffle, repeat };
   if (station) payload.station = station;
   const full = { ...payload, queue };
+  if (Array.isArray(manualQueue)) full.manualQueue = manualQueue;
+  if (Array.isArray(linearQueue)) full.linearQueue = linearQueue;
+  if (Array.isArray(shuffleHistory)) full.shuffleHistory = shuffleHistory;
+  const hasExtras = Boolean(manualQueue?.length || linearQueue?.length || shuffleHistory?.length);
   const fits = obj => new TextEncoder().encode(encodeLocal(obj)).length < 2048;
   const small = { ...payload, track: { ...payload.track } };
   const separate = station && !fits({ ...small, queueSlot:1 });
@@ -81,14 +91,26 @@ export function writeSnapshot({ track, queue, t, duration, station, shuffle, rep
     if (fits({ ...small, queueSlot: 1 })) break;
     delete small.track[key];
   }
-  if (!separate && queue.length < 120 && fits({ ...small, queue })) small.queue = queue;
+  if (!separate && !hasExtras && queue.length < 120 && fits({ ...small, queue })) small.queue = queue;
   else {
     // Two slots keep the previous pointer valid across an interrupted write.
-    if (previousQueue !== queue || previousStation !== station) {
+    if (previousQueue !== queue || previousStation !== station || previousManualQueue !== manualQueue
+      || previousLinearQueue !== linearQueue || previousShuffleHistory !== shuffleHistory
+      || slot == null || storage.getItem(queueKey(slot)) == null) {
       const next = readSnapshot(storage)?.queueSlot === 0 ? 1 : 0;
-      if (!saveLocal(queueKey(next), separate ? {queue, station} : queue, storage)) return backup(full).catch(() => {});
+      const saved = {
+        queue,
+        ...(separate ? { station } : {}),
+        ...(manualQueue?.length ? { manualQueue } : {}),
+        ...(linearQueue?.length ? { linearQueue } : {}),
+        ...(shuffleHistory?.length ? { shuffleHistory } : {}),
+      };
+      if (!saveLocal(queueKey(next), saved, storage)) return backup(full).catch(() => {});
       previousQueue = queue;
       previousStation = station;
+      previousManualQueue = manualQueue;
+      previousLinearQueue = linearQueue;
+      previousShuffleHistory = shuffleHistory;
       slot = next;
     }
     small.queueSlot = slot;
@@ -102,7 +124,7 @@ let last = -Infinity;
 export function flushPlayer(store, audio, event = {}) {
   clearTimeout(trailing);
   trailing = null;
-  const { track, queue, station, shuffle, repeat, duration, time, getMachineState } = store.getState();
+  const { track, queue, station, shuffle, repeat, duration, time, getMachineState, manualQueue, linearQueue, shuffleHistory } = store.getState();
   const m = getMachineState();
   if (!track?.id || m.trackId !== track.id) return;
   const loaded = audio?.getAttribute && ownsLoadedAudioResource(audio, m);
@@ -111,7 +133,7 @@ export function flushPlayer(store, audio, event = {}) {
     : event.type === 'USER_SEEK' ? event.position
     : m.yieldPosition ?? (loaded && !audio.paused ? clock : m.sessionPosition ?? clock);
   last = performance.now();
-  writeSnapshot({ track, queue, station, shuffle, repeat, t: Math.max(0, t || 0),
+  writeSnapshot({ track, queue, station, shuffle, repeat, manualQueue, linearQueue, shuffleHistory, t: Math.max(0, t || 0),
     duration: (loaded && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration) || track.durationSeconds || 0 });
 }
 
@@ -131,7 +153,9 @@ export function watchPlayer(store, audioRef) {
   targets.forEach(([target, name]) => target.addEventListener(name, flush));
   const unsubscribe = store.subscribe((next, prev) => {
     if (next.queue !== prev.queue || next.station !== prev.station ||
-        next.repeat !== prev.repeat || next.shuffle !== prev.shuffle) queueMicrotask(flush);
+        next.repeat !== prev.repeat || next.shuffle !== prev.shuffle ||
+        next.manualQueue !== prev.manualQueue || next.linearQueue !== prev.linearQueue ||
+        next.shuffleHistory !== prev.shuffleHistory) queueMicrotask(flush);
   });
   return () => {
     unsubscribe();

@@ -3,10 +3,15 @@ import { Icon } from '../Icons.jsx';
 import { usePlayerStore } from '../store/playerStore.js';
 import './connect.css';
 import {ApproveTv,clearPendingTv,pendingTv} from './TvLogin.jsx';
+import {isCarAudioLabel} from '../display/screen.js';
 
 export const ConnectContext=createContext(null);
-const name=d=>d.kind==='tv'?'Televisor':'Automóvil';
-const label=d=>name(d)+' · '+d.id.slice(0,4).toUpperCase();
+const KIND_LABEL={tv:'Televisor',car:'Automóvil',desktop:'Computadora',tablet:'Tablet',mobile:'Teléfono',device:'Dispositivo'};
+const KIND_BADGE={tv:'Televisor',car:'Automóvil',desktop:'PC',tablet:'Tablet',mobile:'Teléfono',device:'Dispositivo'};
+const label=d=>{
+  const code=d.id.slice(0,4).toUpperCase();
+  return d.name && d.name!==KIND_LABEL[d.kind] ? `${d.name} · ${code}` : `${KIND_LABEL[d.kind]||'Dispositivo'} · ${code}`;
+};
 
 export function ConnectButton({compact=false}) {
   const remote=useContext(ConnectContext);
@@ -38,7 +43,7 @@ function LocalOutputs({close}) {
   return <div className="vc-local">
     <h3>Audio local</h3>
     {list.map(o=><button className="vc-option" type="button" key={o.deviceId} onClick={()=>{setOutput(o.deviceId);close();}}>
-      <Icon.Headph/><span>{o.label||'Salida de audio'}</span>{o.deviceId===sinkId&&<Icon.Check/>}
+      <Icon.Headph/><span>{o.label||'Salida de audio'}{isCarAudioLabel(o.label)&&<small>Automóvil</small>}</span>{o.deviceId===sinkId&&<Icon.Check/>}
     </button>)}
     {!list.length&&<small>Usa los ajustes de Bluetooth del dispositivo para elegir tus auriculares o altavoces.</small>}
     {anonymous&&navigator.mediaDevices?.getUserMedia&&<button type="button" className="vc-link" disabled={asking} onClick={identify}>
@@ -65,20 +70,21 @@ export function DevicePanel({remote:r,guest}) {
         <Icon.Speaker/><span>Este dispositivo<small>{r.selected?.state?.track?(r.error?'Recuperar última posición en pausa':'Traer canción y cola aquí'):'Reproducir aquí'}</small></span>
         {!r.selected&&<Icon.Check/>}
       </button>
-      {r.receiver?<button className="vc-option" type="button" aria-pressed={r.enabled} onClick={r.toggleReceiver}>
-        Control desde mi cuenta · {r.enabled?r.code||'Activado':'Desactivado'}
-      </button>:<><h3>Pantallas de tu cuenta</h3>
+      {!guest && (r.canReceive || r.receiver) && <button className="vc-option" type="button" aria-pressed={r.enabled} onClick={r.toggleReceiver}>
+        Permitir control desde mi cuenta · {r.enabled ? (r.code || 'Activado') : 'Desactivado'}
+      </button>}
+      <h3>Dispositivos de tu cuenta</h3>
       {r.devices.map(d=><button key={d.id} type="button" className="vc-option" aria-pressed={r.selected?.id===d.id}
         disabled={r.busy} onClick={()=>r.choose(d)}>
-        <Icon.Speaker/><span>{label(d)}<small>{d.state.track?.title||'Disponible'}</small></span>
+        <Icon.Speaker/><span>{label(d)}<small>{KIND_BADGE[d.kind]||'Dispositivo'}</small><small>{d.state?.track?.title||'Disponible'}</small></span>
         {r.selected?.id===d.id&&<Icon.Check/>}
       </button>)}
       {r.selected?.state?.needsGesture&&<p>Pulsa OK en la pantalla para activar el sonido.</p>}
       {r.error&&<p role="status">{r.error}</p>}
       {!r.devices.length&&<p>{guest?'Inicia sesión con la misma cuenta en ambas pantallas. Los perfiles de invitado son independientes.':
-        'Abre Velocity con esta cuenta en el televisor o el automóvil y deja la aplicación visible.'}</p>}
+        'Abre Velocity con esta cuenta en tu televisor, automóvil u otro dispositivo.'}</p>}
       <small>velocitymusic.uk/tv · velocitymusic.uk/auto</small>
-      <button type="button" className="vc-link" onClick={()=>{close();showPair('');}}>Vincular TV o auto</button></>}
+      <button type="button" className="vc-link" onClick={()=>{close();showPair('');}}>Vincular TV o auto</button>
       {r.selected?<button className="vc-link" type="button" disabled={r.busy} onClick={r.detach}>Dejar sonando en la pantalla y conservar aquí en pausa</button>:
         <LocalOutputs close={close}/>}
     </div>}

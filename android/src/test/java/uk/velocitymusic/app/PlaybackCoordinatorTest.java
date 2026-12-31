@@ -408,4 +408,23 @@ public class PlaybackCoordinatorTest {
         c.acknowledgeError(first.errorId());
         assertFalse(c.buildState(null).hasError());
     }
+
+    @Test public void hiddenHostSuppressesTickButAllowsForcedTransitions() throws Exception {
+        FakePlayer p = new FakePlayer();
+        FakeClock clock = new FakeClock();
+        PlaybackCoordinator c = setup(p, clock);
+        c.applyQueue(queueJson("T1"));
+        c.open(new JSONObject().put("id", "T1").put("play", true));
+        c.onPlayWhenReadyChanged(true, 0);
+
+        c.setHostVisible(false);
+        assertFalse(c.shouldPost(false));
+        assertFalse(c.buildState(null).scheduleTick());
+        assertTrue(c.shouldPost(true));
+
+        c.setHostVisible(true);
+        assertTrue(c.shouldPost(false));
+        assertTrue(c.shouldPost(true));
+        assertTrue(c.buildState(null).scheduleTick());
+    }
 }

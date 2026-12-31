@@ -3,6 +3,7 @@ import {api} from '../api.js';
 import {SectionHeader} from '../components.jsx';
 import {GENRES} from '../constants.js';
 import {isEffectivelyOffline,useConnectionStore} from '../store/connectionStore.js';
+import {usePlayerStore} from '../store/playerStore.js';
 import {SearchField} from './search/SearchField.jsx';
 import {Results} from './search/Results.jsx';
 import {accentInk,accentText} from './search/organizeResults.js';
@@ -66,10 +67,11 @@ export const SearchTab = React.memo(function SearchTab({T, play, onToggleFav, re
       if (!songs.length) return choose(entity);
       if (action==='radio') return start(songs[0],query,true);
       if (action==='shuffle') {
-        for (let i=songs.length-1;i>0;i--) {
-          const j = Math.floor(Math.random()*(i+1));
-          [songs[i],songs[j]] = [songs[j],songs[i]];
-        }
+        usePlayerStore.getState().setShuffle(true);
+        const first = songs[Math.floor(Math.random() * songs.length)];
+        play(first, [first.id, ...songs.filter(t => t.id !== first.id).map(t => t.id)], { radio: true, lightRadio: true });
+        addSearch?.(query, first);
+        return;
       }
       play(songs[0],songs.map(t=>t.id),{radio:true,lightRadio:true});
       addSearch?.(query,songs[0]);

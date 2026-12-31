@@ -180,21 +180,23 @@ export const SectionHeader = ({ label, accent, action }) => (
 
 export const TrackRow = React.memo(function TrackRow({ track, active, playing, T, onClick, onFav, faved, onAdd, onRemove, onMenu, downloaded, downloading, selecting, selected, onSelect, onSwipeQueue, onSwipeRemove }) {
   const [dragX, setDragX] = useState(0);
+  const dragXRef = useRef(0);
   const sx = useRef(0), sy = useRef(0), swiping = useRef(false), moved = useRef(false);
   const canSwipe = (!!onSwipeQueue || !!onSwipeRemove) && !selecting;
-  const onTouchStart = (e) => { if (!canSwipe) return; sx.current = e.touches[0].clientX; sy.current = e.touches[0].clientY; swiping.current = false; moved.current = false; };
+  const onTouchStart = (e) => { if (!canSwipe) return; sx.current = e.touches[0].clientX; sy.current = e.touches[0].clientY; dragXRef.current = 0; setDragX(0); swiping.current = false; moved.current = false; };
   const onTouchMove = (e) => {
     if (!canSwipe) return;
     const dx = e.touches[0].clientX - sx.current, dy = e.touches[0].clientY - sy.current;
     if (!swiping.current && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) swiping.current = true;
-    if (swiping.current) { moved.current = true; setDragX(Math.max(-100, Math.min(100, dx))); }
+    if (swiping.current) { moved.current = true; const clamped = Math.max(onSwipeRemove ? -100 : 0, Math.min(onSwipeQueue ? 100 : 0, dx)); dragXRef.current = clamped; setDragX(clamped); }
   };
   const onTouchEnd = () => {
     if (!canSwipe) return;
-    if (swiping.current && dragX > 64 && onSwipeQueue) onSwipeQueue(track.id);
-    else if (swiping.current && dragX < -64 && onSwipeRemove) onSwipeRemove(track.id);
-    setDragX(0); swiping.current = false;
+    if (swiping.current && dragXRef.current > 64 && onSwipeQueue) onSwipeQueue(track.id);
+    else if (swiping.current && dragXRef.current < -64 && onSwipeRemove) onSwipeRemove(track.id);
+    dragXRef.current = 0; setDragX(0); swiping.current = false;
   };
+  const onTouchCancel = () => { if (!canSwipe) return; dragXRef.current = 0; setDragX(0); swiping.current = false; moved.current = false; };
   const handleClick = selecting ? () => onSelect(track.id) : (e) => { if (moved.current) { moved.current = false; return; } onClick && onClick(e); };
   return (
     <div style={{ position:'relative', borderRadius:16, overflow:'hidden' }}>
@@ -205,7 +207,7 @@ export const TrackRow = React.memo(function TrackRow({ track, active, playing, T
             : <span style={{ display:'flex', alignItems:'center', gap:6, color:'#fb7185', fontSize:11, fontWeight:800 }}><Icon.Trash c="#fb7185" sz={16} /> Quitar</span>}
         </div>
       )}
-      <div data-remote-action="" onClick={handleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} className="card-hover" style={{
+      <div data-remote-action="" onClick={handleClick} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel} className="card-hover" style={{
         display:'flex', alignItems:'center', gap:13, padding:'10px 12px', borderRadius:16, cursor:'pointer',
         transform: dragX ? `translateX(${dragX}px)` : 'none', transition: dragX ? 'none' : 'transform .2s ease',
         background: (selected) ? hex2rgba(T.accent,.14) : active ? `linear-gradient(135deg, ${hex2rgba(T.accent,.14)}, ${hex2rgba(T.accent2,.05)})` : 'var(--bg-0)',

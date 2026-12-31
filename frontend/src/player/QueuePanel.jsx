@@ -19,6 +19,8 @@ export function QueuePanel({ open, onClose, play, T, autoplay, remove: removeId,
 
   // Selectores del store
   const localQueue = usePlayerStore((s) => s.queue);
+  const manualQueue = usePlayerStore((s) => s.manualQueue);
+  const manualSet = new Set(screen ? [] : (manualQueue || []));
   const localTrack = usePlayerStore((s) => s.track);
   const localStation = usePlayerStore(s => autoplay && !s.repeat && s.station);
   const reorderLocal = usePlayerStore((s) => s.reorderQueue);
@@ -76,6 +78,7 @@ export function QueuePanel({ open, onClose, play, T, autoplay, remove: removeId,
                   <div style={{ fontSize:10, color:'var(--txt-2)', marginTop:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{t.artist}</div>
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:2, flexShrink:0 }}>
+                  {!isCur && manualSet.has(id) && <span style={{ background: hex2rgba(T.accent, .14), color: T.accent, fontSize: 9.5, fontWeight: 700, borderRadius: 999, padding: '1px 6px', whiteSpace: 'nowrap', flexShrink: 0 }}>A continuación</span>}
                   <button aria-label="Subir" disabled={i===0} onClick={() => i>0 && reorder(i, i-1)} className="press" style={{ background:'none', border:'none', cursor: i===0?'default':'pointer', padding:4, opacity: i===0?.3:1, transform:'rotate(180deg)' }}><Icon.ChevD c="var(--txt-2)" sz={16} /></button>
                   <button aria-label="Bajar" disabled={i===items.length-1} onClick={() => i<items.length-1 && reorder(i, i+1)} className="press" style={{ background:'none', border:'none', cursor: i===items.length-1?'default':'pointer', padding:4, opacity: i===items.length-1?.3:1 }}><Icon.ChevD c="var(--txt-2)" sz={16} /></button>
                   {!isCur && <button aria-label="Quitar" onClick={() => remove(i)} className="press" style={{ background:'none', border:'none', cursor:'pointer', padding:4 }}><Icon.X c="var(--txt-3)" sz={15} /></button>}

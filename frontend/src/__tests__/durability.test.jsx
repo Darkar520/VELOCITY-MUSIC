@@ -94,6 +94,34 @@ it('clock has leading and trailing edges while seek flushes synchronously', () =
   expect(readSnapshot().t).toBe(74.125);
 });
 
+it('snapshot con extras grandes queda <2048B en la clave principal y restaura íntegramente', () => {
+  const manualQueue = Array.from({ length: 20 }, (_, i) => 'manual-' + i);
+  const shuffleHistory = Array.from({ length: 150 }, (_, i) => 'hist-' + i);
+  const linearQueue = Array.from({ length: 500 }, (_, i) => 'linear-' + i);
+  const queue = ['cur', ...manualQueue, 'up1'];
+  cacheTrack({ id: 'cur', title: 'Current', artist: 'X' });
+  writeSnapshot({
+    track: { id: 'cur', title: 'Current' }, queue, t: 12, duration: 200,
+    shuffle: true, repeat: false, manualQueue, linearQueue, shuffleHistory,
+  });
+  const raw = localStorage.getItem('velocity.player');
+  expect(new TextEncoder().encode(raw).length).toBeLessThan(2048);
+  const small = JSON.parse(raw);
+  expect(small).not.toHaveProperty('manualQueue');
+  expect(small).not.toHaveProperty('linearQueue');
+  expect(small).not.toHaveProperty('shuffleHistory');
+  const saved = JSON.parse(localStorage.getItem('velocity.player.queue.' + small.queueSlot));
+  expect(saved.manualQueue).toEqual(manualQueue);
+  expect(saved.linearQueue).toEqual(linearQueue);
+  expect(saved.shuffleHistory).toEqual(shuffleHistory);
+  window.__velocityPlayerHydrated = false;
+  hydratePlayerStoreOnce();
+  expect(usePlayerStore.getState()).toMatchObject({
+    manualQueue, linearQueue, shuffleHistory, queue, shuffle: true, time: 12,
+  });
+  usePlayerStore.setState({ manualQueue: [], linearQueue: null, shuffleHistory: [], station: null });
+});
+
 it('replays offline actions only for the right account and merges remote history by timestamp', async () => {
   const scope = cacheIdentity('user@test.invalid','');
   localStorage.setItem('velocity.email', 'user@test.invalid');

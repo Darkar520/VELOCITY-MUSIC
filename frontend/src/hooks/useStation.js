@@ -7,6 +7,7 @@ import { isManualOffline, isEffectivelyOffline } from '../store/connectionStore.
 import { installedVersion } from '../androidUpdates.js';
 import { androidCode } from '../../../shared/androidUpdates.js';
 import { readSnapshot } from '../playerSnapshot.js';
+import { orderSmartShuffleTail } from '../audio/smartShuffle.js';
 
 export function newStation(account, seed, ids, opts = {}) {
   const collection = !opts.radio && ids.length > 1;
@@ -74,6 +75,12 @@ function adopt(data, account, cold) {
     return id;
   });
   const patch = {queue,station:s};
+  const curIdx = queue.indexOf(data.currentId);
+  const afterIds = new Set(queue.slice(curIdx + 1));
+  patch.manualQueue = (state.manualQueue || []).filter((id) => afterIds.has(id));
+  patch.shuffleHistory = state.shuffleHistory?.includes(data.currentId)
+    ? state.shuffleHistory.slice(-200)
+    : [...(state.shuffleHistory || []), data.currentId].slice(-200);
   if (cold) {
     const track = trackById(data.currentId);
     Object.assign(patch,{track,time:data.positionMs/1000,duration:track.durationSeconds,playing:false});
@@ -171,7 +178,11 @@ export function useStation({account, audioRef, trackId, queue, playing, autoplay
     let timer;
     const again=()=>{ if (!ctrl.signal.aborted) timer=setTimeout(()=>setRetry(n=>n+1),pending ? 5000 : 30000); };
     const {station,removed,skipped}=s;
-    api.stationRequest({station,removed,skipped,quality,history:queue.slice(Math.max(0,index-199),index+1),
+    const requestState = store.getState();
+    const historySeen = new Set();
+    const history = [...(requestState.shuffleHistory || []), ...queue.slice(Math.max(0,index-199),index+1)]
+      .filter((id) => { if (historySeen.has(id)) return false; historySeen.add(id); return true; }).slice(-200);
+    api.stationRequest({station,removed,skipped,quality,history,
       pending:queue.slice(index+1)},ctrl.signal,grant).then(page=>{
       const now = store.getState();
       if (ctrl.signal.aborted || now.station!==s || now.queue!==queue || page.station!==station || isManualOffline()) return;
@@ -179,7 +190,10 @@ export function useStation({account, audioRef, trackId, queue, playing, autoplay
       if (!tracks.length) { again(); return; }
       const ids=tracks.map(t=>normalizeTrack(t).id);
       const past=queue.slice(Math.max(0,index-199),index).filter(id=>!ids.includes(id));
-      store.setState({queue:[...past,...queue.slice(index),...ids]});
+      const ordered = now.shuffle === true
+        ? orderSmartShuffleTail([...past, ...queue.slice(index)], ids, { lookup: trackById, shuffleHistory: now.shuffleHistory, stationSeeds: s.seeds })
+        : ids;
+      store.setState({queue:[...past,...queue.slice(index),...ordered]});
       saveMeta();
     }).catch(err=>{
       if (ctrl.signal.aborted) return;

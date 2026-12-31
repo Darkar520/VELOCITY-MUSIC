@@ -1,6 +1,7 @@
 import { forPlayback } from '../../../shared/playbackBudget.js';
 import { isManualOffline, isEffectivelyOffline, useConnectionStore } from '../store/connectionStore.js';
 import { planContinuation, queueStep } from '../audio/queueStep.js';
+import { buildSmartShuffleOrder, buildNextShuffleCycle, orderSmartShuffleTail } from '../audio/smartShuffle.js';
 import { persistAudioEvent } from '../playerSnapshot.js';
 import { queueListening } from '../libraryOutbox.js';
 /**
@@ -565,14 +566,49 @@ export function usePlaybackController(deps) {
     }
   };
 
+  const shuffleCtxFor = (state) => ({
+    lookup: trackById,
+    shuffleHistory: state.shuffleHistory,
+    recentIds: useLibraryStore.getState().recent || [],
+    stationSeeds: state.station?.seeds || [],
+  });
+
   // Use one shuffle draw for both prefetch and playback. Revalidate after
   // edits to the queue, removing a download or losing the connection.
   const selectNext = useCallback((ids, currentId, downloads, automatic = true) => {
-    const planned = shuffledNextRef.current;
-    const reuse = shuffle && planned?.from === currentId && planned.id !== currentId &&
-      ids.includes(planned.id) && (!downloads || downloads.has(planned.id)) && trackById(planned.id);
-    const id = reuse ? planned.id : queueStep(ids, currentId, {downloads, shuffle, known:trackById});
-    shuffledNextRef.current = shuffle && id ? {from:currentId,id} : null;
+    const state = usePlayerStore.getState();
+    const isShuffle = Boolean(state.shuffle);
+    const curIdx = ids.indexOf(currentId);
+    const ahead = ids.slice(curIdx + 1);
+    const hasAhead = ahead.some((id) => (!downloads || downloads.has(id)) && trackById(id));
+    if (hasAhead || !isShuffle) {
+      const id = queueStep(ids, currentId, { downloads, shuffle: false, known: trackById });
+      shuffledNextRef.current = null;
+      return planContinuation(ids, currentId, id, {
+        downloads, automatic, temporary: temporaryDownloadRef.current, known: trackById,
+      });
+    }
+    if (isShuffle && ids.length > 1) {
+      const planned = shuffledNextRef.current;
+      if (planned?.from === currentId && Array.isArray(planned?.baseIds) && planned.baseIds.length === ids.length &&
+        planned.baseIds.every((x, i) => x === ids[i]) && planned.id !== currentId &&
+        (!downloads || downloads.has(planned.id)) && trackById(planned.id)) {
+        return planContinuation(planned.queue || ids, currentId, planned.id, {
+          downloads, automatic, temporary: temporaryDownloadRef.current, known: trackById,
+        });
+      }
+      const nextCycle = buildNextShuffleCycle(ids, currentId, shuffleCtxFor(state));
+      const id = nextCycle.find((candidate) => candidate !== currentId &&
+        (!downloads || downloads.has(candidate)) && trackById(candidate));
+      if (id) {
+        shuffledNextRef.current = { from: currentId, baseIds: ids, id, queue: nextCycle };
+        return planContinuation(nextCycle, currentId, id, {
+          downloads, automatic, temporary: temporaryDownloadRef.current, known: trackById,
+        });
+      }
+    }
+    const id = queueStep(ids, currentId, { downloads, shuffle: false, known: trackById });
+    shuffledNextRef.current = null;
     return planContinuation(ids, currentId, id, {
       downloads, automatic, temporary: temporaryDownloadRef.current, known: trackById,
     });
@@ -722,21 +758,32 @@ export function usePlaybackController(deps) {
         if (openings.size > 32) openings.delete(openings.keys().next().value);
       }
       if (replaceQueue) {
-        usePlayerStore.setState({station:newStation(account,seed.id,[seed.id],{radio:true,radioMode:mode})});
+        const state = usePlayerStore.getState();
+        const orderedAddIds = state.shuffle === true
+          ? orderSmartShuffleTail([seed.id], addIds, shuffleCtxFor(state))
+          : addIds;
+        usePlayerStore.setState({station:newStation(account,seed.id,[seed.id],{radio:true,radioMode:mode}), manualQueue: [], linearQueue: null});
         radioRef.current = true;
         radioSeedRef.current = seed.id;
         temporaryDownloadRef.current = null;
         mixSessionRef.current = { label: null, used: new Set() };
         setPlayingFrom?.(null);
-        setQueue([seed.id, ...addIds]);
+        setQueue([seed.id, ...orderedAddIds]);
         return;
       }
       setQueue((q) => {
         const base = q && q.length ? q : [seed.id];
-        const merged = [...base];
-        const removed = usePlayerStore.getState().station?.removed || [];
-        addIds.forEach((id) => { if (!merged.includes(id) && !removed.includes(id)) merged.push(id); });
-        return merged;
+        const state = usePlayerStore.getState();
+        const removed = state.station?.removed || [];
+        const seen = new Set(base);
+        const candidates = [];
+        for (const id of addIds) {
+          if (!seen.has(id) && !removed.includes(id)) { seen.add(id); candidates.push(id); }
+        }
+        const ordered = state.shuffle === true
+          ? orderSmartShuffleTail(base, candidates, shuffleCtxFor(state))
+          : candidates;
+        return [...base, ...ordered];
       });
     } catch {
       if (explicit && active()) showToast?.('No se pudo iniciar la radio. Inténtalo de nuevo.');
@@ -865,12 +912,19 @@ export function usePlaybackController(deps) {
     const visible = isDocumentVisible();
     if (a && !opts.paused && shouldFadeIn(visible)) { a.volume = 0; pendingFadeRef.current = true; }
     else { if (a) a.volume = vol; pendingFadeRef.current = false; }
+    shuffledNextRef.current = null;
     const initialQueue = list && list.length ? list : [t.id];
+    let effectiveQueue = initialQueue;
     if (!opts.keepMix && !opts.temporaryDownload) {
-      usePlayerStore.setState({station:newStation(account,opts.radioSeed||t.id,initialQueue,opts)});
+      if (usePlayerStore.getState().shuffle && !opts.preserveOrder && initialQueue.length > 2) {
+        effectiveQueue = [t.id, ...buildSmartShuffleOrder(initialQueue, t.id, shuffleCtxFor(usePlayerStore.getState()))];
+        usePlayerStore.setState({ station: newStation(account, opts.radioSeed || t.id, initialQueue, opts), manualQueue: [], linearQueue: initialQueue.slice() });
+      } else {
+        usePlayerStore.setState({ station: newStation(account, opts.radioSeed || t.id, initialQueue, opts), manualQueue: [], linearQueue: null });
+      }
     }
     temporaryDownloadRef.current = opts.temporaryDownload ? { id: t.id, queue: initialQueue } : null;
-    setQueue(initialQueue);
+    setQueue(effectiveQueue);
     const qParam = QUALITY_MAP[quality] || 'high';
     const sp = streamParamsFor(t, qParam);
 
@@ -897,7 +951,10 @@ export function usePlaybackController(deps) {
     if (previousUrl) { try { URL.revokeObjectURL(previousUrl); } catch {} }
     setTime(resumeAt);
 
-    if(!opts.paused)afterPlaySideEffects(t, initialQueue, qParam, opts);
+    if(!opts.paused){
+      usePlayerStore.getState().consumeManualTrack(t.id);
+      afterPlaySideEffects(t, effectiveQueue, qParam, opts);
+    }
 
     // A single path owns peek/sign/blob and STREAM_READY: TRACK_SET -> ensureStream.
   }, [
@@ -940,6 +997,7 @@ export function usePlaybackController(deps) {
       buffering: !!packet.buffering, interrupted: !!packet.suppressed && !!packet.playWhenReady,
     });
     if (!changed) return;
+    usePlayerStore.getState().consumeManualTrack(id);
     const queueIds = store.queue.length ? store.queue : [t.id];
     afterPlaySideEffects(t, queueIds, QUALITY_MAP[quality] || 'high', { keepMix: true });
   }, [audioRef, getMachine, dispatchAudio, resetAutomatic, objUrlRef, afterPlaySideEffects, quality]);
@@ -1058,29 +1116,37 @@ export function usePlaybackController(deps) {
   const prevCover = orderIds.length > 1 ? (trackById(orderIds[(_curIdx - 1 + orderIds.length) % orderIds.length]) || {}).cover : null;
 
   const addToQueue = useCallback((id) => {
+    const curTrack = usePlayerStore.getState().track;
     const t = trackById(id); if (!t) return;
-    editStation(id,'add');
-    setQueue((q) => {
-      const base = q.length ? [...q] : (track ? [track.id] : []);
-      const without = base.filter((x) => x !== id);
-      const ci = track ? without.indexOf(track.id) : -1;
-      if (ci === -1) return [...without, id];
-      without.splice(ci + 1, 0, id);
-      return without;
-    });
-    if (!track) play(t);
-    showToast?.('Se reproducirá a continuación');
-  }, [setQueue, track, play, showToast]);
+    if (!curTrack) {
+      play(t);
+      showToast?.('Se reproducirá a continuación');
+      return;
+    }
+    const res = usePlayerStore.getState().enqueueManualNext(id);
+    shuffledNextRef.current = null;
+    if (res.status === 'playing') showToast?.('Ya se está reproduciendo');
+    else if (res.status === 'exists') showToast?.('Ya está a continuación');
+    else showToast?.('Se reproducirá a continuación');
+  }, [play, showToast]);
 
   const reorderQueue = useCallback((from, to) => {
-    editStation(null,'move');
-    setQueue((q) => { const a = [...q]; const [m] = a.splice(from, 1); a.splice(to, 0, m); return a; });
-  }, [setQueue]);
+    editStation(null, 'move');
+    usePlayerStore.getState().reorderQueue(from, to);
+    shuffledNextRef.current = null;
+  }, []);
 
   const removeFromQueue = useCallback((id) => {
-    if (track?.id !== id) editStation(id,'remove');
-    setQueue((q) => q.filter((x) => x !== id || x === track?.id));
-  }, [setQueue, track?.id]);
+    const curId = usePlayerStore.getState().track?.id;
+    if (curId !== id) {
+      editStation(id, 'remove');
+      const idx = usePlayerStore.getState().queue.indexOf(id);
+      if (idx >= 0) {
+        usePlayerStore.getState().removeFromQueue(idx);
+        shuffledNextRef.current = null;
+      }
+    }
+  }, []);
 
   const removeFromQueueToast = useCallback((id) => {
     const inQueue = queue.includes(id) && id !== track?.id;

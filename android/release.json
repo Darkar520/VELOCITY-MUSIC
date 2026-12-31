@@ -1,7 +1,8 @@
 {
-  "version": "3.53.2",
+  "version": "3.53.3",
   "notes": [
-    "Corrige la visualización de carátulas en la barra de notificaciones, segundo plano y pantalla bloqueada.",
-    "Añade actualización reactiva de portadas en MediaSession/Media3 y respaldo automático ante portadas caducadas."
+    "Mantiene sincronizada la reproducción y los comandos remotos en Android TV cuando el salvapantallas oculta la app.",
+    "Connect resiliente multidispositivo para tu cuenta personal (televisor, automóvil, computadora, tablet y móvil) con etiqueta Automóvil para audio Bluetooth.",
+    "Aleatorio Inteligente sin repeticiones por ciclo ni artistas consecutivos y cola manual FIFO (A continuación) compatible con deslizar a la derecha."
   ]
 }

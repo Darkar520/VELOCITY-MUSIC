@@ -12,7 +12,7 @@ export function playCommand(t, ids, opts={}, position=0) {
   const tracks=list.slice(start,start+500).map(id=>connectTrack(id===t.id?t:trackById(id))).filter(Boolean);
   if(!tracks.some(item=>item.id===t.id)) tracks.unshift(connectTrack(t));
   const seed=opts.radio && opts.radioSeed && connectTrack(trackById(opts.radioSeed));
-  return {type:'play',tracks:tracks.slice(0,500),id:t.id,position,radio:!!opts.radio,mode:opts.radioMode,...(seed?{seed}:{})};
+  return {type:'play',tracks:tracks.slice(0,500),id:t.id,position,radio:!!opts.radio,mode:opts.radioMode,...(seed?{seed}:{}),...(opts.preserveOrder===true?{preserveOrder:true}:{})};
 }
 
 function snapshot(limit=12) {
@@ -32,7 +32,7 @@ export function applyCommand(c, local) {
       if(!track) return false;
       const seed=c.seed && normalizeTrack(c.seed);
       local.play(track,tracks.map(t=>t.id),{restart:true,radio:c.radio,radioMode:c.mode,resumeAt:c.position,
-        ...(seed?{radioSeed:seed.id}:{}),...(c.paused?{paused:true}:{})});
+        ...(seed?{radioSeed:seed.id}:{}),...(c.paused?{paused:true}:{}),...(c.preserveOrder===true?{preserveOrder:true}:{})});
       return true;
     }
     case 'volume': local.setVol(c.value);return true;
@@ -69,6 +69,15 @@ export function applyCommand(c, local) {
 function identity(){
   return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 }
+function persistentKey(){
+  try{
+    const stored=localStorage.getItem('velocity.connect.key');
+    if(/^[a-f0-9]{32}$/.test(stored||'')) return stored;
+  }catch{}
+  const key=identity();
+  try{localStorage.setItem('velocity.connect.key',key);}catch{}
+  return key;
+}
 async function request(body, signal, limit=10000) {
   const ctrl=new AbortController();
   const cancel=()=>ctrl.abort();
@@ -79,9 +88,9 @@ async function request(body, signal, limit=10000) {
   finally {clearTimeout(timer);signal.removeEventListener('abort',cancel);}
 }
 
-function receive(kind, token, local, identify) {
-  const key=identity(), ctrl=new AbortController();
-  let revision=0, timer, ready=false, update;
+function receive(kind, name, token, local, identify) {
+  const key=persistentKey(), ctrl=new AbortController();
+  let revision=Date.now(), timer, ready=false, update, heartbeatTimer, waitingBackoff=false;
   const alive=()=>!ctrl.signal.aborted && getToken()===token && !isManualOffline();
   const send=(action,fields)=>request({action,key,...fields},ctrl.signal,20000);
   const publish=fields=>send('publish',{state:snapshot(),revision:++revision,...fields});
@@ -96,9 +105,10 @@ function receive(kind, token, local, identify) {
     },130);
   }
   async function listen() {
+    waitingBackoff=false;
     if(!alive()) return;
     try {
-      const poll=send('listen',{kind,state:snapshot()});
+      const poll=send('listen',{kind,...(name?{name}:{}),state:snapshot()});
       ready=true;
       const {ready:available,id}=await poll;
       if(!alive()) return;
@@ -120,20 +130,43 @@ function receive(kind, token, local, identify) {
           }
           await publish({receipt,accepted,state});
         }
-      }else await publish();
+      }
       if(alive()) timer=setTimeout(listen,0);
     }catch(err){
       ready=false;
-      if(alive()&&err.status!==401) timer=setTimeout(listen,3000);
+      if(alive()&&err.status!==401){
+        waitingBackoff=true;
+        timer=setTimeout(()=>{waitingBackoff=false;listen();},3000);
+      }
     }
   }
+  function onWake(){
+    if(ready && alive()) publish().catch(()=>{});
+    if(waitingBackoff){
+      clearTimeout(timer);
+      waitingBackoff=false;
+      listen();
+    }
+  }
+  function onVisible(){
+    if(document.visibilityState==='visible') onWake();
+  }
   const unsubscribe=player.subscribe(changed);
-  const clock=setInterval(()=>{
-    if(ready && alive() && player.getState().playing) publish().catch(()=>{});
-  },4000);
+  function heartbeat(){
+    heartbeatTimer=setTimeout(()=>{
+      if(ready && alive()) publish().catch(()=>{});
+      heartbeat();
+    },player.getState().playing && document.visibilityState!=='hidden'?4000:20000);
+  }
+  heartbeat();
+  document.addEventListener('visibilitychange',onVisible);
+  window.addEventListener('online',onWake);
   timer=setTimeout(listen,0);
   return ()=>{
-    ctrl.abort();unsubscribe();clearInterval(clock);clearTimeout(timer);clearTimeout(update);
+    ctrl.abort();unsubscribe();clearTimeout(heartbeatTimer);clearTimeout(timer);clearTimeout(update);
+    document.removeEventListener('visibilitychange',onVisible);
+    window.removeEventListener('online',onWake);
+    identify('');
     if(getToken()===token&&!isManualOffline()) api.connect({action:'leave',key}).catch(()=>{});
   };
 }
@@ -146,10 +179,12 @@ function displayDevice(device,state=device.state){
       ? prior : normalizeTrack(view.track);
   }
   view.sampledAt=Date.now()-Math.min(15000,state.age||0);
-  return {...device,state:view};
+  return {...device,name:device.name||'',state:view};
 }
 
-export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
+export function useConnect({screen,device,authed,guest=false,backendDown,showQueue,receiverKind:receiverKindProp, ...controls}) {
+  const receiverKind=receiverKindProp||screen||device?.kind||'';
+  const receiverName=device?.name||'';
   const token=authed?getToken():null;
   const manual=useConnectionStore(s=>s.manualOffline);
   const online=!!token && !backendDown && !manual;
@@ -161,57 +196,74 @@ export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
   const [timeline,setTimeline]=useState(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const [receiverId,identify]=useState('');
+  const [receiverId,setReceiverId]=useState('');
+  const receiverIdRef=useRef('');
+  function identify(id){receiverIdRef.current=id;setReceiverId(id);}
   const [enabled,setEnabled]=useState(()=>{try{return localStorage.getItem('velocity.receiver')!=='off';}catch{return true;}});
   const session=useRef(null);
   const sequence=useRef(0);
   const locked=useRef(false);
+  const selectedRef=useRef(null);
   useEffect(()=>{
     const ctrl=new AbortController();
     session.current=ctrl;
     setOpen(false);setDevices([]);select(null);setBusy(false);setError('');locked.current=false;
+    receiverIdRef.current='';setReceiverId('');
     return ()=>ctrl.abort();
-  },[token,screen]);
+  },[token,receiverKind]);
   useEffect(()=>{
-    if(!online || !screen || !enabled) return;
+    if(!online || !receiverKind || guest || !enabled) return;
     let stop;
-    function start(){if(!stop && document.visibilityState!=='hidden') stop=receive(screen,token,local,identify);}
-    function end(){stop?.();stop=null;identify('');}
-    function visibility(){if(document.visibilityState==='hidden') end();else start();}
+    function start(){if(!stop) stop=receive(receiverKind,receiverName,token,local,identify);}
+    function end(){stop?.();stop=null;receiverIdRef.current='';identify('');}
+    function pageHide(e){if(!e.persisted) end();}
     start();
-    document.addEventListener('visibilitychange',visibility);
-    window.addEventListener('pagehide',end);
+    window.addEventListener('beforeunload',end);
+    window.addEventListener('pagehide',pageHide);
     window.addEventListener('pageshow',start);
     return ()=>{
-      document.removeEventListener('visibilitychange',visibility);
-      window.removeEventListener('pagehide',end);
+      window.removeEventListener('beforeunload',end);
+      window.removeEventListener('pagehide',pageHide);
       window.removeEventListener('pageshow',start);
       end();
     };
-  },[screen,token,enabled,online]);
+  },[receiverKind,receiverName,token,enabled,online,guest]);
   const target=selected?.id;
+  selectedRef.current=selected;
   useEffect(()=>{
-    if(screen||(!open&&!target))return;
+    if(guest||(!open&&!target))return;
     if(!online){setDevices([]);setError('Sin conexión');return;}
     const ctrl=new AbortController();
-    let timer;
+    let timer, missCount=0, listErrorCount=0;
     async function refresh(){
       const version=sequence.current;
       try{
         const result=await request({action:'list',target},ctrl.signal,6500);
         if(ctrl.signal.aborted || version!==sequence.current) return;
-        setDevices(result.devices);
+        listErrorCount=0;
+        setDevices(result.devices.filter(d=>d.id!==receiverIdRef.current));
         const device=result.devices.find(d=>d.id===target);
-        if(device) select(displayDevice(device));
-        setError(target&&!device?'Pantalla desconectada':'');
-      }catch{if(!ctrl.signal.aborted){setDevices([]);setError('No se pudo consultar las pantallas');}}
+        if(device){
+          missCount=0;
+          select(displayDevice(device));
+          setError('');
+        }else if(target){
+          missCount+=1;
+          setError(missCount===1?'Reconectando pantalla…':'Pantalla desconectada');
+        }else{missCount=0;setError('');}
+      }catch{
+        if(!ctrl.signal.aborted){
+          listErrorCount+=1;
+          if(listErrorCount>=2){setDevices([]);setError('No se pudo consultar las pantallas');}
+        }
+      }
       finally{
         if(!ctrl.signal.aborted)timer=setTimeout(refresh,target?1400:2400);
       }
     }
     refresh();
     return ()=>{ctrl.abort();clearTimeout(timer);};
-  },[open,target,online,screen]);
+  },[open,target,online,guest]);
 
   const send=useCallback(async (device,command)=>{
     const ctrl=session.current;
@@ -245,7 +297,7 @@ export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
     let timer;
     function read(){
       if(locked.current)timer=setTimeout(read,150);
-      else send({id:target,kind},{type:'queue'});
+      else send(selectedRef.current||{id:target,kind},{type:'queue'});
     }
     timer=setTimeout(read,150);
     return ()=>clearTimeout(timer);
@@ -253,7 +305,7 @@ export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
 
   function continuation(state,paused){
     return {type:'play',tracks:[state.track,...state.queue],id:state.track.id,position:state.time,
-      paused,radio:!!state.seed&&!state.collection,seed:state.seed,mode:state.mode};
+      paused,radio:!!state.seed&&!state.collection,seed:state.seed,mode:state.mode,preserveOrder:true};
   }
   function detach(){
     if(locked.current)return;
@@ -277,7 +329,7 @@ export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
       if(cmd){
         if(!await send(device,cmd)) return;
       }else if(!selected && s.track && (!device.state.track||s.playing||s.getMachineState().intent==='play')){
-        const current=playCommand(s.track,s.queue,{radio:s.station&&!s.station.collection,radioMode:s.station?.mode},s.time);
+        const current=playCommand(s.track,s.queue,{radio:s.station&&!s.station.collection,radioMode:s.station?.mode,preserveOrder:true},s.time);
         current.seed=connectTrack(trackById(s.station?.seeds?.[0]));
         current.paused=!(s.playing||s.getMachineState().intent==='play');
         if(!current.paused)local.current.togglePlay();
@@ -293,7 +345,7 @@ export function useConnect({screen,authed,backendDown,showQueue, ...controls}) {
     if(!selected) return local.current.play(track,ids,opts);
     if(track) return send(selected,playCommand(track,ids,opts));
   },[selected,send]);
-  return {selected,devices,open,setOpen,choose,busy,error,enabled,receiver:screen,code:receiverId?.slice(0,4).toUpperCase(),
+  return {selected,devices,open,setOpen,choose,busy,error,enabled,receiver:screen,canReceive:!!receiverKind&&!guest,receiverKind,code:receiverId?.slice(0,4).toUpperCase(),
     toggleReceiver:()=>{
       try{localStorage.setItem('velocity.receiver',enabled?'off':'on');}catch{ /* in memory */ }
       setEnabled(!enabled);

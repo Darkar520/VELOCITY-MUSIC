@@ -7,6 +7,7 @@
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { QueuePanel } from '../QueuePanel.jsx';
+import { TrackRow } from '../../components.jsx';
 import { usePlayerStore } from '../../store/playerStore.js';
 import { T, makeTrack, resetStores, seedCatalog } from '../../__tests__/uiFixtures.js';
 
@@ -90,5 +91,63 @@ describe('QueuePanel', () => {
     render(<QueuePanel open={true} onClose={onClose} play={() => {}} T={T} />);
     fireEvent.click(screen.getByLabelText('Cerrar'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('muestra el badge "A continuación" solo en filas de manualQueue, nunca en la pista activa', () => {
+    seedQueue();
+    usePlayerStore.setState({ manualQueue: ['a', 'b'] });
+    render(<QueuePanel open={true} onClose={() => {}} play={() => {}} T={T} />);
+    expect(screen.getAllByText('A continuación')).toHaveLength(1);
+  });
+
+  it('sin manualQueue no muestra el badge en filas normales', () => {
+    seedQueue();
+    usePlayerStore.setState({ manualQueue: [] });
+    render(<QueuePanel open={true} onClose={() => {}} play={() => {}} T={T} />);
+    expect(screen.queryByText('A continuación')).toBeNull();
+  });
+
+  it('en vista remota screen no muestra el badge aunque haya manualQueue', () => {
+    const { a, b, c } = seedQueue();
+    usePlayerStore.setState({ manualQueue: ['b', 'c'] });
+    render(<QueuePanel open={true} onClose={() => {}} play={() => {}} T={T} screen={{ track: a, queue: [b, c], repeat: false }} />);
+    expect(screen.queryByText('A continuación')).toBeNull();
+    expect(screen.getByText(/Aerials/)).toBeTruthy();
+  });
+
+  it('TrackRow: swipe rápido a la derecha invoca onSwipeQueue en el mismo tick', () => {
+    const track = makeTrack({ id: 'sw1', title: 'Swipe' });
+    const onSwipeQueue = vi.fn();
+    const { container } = render(<TrackRow track={track} T={T} onClick={() => {}} onSwipeQueue={onSwipeQueue} />);
+    const row = container.querySelector('[data-remote-action]');
+    fireEvent.touchStart(row, { touches: [{ clientX: 0, clientY: 0 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: 80, clientY: 0 }] });
+    fireEvent.touchEnd(row);
+    expect(onSwipeQueue).toHaveBeenCalledWith('sw1');
+    expect(onSwipeQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('TrackRow: onTouchCancel cancela sin invocar el callback', () => {
+    const track = makeTrack({ id: 'sw2', title: 'Cancel' });
+    const onSwipeQueue = vi.fn();
+    const { container } = render(<TrackRow track={track} T={T} onClick={() => {}} onSwipeQueue={onSwipeQueue} />);
+    const row = container.querySelector('[data-remote-action]');
+    fireEvent.touchStart(row, { touches: [{ clientX: 0, clientY: 0 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: 80, clientY: 0 }] });
+    fireEvent.touchCancel(row);
+    fireEvent.touchEnd(row);
+    expect(onSwipeQueue).not.toHaveBeenCalled();
+  });
+
+  it('TrackRow: arrastrar a la izquierda sin onSwipeRemove queda acotado a 0 y no dispara nada', () => {
+    const track = makeTrack({ id: 'sw3', title: 'Left' });
+    const onSwipeQueue = vi.fn();
+    const { container } = render(<TrackRow track={track} T={T} onClick={() => {}} onSwipeQueue={onSwipeQueue} />);
+    const row = container.querySelector('[data-remote-action]');
+    fireEvent.touchStart(row, { touches: [{ clientX: 0, clientY: 0 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: -80, clientY: 0 }] });
+    expect(row.style.transform).toBe('none');
+    fireEvent.touchEnd(row);
+    expect(onSwipeQueue).not.toHaveBeenCalled();
   });
 });
