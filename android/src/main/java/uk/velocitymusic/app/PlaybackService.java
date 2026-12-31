@@ -193,11 +193,13 @@ public final class PlaybackService extends MediaSessionService {
         @Override public void onPlaybackStateChanged(int state) {
             coordinator.onPlaybackStateChanged(state);
             if (state==Player.STATE_ENDED) station.schedule();
+            if (connect != null) connect.onPlayerStateChanged();
             publish(true);
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
             coordinator.onIsPlayingChanged(playing);
+            if (connect != null) connect.onPlayerStateChanged();
             publish(true);
         }
 
@@ -212,27 +214,40 @@ public final class PlaybackService extends MediaSessionService {
             }
             coordinator.onPlayWhenReadyChanged(ready, mapped);
             station.schedule();
+            if (connect != null) connect.onPlayerStateChanged();
             publish(true);
         }
 
-        @Override public void onPlaybackSuppressionReasonChanged(int reason) { station.schedule(); publish(true); }
+        @Override public void onPlaybackSuppressionReasonChanged(int reason) {
+            station.schedule();
+            if (connect != null) connect.onPlayerStateChanged();
+            publish(true);
+        }
 
         @Override public void onMediaItemTransition(MediaItem item, int reason) {
             activeTrackId = item == null ? null : item.mediaId;
             coordinator.onMediaItemTransition();
             station.schedule();
+            if (connect != null) connect.onPlayerStateChanged();
             publish(true);
         }
 
         @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
                 Player.PositionInfo newPosition, int reason) {
             coordinator.onPositionDiscontinuity();
+            if (connect != null) connect.onPlayerStateChanged();
             publish(true);
         }
 
-        @Override public void onRepeatModeChanged(int mode) { publish(true); }
+        @Override public void onRepeatModeChanged(int mode) {
+            if (connect != null) connect.onPlayerStateChanged();
+            publish(true);
+        }
 
-        @Override public void onShuffleModeEnabledChanged(boolean enabled) { publish(true); }
+        @Override public void onShuffleModeEnabledChanged(boolean enabled) {
+            if (connect != null) connect.onPlayerStateChanged();
+            publish(true);
+        }
 
         @Override public void onPlayerError(PlaybackException error) {
             String name = PlaybackException.getErrorCodeName(error.errorCode);
@@ -244,6 +259,7 @@ public final class PlaybackService extends MediaSessionService {
     private ExoPlayer player;
     private PlaybackCoordinator coordinator;
     private StationController station;
+    private ConnectController connect;
     private MediaSession session;
     private OfflineStore store;
     private ExecutorService disk;
@@ -318,6 +334,9 @@ public final class PlaybackService extends MediaSessionService {
                 .build();
         coordinator = new PlaybackCoordinator(new ExoPlayerPort(), origin, SystemClock::elapsedRealtime);
         station = new StationController(this,player,coordinator,store,this.sources,origin,()->publish(true));
+        connect = new ConnectController(origin, new ConnectPlayerPort(), new ConnectUrlSink(),
+                new ConnectWebBridge(), new ConnectController.UrlConnectionHttpClient(),
+                new ConnectController.AndroidScheduler(main));
         coordinator.setHostVisible(MainActivity.isHostVisible());
         player.addListener(listener);
         session = new MediaSession.Builder(this, player)
@@ -353,6 +372,7 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override public void onDestroy() {
         instance = null;
+        if (connect != null) connect.close();
         if (station!=null) station.close();
         main.removeCallbacks(tick);
         if (disk != null) disk.shutdownNow();
@@ -424,7 +444,24 @@ public final class PlaybackService extends MediaSessionService {
                 break;
             }
             case "station-restore": station.restore(msg.optString("account")); break;
+            case "connect-config":
+                if (connect != null) {
+                    connect.configure(msg.optBoolean("enabled"), msg.optString("token"),
+                            msg.optString("key"), msg.optString("kind"),
+                            msg.optString("name"), msg.optString("quality", "medium"));
+                }
+                break;
+            case "connect-stop":
+                if (connect != null) connect.stop(true);
+                break;
+            case "connect-ack":
+                if (connect != null) {
+                    connect.onWebAck(msg.optString("receipt"), msg.optBoolean("accepted"),
+                            msg.optJSONObject("state"));
+                }
+                break;
             case "station-signout":
+                if (connect != null) connect.stop(true);
                 station.signOut();
                 coordinator.discardQueue();
                 player.clearMediaItems();
@@ -571,7 +608,10 @@ public final class PlaybackService extends MediaSessionService {
 
     /** One need-urls request per id while a loader waits for a signature. */
     private void requestUrl(String id) {
-        main.post(()->station.renew(id));
+        main.post(() -> {
+            station.renew(id);
+            if (connect != null) connect.renew(id);
+        });
         try {
             MainActivity.post(new JSONObject().put("event", "need-urls")
                     .put("ids", new JSONArray(Collections.singletonList(id))).toString());
@@ -628,12 +668,144 @@ public final class PlaybackService extends MediaSessionService {
         }
         audioLive = state.audioLive();
         if (coordinator.shouldPost(forcePost)) {
-            try { station.decorate(state.json(),forcePost); } catch (JSONException ignored) { }
+            try {
+                station.decorate(state.json(), forcePost);
+                decorateMetadata(state.json());
+            } catch (JSONException ignored) { }
             boolean delivered = MainActivity.postNow(state.json().toString());
             if (delivered && state.hasError()) coordinator.acknowledgeError(state.errorId());
         }
         main.removeCallbacks(tick);
         if (state.scheduleTick()) main.postDelayed(tick, TICK_MS);
+    }
+
+    private void decorateMetadata(JSONObject json) throws JSONException {
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || item.mediaMetadata == null) return;
+        MediaMetadata meta = item.mediaMetadata;
+        if (meta.title != null && meta.title.length() > 0) json.put("title", meta.title.toString());
+        if (meta.artist != null && meta.artist.length() > 0) json.put("artist", meta.artist.toString());
+        if (meta.albumTitle != null && meta.albumTitle.length() > 0) json.put("album", meta.albumTitle.toString());
+        if (meta.artworkUri != null) {
+            String uri = meta.artworkUri.toString();
+            if (StreamUrl.artworkAllowed(uri, origin)) json.put("artwork", uri);
+        }
+    }
+
+    private ConnectController.TrackInfo trackInfoOf(MediaItem item) {
+        if (item == null || item.mediaId == null || item.mediaId.isEmpty()) return null;
+        MediaMetadata meta = item.mediaMetadata;
+        String title = meta != null && meta.title != null ? meta.title.toString() : "";
+        String artist = meta != null && meta.artist != null ? meta.artist.toString() : "";
+        String album = meta != null && meta.albumTitle != null ? meta.albumTitle.toString() : "";
+        String artwork = meta != null && meta.artworkUri != null ? meta.artworkUri.toString() : "";
+        long durationMs = meta != null && meta.durationMs != null ? Math.max(0L, meta.durationMs) : 0L;
+        return new ConnectController.TrackInfo(item.mediaId, title, artist, "", album, artwork, durationMs);
+    }
+
+    private final class ConnectPlayerPort implements ConnectController.PlayerPort {
+        @Override public boolean hostVisible() { return coordinator.hostVisible(); }
+        @Override public int mediaItemCount() { return player.getMediaItemCount(); }
+        @Override public int currentIndex() { return player.getCurrentMediaItemIndex(); }
+        @Override public ConnectController.TrackInfo currentTrack() { return trackInfoOf(player.getCurrentMediaItem()); }
+        @Override public ConnectController.TrackInfo trackAt(int index) {
+            return index >= 0 && index < player.getMediaItemCount() ? trackInfoOf(player.getMediaItemAt(index)) : null;
+        }
+        @Override public boolean isPlaying() { return player.isPlaying(); }
+        @Override public boolean isPlayWhenReady() { return player.getPlayWhenReady(); }
+        @Override public boolean isBuffering() { return player.getPlaybackState() == Player.STATE_BUFFERING; }
+        @Override public boolean isSuppressed() {
+            return player.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
+        }
+        @Override public boolean isEnded() {
+            return player.getPlaybackState() == Player.STATE_ENDED || coordinator.manualEnded();
+        }
+        @Override public long positionMs() { return Math.max(0L, player.getCurrentPosition()); }
+        @Override public long durationMs() { return Math.max(0L, player.getDuration()); }
+        @Override public float volume() { return player.getVolume(); }
+        @Override public boolean isShuffle() { return player.getShuffleModeEnabled(); }
+        @Override public boolean isRepeatOne() { return player.getRepeatMode() == Player.REPEAT_MODE_ONE; }
+        @Override public void pause() { coordinator.pause(); }
+        @Override public void resume() {
+            String id = coordinator.activeTrackId();
+            if (id == null) return;
+            try { coordinator.play(new JSONObject().put("id", id)); } catch (JSONException ignored) { }
+        }
+        @Override public void next() {
+            coordinator.next();
+            activeTrackId = coordinator.activeTrackId();
+        }
+        @Override public void previous() {
+            coordinator.previous();
+            activeTrackId = coordinator.activeTrackId();
+        }
+        @Override public void seekMs(long ms) {
+            String id = coordinator.activeTrackId();
+            if (id == null) return;
+            try { coordinator.seek(new JSONObject().put("id", id).put("ms", ms)); } catch (JSONException ignored) { }
+        }
+        @Override public void setVolume(float volume) { player.setVolume(volume); }
+        @Override public void setShuffle(boolean enabled) { player.setShuffleModeEnabled(enabled); }
+        @Override public void setRepeatOne(boolean enabled) {
+            player.setRepeatMode(enabled ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        }
+        @Override public void jumpTo(int index) {
+            coordinator.jumpTo(index);
+            activeTrackId = coordinator.activeTrackId();
+        }
+        @Override public void removeAt(int index) {
+            player.removeMediaItem(index);
+        }
+        @Override public void moveItem(int fromIndex, int toIndex) {
+            player.moveMediaItem(fromIndex, toIndex);
+        }
+        @Override public void addAfterCurrent(TrackQueue.Item item) {
+            int insertAt = Math.min(player.getMediaItemCount(), Math.max(0, player.getCurrentMediaItemIndex() + 1));
+            player.addMediaItem(insertAt, mediaItem(item));
+        }
+        @Override public void replaceQueue(List<TrackQueue.Item> items, int startIndex, long startPositionMs, boolean play) {
+            coordinator.replaceQueue(items, startIndex, startPositionMs, play);
+            activeTrackId = coordinator.activeTrackId();
+        }
+        @Override public void onQueueReplacedByConnect() {
+            if (station != null) station.clear();
+        }
+        @Override public void publishUiState() { publish(true); }
+    }
+
+    private final class ConnectUrlSink implements ConnectController.UrlSink {
+        @Override public boolean hasFreshUrl(String id, long nowMs) {
+            String existing = sources.get(id);
+            return existing != null && !StreamUrl.expired(existing, nowMs);
+        }
+        @Override public void putUrl(String id, String signedUrl) {
+            if (StreamUrl.sameOrigin(signedUrl, origin) && StreamUrl.signed(signedUrl)) {
+                PlaybackService.this.putUrl(id, signedUrl);
+            }
+        }
+    }
+
+    private final class ConnectWebBridge implements ConnectController.WebBridge {
+        @Override public void emitDeviceId(String id, boolean active) {
+            try {
+                MainActivity.post(new JSONObject()
+                        .put("event", "connect-id")
+                        .put("id", id == null ? "" : id)
+                        .put("active", active)
+                        .toString());
+            } catch (JSONException ignored) { }
+        }
+        @Override public boolean deliverCommand(JSONObject command, String receipt) {
+            try {
+                return MainActivity.postNow(new JSONObject()
+                        .put("event", "connect-command")
+                        .put("command", command)
+                        .put("receipt", receipt)
+                        .toString());
+            } catch (JSONException ignored) {
+                return false;
+            }
+        }
     }
 
     /**

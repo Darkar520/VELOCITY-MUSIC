@@ -219,6 +219,36 @@ final class PlaybackCoordinator {
         ensurePrepared();
     }
 
+    void jumpTo(int index) {
+        if (index < 0 || index >= player.getMediaItemCount()) return;
+        manualEnded = false;
+        consecutiveFailures = 0;
+        resetItem();
+        player.seekTo(index, 0L);
+        ensurePrepared();
+        player.play();
+    }
+
+    void replaceQueue(List<TrackQueue.Item> items, int startIndex, long startPositionMs, boolean play) {
+        if (items == null || items.isEmpty()) return;
+        int target = Math.max(0, Math.min(startIndex, items.size() - 1));
+        consecutiveFailures = 0;
+        resetItem();
+        TrackQueue next = new TrackQueue();
+        next.items.addAll(items);
+        next.currentId = items.get(target).id;
+        next.repeatMode = player.getRepeatMode();
+        next.shuffle = player.getShuffleModeEnabled();
+        next.pauseAtEnd = false;
+        queue = next;
+        mirroredItems.clear();
+        mirroredItems.addAll(items);
+        player.setMediaItems(items, target, Math.max(0L, startPositionMs));
+        player.prepare();
+        if (play) player.play();
+        else player.pause();
+    }
+
     void previous() {
         if (player.getCurrentPosition() > 3000) {
             manualEnded = false;

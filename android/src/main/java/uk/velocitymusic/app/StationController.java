@@ -87,10 +87,14 @@ final class StationController {
         if (raw!=null) MainActivity.post(new JSONObject(raw).put("event","station-saved").toString());
     }
 
-    void signOut() {
+    void clear() {
         main.removeCallbacks(check);
         queue=null;
         cursor="";
+    }
+
+    void signOut() {
+        clear();
         snapshots.edit().clear().apply();
     }
 
