@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "3.53.4",
+      "size": 1313878,
+      "sha256": "1875d49fc458eb6fb76d09448ff4e58daff99c89b6876721af45ad2fa01a1c7c",
+      "native": "e854edf8244982cc75da9c679a38ace76da9b0fa6f4ecc89604a3a1a3460f40f",
+      "notes": [
+        "Receptor Connect nativo en PlaybackService para Android TV y Auto: los comandos remotos se ejecutan y responden aunque el salvapantallas oculte la app.",
+        "Cola latest-wins en comandos interactivos de Connect, prioridad sobre lecturas automáticas de cola y auto-rebind inequívoco ante rotación de dispositivo.",
+        "Identidad Connect aislada por pestaña (sessionStorage), backoff ante superseded y timeouts alineados (TTL 90 s, command 14 s, listen 20 s)."
+      ]
+    },
+    {
       "version": "3.53.3",
       "size": 1301590,
       "sha256": "d5f136afff73723858417d91d81d2611df18302b85ec71c4e2698a86a03c59c8",
